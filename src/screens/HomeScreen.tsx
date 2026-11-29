@@ -7,6 +7,7 @@ import {
   RefreshControl,
   TouchableOpacity,
   Modal,
+  Pressable,
   NativeSyntheticEvent,
   NativeScrollEvent,
   Animated,
@@ -18,7 +19,6 @@ import Svg, { G, Circle } from 'react-native-svg';
 import { AppIcon } from '../components/icons/AppIcon';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
-import { toast } from '../context/ToastContext';
 import { AuthContext } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/common/Logo';
@@ -26,12 +26,26 @@ import {
   NotificationsModal,
   NotificationItem,
 } from './NotificationsModal';
+import { HistoryScreen } from './HistoryScreen';
 import { notificationService } from '../services/notificationService';
-import { HomeDashboardData, Transaction, TransactionType } from '../api/types';
+import {
+  Account,
+  AnalyticsChartsData,
+  AnalyticsSummaryData,
+  HomeDashboardData,
+  Transaction,
+  TransactionType,
+} from '../api/types';
 import { homeApi } from '../api/home';
 import { analyticsApi } from '../api/analytics';
+import { accountsApi } from '../api/accounts';
+import { transactionsApi } from '../api/transactions';
 import { queryClient } from '../state/queryClient';
-import { formatTransactionTime } from '../utils/date';
+import {
+  formatTransactionTime,
+  startOfLocalDay,
+  toLocalDateKey,
+} from '../utils/date';
 
 interface HomeScreenProps {
   userName?: string | null;
@@ -67,12 +81,45 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const [viewMode, setViewMode] = useState<HomeViewMode>('overview');
   const [timeRange, setTimeRange] = useState<TimeRange>('month');
-  const [insightsMonth, setInsightsMonth] = useState('November 2026');
+  const todayDate = useMemo(() => startOfLocalDay(), []);
+  const minJoinDate = useMemo(() => {
+    const rawCreatedAt = authContext?.user?.createdAt;
+    if (rawCreatedAt) {
+      const parsed = new Date(rawCreatedAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        const joinedDay = startOfLocalDay(parsed);
+        return joinedDay.getTime() <= todayDate.getTime() ? joinedDay : todayDate;
+      }
+    }
+    return todayDate;
+  }, [authContext?.user?.createdAt, todayDate]);
+
+  const [insightsAnchorDate, setInsightsAnchorDate] = useState<Date>(() =>
+    startOfLocalDay(),
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [isBalanceHidden, setIsBalanceHidden] = useState(false);
   const [selectedCategoryDetail, setSelectedCategoryDetail] = useState<string | null>(null);
   const [insightsCategoryView, setInsightsCategoryView] = useState<'chart' | 'list'>('chart');
   const [goalsModalVisible, setGoalsModalVisible] = useState(false);
+  const [allExpensesModalVisible, setAllExpensesModalVisible] = useState(false);
+
+  // Insights Filter State (committed + draft so tapping outside discards changes)
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [insightsFilterVisible, setInsightsFilterVisible] = useState(false);
+  const [insightAccountId, setInsightAccountId] = useState<string | undefined>(undefined);
+  const [insightPaymentMethod, setInsightPaymentMethod] = useState<string | undefined>(undefined);
+  const [insightCategoryScope, setInsightCategoryScope] = useState<'top' | 'all'>('all');
+  const [draftAccountId, setDraftAccountId] = useState<string | undefined>(undefined);
+  const [draftPaymentMethod, setDraftPaymentMethod] = useState<string | undefined>(undefined);
+  const [draftCategoryScope, setDraftCategoryScope] = useState<'top' | 'all'>('all');
+
+  const openInsightsFilter = useCallback(() => {
+    setDraftAccountId(insightAccountId);
+    setDraftPaymentMethod(insightPaymentMethod);
+    setDraftCategoryScope(insightCategoryScope);
+    setInsightsFilterVisible(true);
+  }, [insightAccountId, insightPaymentMethod, insightCategoryScope]);
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     notificationService.getNotifications(),
   );
@@ -91,8 +138,138 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   // Insights data
-  const [analyticsData, setAnalyticsData] = useState<any>(null);
-  const [_isLoadingInsights, setIsLoadingInsights] = useState(false);
+  const [analyticsData, setAnalyticsData] = useState<AnalyticsSummaryData | null>(null);
+  const [insightsChartsData, setInsightsChartsData] = useState<AnalyticsChartsData | null>(null);
+  const [isLoadingInsights, setIsLoadingInsights] = useState(false);
+
+  const hasActiveInsightFilters = Boolean(
+    insightAccountId || insightPaymentMethod || insightCategoryScope !== 'all',
+  );
+
+  // Fetch accounts for Insights filter modal
+  useEffect(() => {
+    accountsApi.getAccounts().then(setAccounts).catch(() => {});
+  }, []);
+
+  // Compute clamped period range & label for Insights (Week / Month / Year)
+  const insightsPeriodInfo = useMemo(() => {
+    const anchor = startOfLocalDay(insightsAnchorDate);
+    let rawStart: Date;
+    let rawEnd: Date;
+    let label: string;
+    let canGoPrev = false;
+    let canGoNext = false;
+
+    if (timeRange === 'week') {
+      const dayOfWeek = (anchor.getDay() + 6) % 7; // Monday = 0
+      rawStart = new Date(
+        anchor.getFullYear(),
+        anchor.getMonth(),
+        anchor.getDate() - dayOfWeek,
+      );
+      rawEnd = new Date(
+        rawStart.getFullYear(),
+        rawStart.getMonth(),
+        rawStart.getDate() + 6,
+      );
+      const sameMonth =
+        rawStart.getMonth() === rawEnd.getMonth() &&
+        rawStart.getFullYear() === rawEnd.getFullYear();
+      if (sameMonth) {
+        const monthYear = rawEnd.toLocaleDateString('en-IN', {
+          month: 'short',
+          year: 'numeric',
+        });
+        label = `${rawStart.getDate()} – ${rawEnd.getDate()} ${monthYear}`;
+      } else {
+        const sLabel = rawStart.toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+        });
+        const eLabel = rawEnd.toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        });
+        label = `${sLabel} – ${eLabel}`;
+      }
+      canGoPrev = rawStart.getTime() > minJoinDate.getTime();
+      canGoNext = rawEnd.getTime() < todayDate.getTime();
+    } else if (timeRange === 'month') {
+      const y = anchor.getFullYear();
+      const m = anchor.getMonth();
+      rawStart = new Date(y, m, 1);
+      rawEnd = new Date(y, m + 1, 0);
+      label = rawStart.toLocaleDateString('en-IN', {
+        month: 'long',
+        year: 'numeric',
+      });
+      canGoPrev =
+        y > minJoinDate.getFullYear() ||
+        (y === minJoinDate.getFullYear() && m > minJoinDate.getMonth());
+      canGoNext =
+        y < todayDate.getFullYear() ||
+        (y === todayDate.getFullYear() && m < todayDate.getMonth());
+    } else {
+      const y = anchor.getFullYear();
+      rawStart = new Date(y, 0, 1);
+      rawEnd = new Date(y, 11, 31);
+      label = String(y);
+      canGoPrev = y > minJoinDate.getFullYear();
+      canGoNext = y < todayDate.getFullYear();
+    }
+
+    const clampedStart =
+      rawStart.getTime() < minJoinDate.getTime() ? minJoinDate : rawStart;
+    const clampedEnd =
+      rawEnd.getTime() > todayDate.getTime() ? todayDate : rawEnd;
+    const effectiveEnd =
+      clampedEnd.getTime() < clampedStart.getTime() ? clampedStart : clampedEnd;
+
+    const daysInPeriod = Math.max(
+      1,
+      Math.round(
+        (effectiveEnd.getTime() - clampedStart.getTime()) / (1000 * 60 * 60 * 24),
+      ) + 1,
+    );
+
+    return {
+      startDateKey: toLocalDateKey(clampedStart),
+      endDateKey: toLocalDateKey(effectiveEnd),
+      label,
+      canGoPrev,
+      canGoNext,
+      daysInPeriod,
+    };
+  }, [insightsAnchorDate, timeRange, minJoinDate, todayDate]);
+
+  const handlePrevPeriod = useCallback(() => {
+    if (!insightsPeriodInfo.canGoPrev) return;
+    setInsightsAnchorDate((prev) => {
+      if (timeRange === 'week') {
+        return new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() - 7);
+      }
+      if (timeRange === 'month') {
+        return new Date(prev.getFullYear(), prev.getMonth() - 1, 1);
+      }
+      return new Date(prev.getFullYear() - 1, prev.getMonth(), 1);
+    });
+  }, [insightsPeriodInfo.canGoPrev, timeRange]);
+
+  const handleNextPeriod = useCallback(() => {
+    if (!insightsPeriodInfo.canGoNext) return;
+    setInsightsAnchorDate((prev) => {
+      let next: Date;
+      if (timeRange === 'week') {
+        next = new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 7);
+      } else if (timeRange === 'month') {
+        next = new Date(prev.getFullYear(), prev.getMonth() + 1, 1);
+      } else {
+        next = new Date(prev.getFullYear() + 1, prev.getMonth(), 1);
+      }
+      return next.getTime() > todayDate.getTime() ? todayDate : next;
+    });
+  }, [insightsPeriodInfo.canGoNext, timeRange, todayDate]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((n) => !n.read).length;
@@ -167,18 +344,101 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   }, []);
 
-  // Load Real Insights Data
+  // Load Real Insights Data (period-scoped & filter-aware)
   const loadInsights = useCallback(async () => {
     setIsLoadingInsights(true);
     try {
-      const summary = await analyticsApi.getSummary({ period: timeRange });
-      setAnalyticsData(summary);
+      const { startDateKey, endDateKey, label, daysInPeriod } = insightsPeriodInfo;
+
+      if (!insightAccountId && !insightPaymentMethod) {
+        const [summary, charts] = await Promise.all([
+          analyticsApi.getSummary({
+            period: 'CUSTOM',
+            startDate: startDateKey,
+            endDate: endDateKey,
+          }),
+          analyticsApi.getCharts({
+            period: 'CUSTOM',
+            startDate: startDateKey,
+            endDate: endDateKey,
+          }),
+        ]);
+        setAnalyticsData(summary);
+        setInsightsChartsData(charts);
+      } else {
+        const txRes = await transactionsApi.getTransactions({
+          startDate: startDateKey,
+          endDate: endDateKey,
+          accountId: insightAccountId,
+          paymentMethod: insightPaymentMethod,
+          limit: 200,
+          sort: 'date_desc',
+        });
+        const items = txRes?.items || [];
+        let income = 0;
+        let expenses = 0;
+        let refunds = 0;
+        const byCat = new Map<string, { amount: number; color: string }>();
+        const byBucket = new Map<string, number>();
+
+        items.forEach((tx) => {
+          if (tx.type === TransactionType.INCOME) {
+            income += tx.amount;
+          } else if (tx.type === TransactionType.REFUND) {
+            refunds += tx.amount;
+          } else if (tx.type === TransactionType.EXPENSE) {
+            expenses += tx.amount;
+            const catName = tx.category || 'Other';
+            const catColor = getCategoryIconConfig(catName, isDark).iconColor;
+            const existing = byCat.get(catName);
+            byCat.set(catName, {
+              amount: (existing?.amount || 0) + tx.amount,
+              color: existing?.color || catColor,
+            });
+
+            const d = new Date(tx.incurredAt);
+            const bucketLabel = Number.isNaN(d.getTime())
+              ? startDateKey
+              : timeRange === 'year'
+              ? d.toLocaleDateString('en-IN', { month: 'short' })
+              : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+            byBucket.set(bucketLabel, (byBucket.get(bucketLabel) || 0) + tx.amount);
+          }
+        });
+
+        const categoryBreakdown = Array.from(byCat.entries())
+          .map(([category, info]) => ({
+            category,
+            amount: info.amount,
+            percentage: expenses > 0 ? Math.round((info.amount / expenses) * 100) : 0,
+            color: info.color,
+          }))
+          .sort((a, b) => b.amount - a.amount);
+
+        const spendingTrend = Array.from(byBucket.entries()).map(([bLabel, amount]) => ({
+          label: bLabel,
+          amount,
+        }));
+
+        setAnalyticsData({
+          period: timeRange,
+          periodLabel: label,
+          income,
+          expenses,
+          refunds,
+          netSpending: Math.max(0, expenses - refunds),
+          netFlow: income - expenses,
+          averageDailySpend: daysInPeriod > 0 ? Math.round(expenses / daysInPeriod) : 0,
+          daysInPeriod,
+        });
+        setInsightsChartsData({ categoryBreakdown, spendingTrend });
+      }
     } catch {
       // Keep previous
     } finally {
       setIsLoadingInsights(false);
     }
-  }, [timeRange]);
+  }, [insightsPeriodInfo, insightAccountId, insightPaymentMethod, timeRange, isDark]);
 
   useEffect(() => {
     loadHome();
@@ -257,7 +517,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const totalIncome = homeData?.thisMonth?.income ?? 0;
   const totalExpenses = homeData?.thisMonth?.expenses ?? 0;
   const netBalance = homeData?.accountSummary?.totalBalance ?? (totalIncome - totalExpenses);
+  const accountCount = homeData?.accountSummary?.accountCount ?? 0;
   const todaySpent = homeData?.today?.spent ?? 0;
+  const monthlyNetFlow = totalIncome - totalExpenses;
+  const monthlySavingsRate =
+    totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : 0;
 
   // Monthly Budget calculations
   const monthlyBudget = useMemo(() => {
@@ -308,9 +572,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     recentTransactions.length > 0;
 
   // Selected Category Data for Drill-down
+  const insightsCategories = useMemo(() => {
+    const raw =
+      insightsChartsData?.categoryBreakdown &&
+      insightsChartsData.categoryBreakdown.length > 0
+        ? insightsChartsData.categoryBreakdown
+        : categorySummary;
+    return insightCategoryScope === 'top' ? raw.slice(0, 5) : raw;
+  }, [insightsChartsData?.categoryBreakdown, categorySummary, insightCategoryScope]);
+
   const activeDrilldownCategory = useMemo(() => {
     if (!selectedCategoryDetail) return null;
     return (
+      insightsCategories.find((c) => c.category === selectedCategoryDetail) ||
       categorySummary.find((c) => c.category === selectedCategoryDetail) || {
         category: selectedCategoryDetail,
         amount: 0,
@@ -318,7 +592,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         color: '#EA580C',
       }
     );
-  }, [selectedCategoryDetail, categorySummary]);
+  }, [selectedCategoryDetail, insightsCategories, categorySummary]);
 
   // Donut SVG Parameters
   const donutSize = 112;
@@ -475,7 +749,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                     <View style={styles.balanceTopRow}>
                       <View style={styles.balanceLabelGroup}>
-                        <Text style={styles.balanceLabel}>Total balance</Text>
+                        <Text style={styles.balanceLabel}>
+                          {accountCount > 0
+                            ? `Total balance · ${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`
+                            : 'Total balance'}
+                        </Text>
                         <TouchableOpacity
                           style={styles.eyeBtn}
                           onPress={() => setIsBalanceHidden((prev) => !prev)}
@@ -519,7 +797,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           <AppIcon name="ArrowUp" size={13} color="#FFFFFF" strokeWidth={2.6} />
                         </View>
                         <View>
-                          <Text style={styles.subMetricCaption}>Expenses • {currentMonthShort}</Text>
+                          <Text style={styles.subMetricCaption}>Spent • {currentMonthShort}</Text>
                           <Text style={styles.subMetricValue}>
                             {isBalanceHidden
                               ? '₹••••'
@@ -528,11 +806,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         </View>
                       </View>
                     </View>
+
+                    {/* Helpful Monthly Flow & Savings Insight Strip */}
+                    {!isBalanceHidden && (
+                      <View style={styles.balanceInsightStrip}>
+                        <Text style={styles.balanceInsightText}>
+                          {totalIncome > 0
+                            ? monthlyNetFlow >= 0
+                              ? `Net: +₹${monthlyNetFlow.toLocaleString('en-IN')} · Saved ${Math.max(0, monthlySavingsRate)}% of ${currentMonthShort} income`
+                              : `Overspent by ₹${Math.abs(monthlyNetFlow).toLocaleString('en-IN')} this month`
+                            : todaySpent > 0
+                            ? `Spent today: ₹${todaySpent.toLocaleString('en-IN')} · Track income to see savings`
+                            : `Log income & expenses to track ${currentMonthShort} cash flow`}
+                        </Text>
+                      </View>
+                    )}
                   </View>
 
                   {/* C. 4 CIRCULAR ACTION BUTTONS DIRECTLY BELOW CARD */}
                   <View style={styles.actionCirclesRow}>
-                    {/* Button 1: Add */}
+                    {/* Button 1: Expense */}
                     <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCirclePrimary]}
@@ -541,7 +834,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       >
                         <AppIcon name="Plus" size={22} color="#FFFFFF" strokeWidth={2.4} />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Add</Text>
+                      <Text style={styles.actionCircleLabel}>Expense</Text>
                     </View>
 
                     {/* Button 2: Insights */}
@@ -561,17 +854,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <Text style={styles.actionCircleLabel}>Insights</Text>
                     </View>
 
-                    {/* Button 3: Goals */}
-                    <View style={styles.actionCircleItem}>
+                    {/* Button 3: Goals (Disabled for now) */}
+                    <View style={[styles.actionCircleItem, styles.actionCircleDisabled]}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCircleLight]}
-                        activeOpacity={0.8}
-                        onPress={() => setGoalsModalVisible(true)}
+                        disabled={true}
+                        accessibilityState={{ disabled: true }}
+                        accessibilityLabel="Goals coming soon"
                       >
                         <AppIcon
                           name="Flag"
                           size={19}
-                          color={isDark ? '#F58A07' : colors.navyPrimary}
+                          color={isDark ? '#71717A' : '#94A3B8'}
                           strokeWidth={2.2}
                         />
                       </TouchableOpacity>
@@ -726,7 +1020,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <Text style={styles.cardSectionTitle}>Recent Activity</Text>
                       <TouchableOpacity
                         activeOpacity={0.7}
-                        onPress={() => onNavigateToTab?.('PE Tracker')}
+                        onPress={() => setAllExpensesModalVisible(true)}
                       >
                         <Text style={styles.cardActionLink}>View All</Text>
                       </TouchableOpacity>
@@ -814,14 +1108,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <View style={styles.insightsHeader}>
                 <View>
                   <Text style={styles.insightsTitle}>Insights</Text>
-                  <Text style={styles.insightsSubtitle}>Where your money went</Text>
+                  <Text style={styles.insightsSubtitle}>
+                    {hasActiveInsightFilters ? 'Filtered view' : 'Where your money went'}
+                  </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.filterBtn}
                   activeOpacity={0.8}
-                  onPress={() => toast.info('Filters: Showing all accounts & categories', 'Insights Filter')}
+                  onPress={openInsightsFilter}
+                  accessibilityLabel="Filter insights"
                 >
                   <AppIcon name="SlidersHorizontal" size={18} color={isDark ? '#FFFFFF' : '#0F172A'} />
+                  {hasActiveInsightFilters && <View style={styles.filterActiveDot} />}
                 </TouchableOpacity>
               </View>
 
@@ -850,40 +1148,153 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 })}
               </View>
 
-              {/* C. MONTH PAGINATION SELECTOR ( < November 2026 > ) */}
+              {/* C. PERIOD PAGINATION SELECTOR (clamped between join date and today) */}
               <View style={styles.monthPaginationRow}>
                 <TouchableOpacity
-                  style={styles.monthNavArrow}
-                  onPress={() => setInsightsMonth('October 2026')}
+                  style={[
+                    styles.monthNavArrow,
+                    !insightsPeriodInfo.canGoPrev && styles.monthNavArrowDisabled,
+                  ]}
+                  onPress={handlePrevPeriod}
+                  disabled={!insightsPeriodInfo.canGoPrev}
                   activeOpacity={0.7}
+                  accessibilityLabel="Previous period"
                 >
-                  <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
+                  <AppIcon
+                    name="ChevronLeft"
+                    size={20}
+                    color={
+                      insightsPeriodInfo.canGoPrev
+                        ? isDark
+                          ? '#FFFFFF'
+                          : '#0F172A'
+                        : isDark
+                        ? '#3F3F46'
+                        : '#CBD5E1'
+                    }
+                  />
                 </TouchableOpacity>
-                <Text style={styles.monthPaginationText}>{insightsMonth}</Text>
+                <Text style={styles.monthPaginationText}>{insightsPeriodInfo.label}</Text>
                 <TouchableOpacity
-                  style={styles.monthNavArrow}
-                  onPress={() => setInsightsMonth('December 2026')}
+                  style={[
+                    styles.monthNavArrow,
+                    !insightsPeriodInfo.canGoNext && styles.monthNavArrowDisabled,
+                  ]}
+                  onPress={handleNextPeriod}
+                  disabled={!insightsPeriodInfo.canGoNext}
                   activeOpacity={0.7}
+                  accessibilityLabel="Next period"
                 >
-                  <AppIcon name="ChevronRight" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
+                  <AppIcon
+                    name="ChevronRight"
+                    size={20}
+                    color={
+                      insightsPeriodInfo.canGoNext
+                        ? isDark
+                          ? '#FFFFFF'
+                          : '#0F172A'
+                        : isDark
+                        ? '#3F3F46'
+                        : '#CBD5E1'
+                    }
+                  />
                 </TouchableOpacity>
               </View>
 
               {/* D. TOTAL SPENT HERO CARD */}
               <View style={styles.totalSpentCard}>
-                <Text style={styles.totalSpentCaption}>Total spent in {currentMonthName}</Text>
+                <Text style={styles.totalSpentCaption}>
+                  {timeRange === 'week'
+                    ? `Total spent (${insightsPeriodInfo.label})`
+                    : `Total spent in ${insightsPeriodInfo.label}`}
+                </Text>
                 <Text style={styles.totalSpentAmount}>
-                  ₹{(analyticsData?.expenses ?? totalExpenses).toLocaleString('en-IN')}
+                  {isLoadingInsights
+                    ? '...'
+                    : `₹${(analyticsData?.expenses ?? 0).toLocaleString('en-IN')}`}
                 </Text>
 
                 <View style={styles.trendBadge}>
                   <AppIcon name="ArrowUp" size={13} color="#A7F3D0" strokeWidth={2.5} />
-                  <Text style={styles.trendBadgeText}>Active tracking</Text>
+                  <Text style={styles.trendBadgeText}>
+                    {(analyticsData?.income ?? 0) > 0
+                      ? `Savings rate: ${Math.max(
+                          0,
+                          Math.round(
+                            (((analyticsData?.income ?? 0) - (analyticsData?.expenses ?? 0)) /
+                              (analyticsData?.income ?? 1)) *
+                              100,
+                          ),
+                        )}%`
+                      : 'Active tracking'}
+                  </Text>
                 </View>
 
                 <Text style={styles.dailyAverageText}>
-                  About ₹{Math.round(analyticsData?.averageDailySpend ?? (totalExpenses / 20)).toLocaleString('en-IN')} a day · {analyticsData?.daysInPeriod ?? 20} days so far
+                  About ₹
+                  {Math.round(
+                    analyticsData?.averageDailySpend ??
+                      (analyticsData?.expenses ?? 0) / insightsPeriodInfo.daysInPeriod,
+                  ).toLocaleString('en-IN')}{' '}
+                  a day · {insightsPeriodInfo.daysInPeriod}{' '}
+                  {insightsPeriodInfo.daysInPeriod === 1 ? 'day' : 'days'}
                 </Text>
+              </View>
+
+              {/* D2. CASH FLOW & SAVINGS SUMMARY CARD */}
+              <View style={styles.cardContainer}>
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardSectionTitle}>Cash flow & savings</Text>
+                  {insightsCategories.length > 0 && (
+                    <Text style={styles.insightsHighlightPill}>
+                      Top: {insightsCategories[0].category} ({insightsCategories[0].percentage}%)
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.insightsKpiRow}>
+                  <View style={styles.insightsKpiCol}>
+                    <Text style={styles.insightsKpiLabel}>Income</Text>
+                    <Text style={[styles.insightsKpiValue, { color: '#16A34A' }]}>
+                      +₹{(analyticsData?.income ?? 0).toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                  <View style={styles.insightsKpiDivider} />
+                  <View style={styles.insightsKpiCol}>
+                    <Text style={styles.insightsKpiLabel}>Net Flow</Text>
+                    <Text
+                      style={[
+                        styles.insightsKpiValue,
+                        {
+                          color:
+                            (analyticsData?.netFlow ?? 0) >= 0
+                              ? colors.bluePrimary
+                              : '#EF4444',
+                        },
+                      ]}
+                    >
+                      {(analyticsData?.netFlow ?? 0) >= 0 ? '+' : ''}₹
+                      {(analyticsData?.netFlow ?? 0).toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                  <View style={styles.insightsKpiDivider} />
+                  <View style={styles.insightsKpiCol}>
+                    <Text style={styles.insightsKpiLabel}>Saved</Text>
+                    <Text style={styles.insightsKpiValue}>
+                      {(analyticsData?.income ?? 0) > 0
+                        ? `${Math.max(
+                            0,
+                            Math.round(
+                              (((analyticsData?.income ?? 0) -
+                                (analyticsData?.expenses ?? 0)) /
+                                (analyticsData?.income ?? 1)) *
+                                100,
+                            ),
+                          )}%`
+                        : '—'}
+                    </Text>
+                  </View>
+                </View>
               </View>
 
               {/* E. "BY CATEGORY" CARD WITH DONUT CHART & PERCENTAGES */}
@@ -902,7 +1313,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </TouchableOpacity>
                 </View>
 
-                {categorySummary.length > 0 ? (
+                {insightsCategories.length > 0 ? (
                   insightsCategoryView === 'chart' ? (
                     <View style={styles.donutSectionRow}>
                       {/* Left: Donut SVG Chart */}
@@ -913,7 +1324,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           viewBox={`0 0 ${donutSize} ${donutSize}`}
                         >
                           <G rotation="-90" origin={`${donutCenter}, ${donutCenter}`}>
-                            {categorySummary.map((cat, i) => {
+                            {insightsCategories.map((cat, i) => {
                               const strokeDasharray = `${(cat.percentage / 100) * donutCircumference} ${donutCircumference}`;
                               const strokeDashoffset = -(
                                 (cumulativeOffsetPercent / 100) *
@@ -941,14 +1352,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                         {/* Donut Center Label */}
                         <View style={styles.donutCenterHole}>
-                          <Text style={styles.donutCenterCount}>{categorySummary.length}</Text>
+                          <Text style={styles.donutCenterCount}>{insightsCategories.length}</Text>
                           <Text style={styles.donutCenterLabel}>categories</Text>
                         </View>
                       </View>
 
                       {/* Right: Category Percentage Breakdown */}
                       <View style={styles.donutLegendList}>
-                        {categorySummary.map((cat) => (
+                        {insightsCategories.map((cat) => (
                           <TouchableOpacity
                             key={cat.category}
                             style={styles.donutLegendItem}
@@ -969,7 +1380,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   ) : (
                     /* List View of Categories */
                     <View style={styles.insightsCategoryList}>
-                      {categorySummary.map((cat) => (
+                      {insightsCategories.map((cat) => (
                         <TouchableOpacity
                           key={cat.category}
                           style={styles.insightsCategoryListItem}
@@ -1106,6 +1517,179 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </TouchableOpacity>
           </View>
         </View>
+      </Modal>
+
+      {/* ======================================================== */}
+      {/* INSIGHTS FILTER MODAL                                    */}
+      {/* ======================================================== */}
+      <Modal
+        visible={insightsFilterVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setInsightsFilterVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setInsightsFilterVisible(false)}
+        >
+          <Pressable
+            style={styles.drilldownSheet}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.drilldownSheetTitle}>Filter Insights</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setDraftAccountId(undefined);
+                  setDraftPaymentMethod(undefined);
+                  setDraftCategoryScope('all');
+                }}
+              >
+                <Text style={styles.cardActionLink}>Reset</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.filterGroupLabel}>Account</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterChipRow}
+            >
+              <TouchableOpacity
+                style={[
+                  styles.filterChip,
+                  !draftAccountId && styles.filterChipActive,
+                ]}
+                onPress={() => setDraftAccountId(undefined)}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    !draftAccountId && styles.filterChipTextActive,
+                  ]}
+                >
+                  All Accounts
+                </Text>
+              </TouchableOpacity>
+              {accounts.map((acc) => {
+                const selected = draftAccountId === acc.id;
+                return (
+                  <TouchableOpacity
+                    key={acc.id}
+                    style={[
+                      styles.filterChip,
+                      selected && styles.filterChipActive,
+                    ]}
+                    onPress={() =>
+                      setDraftAccountId(selected ? undefined : acc.id)
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        selected && styles.filterChipTextActive,
+                      ]}
+                    >
+                      {acc.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <Text style={styles.filterGroupLabel}>Payment Method</Text>
+            <View style={styles.filterChipWrap}>
+              {['All', 'UPI', 'Card', 'Cash', 'NetBanking'].map((method) => {
+                const isAll = method === 'All';
+                const selected = isAll
+                  ? !draftPaymentMethod
+                  : draftPaymentMethod === method;
+                return (
+                  <TouchableOpacity
+                    key={method}
+                    style={[
+                      styles.filterChip,
+                      selected && styles.filterChipActive,
+                    ]}
+                    onPress={() =>
+                      setDraftPaymentMethod(
+                        isAll ? undefined : selected ? undefined : method,
+                      )
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        selected && styles.filterChipTextActive,
+                      ]}
+                    >
+                      {method}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.filterGroupLabel}>Categories Shown</Text>
+            <View style={styles.filterChipWrap}>
+              {[
+                { key: 'all' as const, label: 'All Categories' },
+                { key: 'top' as const, label: 'Top 5 Categories' },
+              ].map((opt) => {
+                const selected = draftCategoryScope === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[
+                      styles.filterChip,
+                      selected && styles.filterChipActive,
+                    ]}
+                    onPress={() => setDraftCategoryScope(opt.key)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        selected && styles.filterChipTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              style={styles.drilldownDoneBtn}
+              onPress={() => {
+                setInsightAccountId(draftAccountId);
+                setInsightPaymentMethod(draftPaymentMethod);
+                setInsightCategoryScope(draftCategoryScope);
+                setInsightsFilterVisible(false);
+              }}
+            >
+              <Text style={styles.drilldownDoneBtnText}>Apply Filters</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* ======================================================== */}
+      {/* ALL EXPENSES MODAL (CURRENT DATE FROM RECENT ACTIVITY)   */}
+      {/* ======================================================== */}
+      <Modal
+        visible={allExpensesModalVisible}
+        animationType="slide"
+        onRequestClose={() => setAllExpensesModalVisible(false)}
+      >
+        <HistoryScreen
+          selectedDate={todayDate}
+          onClose={() => setAllExpensesModalVisible(false)}
+          onEditTransaction={(tx) => {
+            setAllExpensesModalVisible(false);
+            onEditTransaction?.(tx);
+          }}
+        />
       </Modal>
 
       {/* ======================================================== */}
@@ -2015,5 +2599,98 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#475569',
       lineHeight: 20,
       marginBottom: 20,
+    },
+    balanceInsightStrip: {
+      marginTop: 12,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    balanceInsightText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.88)',
+    },
+    actionCircleDisabled: {
+      opacity: 0.45,
+    },
+    filterActiveDot: {
+      position: 'absolute',
+      top: 7,
+      right: 7,
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: colors.bluePrimary,
+    },
+    monthNavArrowDisabled: {
+      opacity: 0.45,
+    },
+    insightsHighlightPill: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.bluePrimary,
+    },
+    insightsKpiRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingTop: 4,
+    },
+    insightsKpiCol: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    insightsKpiLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: isDark ? '#A1A1AA' : '#64748B',
+      marginBottom: 4,
+    },
+    insightsKpiValue: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: isDark ? '#FFFFFF' : '#0F172A',
+    },
+    insightsKpiDivider: {
+      width: 1,
+      height: 28,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+    },
+    filterGroupLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: isDark ? '#A1A1AA' : '#64748B',
+      marginTop: 10,
+      marginBottom: 8,
+    },
+    filterChipRow: {
+      gap: 8,
+      paddingBottom: 6,
+    },
+    filterChipWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 8,
+    },
+    filterChip: {
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 14,
+      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
+    },
+    filterChipActive: {
+      backgroundColor: colors.bluePrimary,
+      borderColor: colors.bluePrimary,
+    },
+    filterChipText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: isDark ? '#E4E4E7' : '#334155',
+    },
+    filterChipTextActive: {
+      color: '#FFFFFF',
     },
   });
