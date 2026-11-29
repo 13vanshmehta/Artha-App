@@ -15,52 +15,105 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import { colors } from '../theme/colors';
 import { toast } from '../context/ToastContext';
 import { alert } from '../context/AlertContext';
 import {
   Account,
-  AnalyticsPeriod,
   Transaction,
   TransactionFilters,
   TransactionType,
 } from '../api/types';
 import { transactionsApi } from '../api/transactions';
-import { analyticsApi } from '../api/analytics';
 import { accountsApi } from '../api/accounts';
 import { queryClient } from '../state/queryClient';
-import { formatTransactionTime, getIndianFinancialYear } from '../utils/date';
+import {
+  formatCurrentHeaderDate,
+  isSameLocalDay,
+  startOfLocalDay,
+  toLocalDateKey,
+} from '../utils/date';
+import { CalendarPickerModal } from '../components/common/CalendarPickerModal';
+import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
 
 interface HistoryScreenProps {
+  selectedDate?: Date;
+  onDateChange?: (date: Date) => void;
   onClose?: () => void;
   onEditTransaction?: (transaction: Transaction) => void;
   onDuplicateTransaction?: (transaction: Transaction) => void;
   onDeleteTransaction?: (id: string, merchant?: string) => Promise<void> | void;
 }
 
-const PERIODS: { key: AnalyticsPeriod; label: string }[] = [
-  { key: AnalyticsPeriod.DAY, label: 'Day' },
-  { key: AnalyticsPeriod.WEEK, label: 'Week' },
-  { key: AnalyticsPeriod.MONTH, label: 'Month' },
-  { key: AnalyticsPeriod.QUARTER, label: 'Quarter' },
-  { key: AnalyticsPeriod.HALF_YEAR, label: 'Half-Year' },
-  { key: AnalyticsPeriod.YEAR, label: 'Year' },
-  { key: AnalyticsPeriod.CUSTOM, label: 'Custom' },
-];
-
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({
+  selectedDate,
+  onDateChange,
   onClose,
   onEditTransaction,
   onDuplicateTransaction,
   onDeleteTransaction,
 }) => {
   const { isDark, colors: themeColors } = useTheme();
+  const { user } = useAuth();
   const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
   const insets = useContext(SafeAreaInsetsContext);
   const topPadding = Math.max(insets?.top ?? 0, Platform.OS === 'ios' ? 44 : 24);
+  const bottomMargin = Math.max(insets?.bottom ?? 0, 12) + 8;
 
-  // Tab: 'history' vs 'insights'
-  const [activeTab, setActiveTab] = useState<'history' | 'insights'>('history');
+  const todayDate = useMemo(() => startOfLocalDay(), []);
+  const minJoinDate = useMemo(() => {
+    if (user?.createdAt) {
+      const parsed = new Date(user.createdAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        const joinedDay = startOfLocalDay(parsed);
+        return joinedDay.getTime() <= todayDate.getTime() ? joinedDay : todayDate;
+      }
+    }
+    return todayDate;
+  }, [user?.createdAt, todayDate]);
+
+  const [activeDate, setActiveDate] = useState<Date>(() =>
+    startOfLocalDay(selectedDate ?? new Date()),
+  );
+  const [calendarVisible, setCalendarVisible] = useState(false);
+  const [actionMenuTx, setActionMenuTx] = useState<Transaction | null>(null);
+
+  useEffect(() => {
+    if (selectedDate) {
+      setActiveDate(startOfLocalDay(selectedDate));
+    }
+  }, [selectedDate]);
+
+  const updateActiveDate = useCallback(
+    (nextDate: Date) => {
+      const normalized = startOfLocalDay(nextDate);
+      setActiveDate(normalized);
+      onDateChange?.(normalized);
+    },
+    [onDateChange],
+  );
+
+  const canGoPrevDay = activeDate.getTime() > minJoinDate.getTime();
+  const canGoNextDay = activeDate.getTime() < todayDate.getTime();
+
+  const handlePrevDay = () => {
+    if (!canGoPrevDay) return;
+    const prev = new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() - 1);
+    updateActiveDate(prev);
+  };
+
+  const handleNextDay = () => {
+    if (!canGoNextDay) return;
+    const next = new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() + 1);
+    updateActiveDate(next);
+  };
+
+  const dateKey = useMemo(() => toLocalDateKey(activeDate), [activeDate]);
+  const dateHeaderLabel = useMemo(
+    () => formatCurrentHeaderDate(activeDate),
+    [activeDate],
+  );
 
   // Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,10 +127,6 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   // Accounts list for filters
   const [accounts, setAccounts] = useState<Account[]>([]);
 
-  // Period / Date State for Insights
-  const [selectedPeriod, setSelectedPeriod] = useState<AnalyticsPeriod>(AnalyticsPeriod.MONTH);
-  const [periodDateOffset, setPeriodDateOffset] = useState<number>(0);
-
   // Transactions State (Cursor Pagination)
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -86,11 +135,6 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
-
-  // Analytics State
-  const [summaryData, setSummaryData] = useState<any>(null);
-  const [chartsData, setChartsData] = useState<any>(null);
-  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(false);
 
   // Search Debouncing
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -119,7 +163,9 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
 
       try {
         const filters: TransactionFilters = {
-          limit: 20,
+          limit: 50,
+          startDate: dateKey,
+          endDate: dateKey,
           search: debouncedSearch || undefined,
           type: selectedType,
           accountId: selectedAccountId,
@@ -138,7 +184,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         setIsRefreshing(false);
       }
     },
-    [debouncedSearch, selectedType, selectedAccountId, selectedPaymentMethod, selectedSort],
+    [dateKey, debouncedSearch, selectedType, selectedAccountId, selectedPaymentMethod, selectedSort],
   );
 
   // Reset & re-fetch when filters change
@@ -153,8 +199,10 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     setIsLoadingMore(true);
     try {
       const filters: TransactionFilters = {
-        limit: 20,
+        limit: 50,
         cursor: nextCursor,
+        startDate: dateKey,
+        endDate: dateKey,
         search: debouncedSearch || undefined,
         type: selectedType,
         accountId: selectedAccountId,
@@ -177,47 +225,6 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       setIsLoadingMore(false);
     }
   };
-
-  // Fetch Analytics Data
-  const fetchAnalytics = useCallback(async () => {
-    setIsLoadingAnalytics(true);
-    try {
-      // Calculate target date based on offset
-      const targetDate = new Date();
-      if (selectedPeriod === AnalyticsPeriod.MONTH) {
-        targetDate.setMonth(targetDate.getMonth() + periodDateOffset);
-      } else if (selectedPeriod === AnalyticsPeriod.YEAR) {
-        targetDate.setFullYear(targetDate.getFullYear() + periodDateOffset);
-      } else if (selectedPeriod === AnalyticsPeriod.WEEK) {
-        targetDate.setDate(targetDate.getDate() + periodDateOffset * 7);
-      } else if (selectedPeriod === AnalyticsPeriod.DAY) {
-        targetDate.setDate(targetDate.getDate() + periodDateOffset);
-      }
-
-      const dateStr = targetDate.toISOString().split('T')[0];
-      const [sumRes, chartRes] = await Promise.allSettled([
-        analyticsApi.getSummary({ period: selectedPeriod, date: dateStr }),
-        analyticsApi.getCharts({ period: selectedPeriod, date: dateStr }),
-      ]);
-
-      if (sumRes.status === 'fulfilled') {
-        setSummaryData(sumRes.value);
-      }
-      if (chartRes.status === 'fulfilled') {
-        setChartsData(chartRes.value);
-      }
-    } catch {
-      // Fallback
-    } finally {
-      setIsLoadingAnalytics(false);
-    }
-  }, [selectedPeriod, periodDateOffset]);
-
-  useEffect(() => {
-    if (activeTab === 'insights') {
-      fetchAnalytics();
-    }
-  }, [activeTab, fetchAnalytics]);
 
   // Delete transaction with UNDO toast
   const handleDelete = async (tx: Transaction) => {
@@ -330,9 +337,9 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               </TouchableOpacity>
             )}
             <View style={styles.headerTitleBlock}>
-              <Text style={styles.headerCaption}>PERSONAL FINANCE</Text>
+              <Text style={styles.headerCaption}>{dateHeaderLabel.toUpperCase()}</Text>
               <Text style={styles.headerTitle} numberOfLines={1}>
-                History & Insights
+                All Expenses
               </Text>
             </View>
           </View>
@@ -349,52 +356,19 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             </TouchableOpacity>
           )}
         </View>
-
-        {/* Tab Switcher: Full-width Segmented Control */}
-        <View style={styles.tabSwitcher}>
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'history' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('history')}
-            activeOpacity={0.8}
-          >
-            <AppIcon
-              name="Calendar"
-              size={14}
-              color={activeTab === 'history' ? (isDark ? '#FFFFFF' : '#0F172A') : isDark ? '#A1A1AA' : '#64748B'}
-            />
-            <Text style={[styles.tabBtnText, activeTab === 'history' && styles.tabBtnTextActive]}>
-              History
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'insights' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('insights')}
-            activeOpacity={0.8}
-          >
-            <AppIcon
-              name="BarChart3"
-              size={14}
-              color={activeTab === 'insights' ? (isDark ? '#FFFFFF' : '#0F172A') : isDark ? '#A1A1AA' : '#64748B'}
-            />
-            <Text style={[styles.tabBtnText, activeTab === 'insights' && styles.tabBtnTextActive]}>
-              Insights
-            </Text>
-          </TouchableOpacity>
-        </View>
       </View>
 
       {/* ======================================================== */}
-      {/* VIEW A: TRANSACTIONS HISTORY                             */}
+      {/* TRANSACTIONS FOR SELECTED DATE                           */}
       {/* ======================================================== */}
-      {activeTab === 'history' && (
-        <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
           {/* Search + Filter Row */}
           <View style={styles.searchRow}>
             <View style={styles.searchBar}>
               <AppIcon name="Search" size={17} color="#94A3B8" />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search history by merchant, notes..."
+                placeholder={`Search ${dateHeaderLabel}...`}
                 placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
                 value={searchQuery}
                 onChangeText={handleSearchChange}
@@ -535,6 +509,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     style={styles.txCard}
                     activeOpacity={0.7}
                     onPress={() => onEditTransaction?.(tx)}
+                    onLongPress={() => setActionMenuTx(tx)}
+                    delayLongPress={320}
                   >
                     <View style={[styles.catIconCircle, { backgroundColor: iconCfg.backgroundColor }]}>
                       <AppIcon name={iconCfg.iconName} size={18} color={iconCfg.iconColor} />
@@ -568,25 +544,6 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                           ? `₹${tx.amount.toLocaleString('en-IN')}`
                           : `-₹${tx.amount.toLocaleString('en-IN')}`}
                       </Text>
-
-                      <View style={styles.txActionsRow}>
-                        {onDuplicateTransaction && (
-                          <TouchableOpacity
-                            style={styles.actionBtn}
-                            onPress={() => onDuplicateTransaction(tx)}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                          >
-                            <AppIcon name="Plus" size={13} color="#94A3B8" />
-                          </TouchableOpacity>
-                        )}
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => handleDelete(tx)}
-                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                        >
-                          <AppIcon name="Trash2" size={13} color="#EF4444" />
-                        </TouchableOpacity>
-                      </View>
                     </View>
                   </TouchableOpacity>
                 );
@@ -607,173 +564,99 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 </TouchableOpacity>
               )}
 
-              <View style={{ height: 40 }} />
+              <View style={{ height: 100 }} />
             </ScrollView>
           )}
+      </View>
+
+      {/* Floating Bottom Date Navbar (matching BottomTabBar) */}
+      <View style={[styles.bottomNavWrapper, { bottom: bottomMargin }]}>
+        <View style={styles.bottomNavCapsule}>
+          <TouchableOpacity
+            style={[styles.bottomNavArrow, !canGoPrevDay && styles.bottomNavArrowDisabled]}
+            onPress={handlePrevDay}
+            disabled={!canGoPrevDay}
+            activeOpacity={0.7}
+            accessibilityLabel="Previous day"
+          >
+            <AppIcon
+              name="ChevronLeft"
+              size={18}
+              color={
+                canGoPrevDay
+                  ? isDark
+                    ? '#FFFFFF'
+                    : colors.navyDeep
+                  : isDark
+                  ? '#3F3F46'
+                  : '#CBD5E1'
+              }
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.bottomNavDateBtn}
+            onPress={() => setCalendarVisible(true)}
+            activeOpacity={0.75}
+            accessibilityLabel="Select date from calendar"
+          >
+            <AppIcon
+              name="Calendar"
+              size={15}
+              color={isDark ? '#FFFFFF' : colors.bluePrimary}
+            />
+            <Text style={styles.bottomNavDateText}>
+              {isSameLocalDay(activeDate, todayDate)
+                ? `Today · ${dateHeaderLabel}`
+                : dateHeaderLabel}
+            </Text>
+            <AppIcon
+              name="ChevronUp"
+              size={14}
+              color={isDark ? '#A1A1AA' : colors.textSecondary}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.bottomNavArrow, !canGoNextDay && styles.bottomNavArrowDisabled]}
+            onPress={handleNextDay}
+            disabled={!canGoNextDay}
+            activeOpacity={0.7}
+            accessibilityLabel="Next day"
+          >
+            <AppIcon
+              name="ChevronRight"
+              size={18}
+              color={
+                canGoNextDay
+                  ? isDark
+                    ? '#FFFFFF'
+                    : colors.navyDeep
+                  : isDark
+                  ? '#3F3F46'
+                  : '#CBD5E1'
+              }
+            />
+          </TouchableOpacity>
         </View>
-      )}
+      </View>
 
-      {/* ======================================================== */}
-      {/* VIEW B: INSIGHTS & ANALYTICS                             */}
-      {/* ======================================================== */}
-      {activeTab === 'insights' && (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.insightsScroll}>
-          {/* Period Selector Tabs */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.periodTabsScroll}>
-            {PERIODS.map((p) => {
-              const isSelected = selectedPeriod === p.key;
-              return (
-                <TouchableOpacity
-                  key={p.key}
-                  style={[styles.periodTab, isSelected && styles.periodTabActive]}
-                  onPress={() => {
-                    setSelectedPeriod(p.key);
-                    setPeriodDateOffset(0);
-                  }}
-                >
-                  <Text style={[styles.periodTabText, isSelected && styles.periodTabTextActive]}>
-                    {p.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+      <CalendarPickerModal
+        visible={calendarVisible}
+        selectedDate={activeDate}
+        minDate={minJoinDate}
+        maxDate={todayDate}
+        onSelectDate={updateActiveDate}
+        onClose={() => setCalendarVisible(false)}
+      />
 
-          {/* Period Navigator (Prev, Current, Next + Indian FY notice) */}
-          <View style={styles.periodNavigator}>
-            <TouchableOpacity
-              style={styles.navArrow}
-              onPress={() => setPeriodDateOffset((prev) => prev - 1)}
-            >
-              <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
-            </TouchableOpacity>
-
-            <View style={{ alignItems: 'center' }}>
-              <Text style={styles.periodNavigatorText}>
-                {summaryData?.periodLabel || (selectedPeriod === AnalyticsPeriod.YEAR ? getIndianFinancialYear() : 'Current Period')}
-              </Text>
-              {selectedPeriod === AnalyticsPeriod.YEAR && (
-                <Text style={styles.fySubtext}>Indian Financial Year (Apr - Mar)</Text>
-              )}
-            </View>
-
-            <TouchableOpacity
-              style={styles.navArrow}
-              disabled={periodDateOffset >= 0}
-              onPress={() => setPeriodDateOffset((prev) => prev + 1)}
-            >
-              <AppIcon
-                name="ChevronRight"
-                size={20}
-                color={periodDateOffset >= 0 ? '#94A3B8' : isDark ? '#FFFFFF' : '#0F172A'}
-              />
-            </TouchableOpacity>
-          </View>
-
-          {isLoadingAnalytics ? (
-            <View style={styles.centerContainer}>
-              <ActivityIndicator size="large" color={colors.bluePrimary} />
-              <Text style={styles.loadingText}>Calculating metrics...</Text>
-            </View>
-          ) : (
-            <>
-              {/* Summary Metrics Grid */}
-              <View style={styles.summaryGrid}>
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Total Income</Text>
-                  <Text style={[styles.summaryAmount, { color: '#16A34A' }]}>
-                    +₹{(summaryData?.income || 0).toLocaleString('en-IN')}
-                  </Text>
-                </View>
-
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Total Expenses</Text>
-                  <Text style={[styles.summaryAmount, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                    -₹{(summaryData?.expenses || 0).toLocaleString('en-IN')}
-                  </Text>
-                </View>
-
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Net Flow</Text>
-                  <Text
-                    style={[
-                      styles.summaryAmount,
-                      { color: (summaryData?.netFlow || 0) >= 0 ? colors.bluePrimary : '#EF4444' },
-                    ]}
-                  >
-                    ₹{(summaryData?.netFlow || 0).toLocaleString('en-IN')}
-                  </Text>
-                </View>
-
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Daily Average</Text>
-                  <Text style={styles.summaryAmount}>
-                    ₹{(summaryData?.averageDailySpend || 0).toLocaleString('en-IN')}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Category Spending Breakdown (Horizontal Bar Chart) */}
-              <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Category Spending</Text>
-                {chartsData?.categoryBreakdown && chartsData.categoryBreakdown.length > 0 ? (
-                  chartsData.categoryBreakdown.map((cat: any) => (
-                    <View key={cat.category} style={styles.barItem}>
-                      <View style={styles.barLabelRow}>
-                        <Text style={styles.barCategoryName}>{cat.category}</Text>
-                        <Text style={styles.barAmount}>₹{cat.amount.toLocaleString('en-IN')} ({cat.percentage}%)</Text>
-                      </View>
-                      <View style={styles.barTrack}>
-                        <View
-                          style={[
-                            styles.barFill,
-                            { width: `${Math.min(cat.percentage, 100)}%`, backgroundColor: cat.color || colors.bluePrimary },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  ))
-                ) : (
-                  <View style={styles.chartEmpty}>
-                    <Text style={styles.chartEmptyText}>No spending recorded in this period.</Text>
-                  </View>
-                )}
-              </View>
-
-              {/* Spending Trend */}
-              <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Spending Activity</Text>
-                {chartsData?.spendingTrend && chartsData.spendingTrend.length > 0 ? (
-                  <View style={styles.trendList}>
-                    {chartsData.spendingTrend.map((point: any, idx: number) => (
-                      <View key={idx} style={styles.trendRow}>
-                        <Text style={styles.trendLabel}>{point.label}</Text>
-                        <View style={styles.trendBarFill}>
-                          <View
-                            style={{
-                              height: 6,
-                              borderRadius: 3,
-                              backgroundColor: colors.bluePrimary,
-                              width: `${Math.min(100, Math.max(10, (point.amount / 5000) * 100))}%`,
-                            }}
-                          />
-                        </View>
-                        <Text style={styles.trendValue}>₹{point.amount.toLocaleString('en-IN')}</Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <View style={styles.chartEmpty}>
-                    <Text style={styles.chartEmptyText}>No trend activity available for this period.</Text>
-                  </View>
-                )}
-              </View>
-            </>
-          )}
-
-          <View style={{ height: 40 }} />
-        </ScrollView>
-      )}
+      <TransactionActionMenuModal
+        transaction={actionMenuTx}
+        onClose={() => setActionMenuTx(null)}
+        onEdit={onEditTransaction}
+        onDuplicate={onDuplicateTransaction}
+        onDelete={handleDelete}
+      />
     </View>
   );
 };
@@ -795,7 +678,6 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 12,
     },
     headerLeft: {
       flexDirection: 'row',
@@ -1255,5 +1137,54 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     chartEmptyText: {
       fontSize: 12.5,
       color: isDark ? '#A1A1AA' : '#64748B',
+    },
+    bottomNavWrapper: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      alignItems: 'center',
+      zIndex: 100,
+    },
+    bottomNavCapsule: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.96)' : 'rgba(255, 255, 255, 0.94)',
+      borderRadius: 36,
+      height: 58,
+      paddingHorizontal: 10,
+      minWidth: 270,
+      maxWidth: 340,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(226, 232, 240, 0.95)',
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.14,
+      shadowRadius: 22,
+      elevation: 10,
+    },
+    bottomNavArrow: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+    },
+    bottomNavArrowDisabled: {
+      opacity: 0.45,
+    },
+    bottomNavDateBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 20,
+    },
+    bottomNavDateText: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      color: isDark ? '#FFFFFF' : colors.navyDeep,
     },
   });

@@ -1480,8 +1480,10 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       });
 
       const appLockTree = getRenderedText();
-      expect(appLockTree).toContain('Enable Biometric Login');
-      expect(appLockTree).toContain('Setup App Password');
+      expect(appLockTree).toContain('Biometric Login');
+      expect(appLockTree).toContain('App Lock (4-Digit PIN)');
+      expect(appLockTree).toContain('Enable');
+      expect(appLockTree).toContain('Disable');
 
       // 5. Open Account Settings, tap Delete Account, enter password, and delete directly
       const openSettingsAgainBtn = renderer.root.findByProps({

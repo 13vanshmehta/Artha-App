@@ -16,10 +16,21 @@ import { AppIcon } from '../components/icons/AppIcon';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import { RecentDayGroup, Transaction, TransactionType } from '../api/types';
 import { transactionsApi } from '../api/transactions';
+import { analyticsApi } from '../api/analytics';
 import { queryClient } from '../state/queryClient';
-import { formatCurrentHeaderDate, formatTransactionTime } from '../utils/date';
+import {
+  formatCurrentHeaderDate,
+  formatTransactionDateGroup,
+  formatTransactionTime,
+  isSameLocalDay,
+  startOfLocalDay,
+  toLocalDateKey,
+} from '../utils/date';
+import { CalendarPickerModal } from '../components/common/CalendarPickerModal';
+import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
 import { HistoryScreen } from './HistoryScreen';
 
 interface TrackerScreenProps {
@@ -38,22 +49,53 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
   onDeleteTransaction,
 }) => {
   const { isDark, colors: themeColors } = useTheme();
+  const { user } = useAuth();
   const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
 
-  // Dynamic Current Date for Header (Refreshes past midnight)
-  const [currentDateHeader, setCurrentDateHeader] = useState(() => formatCurrentHeaderDate());
+  // Dynamic Current Date (Refreshes past midnight) & Calendar Selection
+  const [todayDate, setTodayDate] = useState(() => startOfLocalDay());
+  const [selectedDate, setSelectedDate] = useState(() => startOfLocalDay());
+  const [calendarVisible, setCalendarVisible] = useState(false);
+
+  const minJoinDate = useMemo(() => {
+    if (user?.createdAt) {
+      const parsed = new Date(user.createdAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        const joinedDay = startOfLocalDay(parsed);
+        return joinedDay.getTime() <= todayDate.getTime() ? joinedDay : todayDate;
+      }
+    }
+    return todayDate;
+  }, [user?.createdAt, todayDate]);
 
   useEffect(() => {
     // Check every minute if the calendar day rolled over
     const timer = setInterval(() => {
-      const formatted = formatCurrentHeaderDate();
-      setCurrentDateHeader((prev) => (prev !== formatted ? formatted : prev));
+      const nextToday = startOfLocalDay();
+      setTodayDate((prevToday) => {
+        if (!isSameLocalDay(prevToday, nextToday)) {
+          setSelectedDate((prevSelected) =>
+            isSameLocalDay(prevSelected, prevToday) ? nextToday : prevSelected,
+          );
+          return nextToday;
+        }
+        return prevToday;
+      });
     }, 60_000);
     return () => clearInterval(timer);
   }, []);
 
-  // Server state: 3-day recent groups
+  const selectedDateHeader = useMemo(
+    () => formatCurrentHeaderDate(selectedDate),
+    [selectedDate],
+  );
+
+  // Server state: selected day transactions & whole-month totals
   const [dayGroups, setDayGroups] = useState<RecentDayGroup[]>([]);
+  const [monthlyTotals, setMonthlyTotals] = useState<{ spent: number; income: number }>({
+    spent: 0,
+    income: 0,
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,8 +105,11 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // History & Insights Full Modal state
+  // History / All Expenses Full Modal state
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
+
+  // Long-press Transaction Action Menu state
+  const [actionMenuTx, setActionMenuTx] = useState<Transaction | null>(null);
 
   // Scroll idle timers for BottomTabBar auto-hide/show
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -99,29 +144,87 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
     lastOffsetY.current = currentY;
   };
 
-  // Fetch recent 3-day transactions
-  const fetchRecent = useCallback(async (refresh = false) => {
-    if (refresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setError(null);
-
-    try {
-      const res = await transactionsApi.getRecentTransactions();
-      if (res && Array.isArray(res.days)) {
-        setDayGroups(res.days);
+  // Fetch transactions for the selected date (default: Today)
+  const fetchRecent = useCallback(
+    async (refresh = false) => {
+      if (refresh) {
+        setIsRefreshing(true);
       } else {
-        setDayGroups([]);
+        setIsLoading(true);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Unable to load recent transactions.');
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
+      setError(null);
+
+      try {
+        const dateKey = toLocalDateKey(selectedDate);
+        const monthStart = new Date(
+          selectedDate.getFullYear(),
+          selectedDate.getMonth(),
+          1,
+        );
+        const monthEnd = new Date(
+          selectedDate.getFullYear(),
+          selectedDate.getMonth() + 1,
+          0,
+        );
+
+        const [res, summaryRes] = await Promise.all([
+          transactionsApi.getTransactions({
+            startDate: dateKey,
+            endDate: dateKey,
+            limit: 100,
+            sort: 'date_desc',
+          }),
+          analyticsApi
+            .getSummary({
+              period: 'CUSTOM',
+              startDate: toLocalDateKey(monthStart),
+              endDate: toLocalDateKey(monthEnd),
+            })
+            .catch(() => null),
+        ]);
+
+        if (summaryRes) {
+          setMonthlyTotals({
+            spent: summaryRes.expenses || 0,
+            income: summaryRes.income || 0,
+          });
+        }
+
+        const items = res?.items || [];
+        if (items.length === 0) {
+          setDayGroups([]);
+        } else {
+          let spentTotal = 0;
+          let incomeTotal = 0;
+          items.forEach((tx) => {
+            if (tx.type === TransactionType.EXPENSE) spentTotal += tx.amount;
+            else if (
+              tx.type === TransactionType.INCOME ||
+              tx.type === TransactionType.REFUND
+            ) {
+              incomeTotal += tx.amount;
+            }
+          });
+          setDayGroups([
+            {
+              date: dateKey,
+              dateLabel: formatTransactionDateGroup(selectedDate.toISOString()),
+              spentTotal,
+              incomeTotal,
+              transactionCount: items.length,
+              transactions: items,
+            },
+          ]);
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Unable to load transactions.');
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [selectedDate],
+  );
 
   useEffect(() => {
     fetchRecent();
@@ -168,26 +271,13 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
       .filter((group) => group.transactions.length > 0);
   }, [dayGroups, debouncedSearch]);
 
-  // 3-Day Overview Totals (Real calculations only)
-  const { totalSpent, totalIncome, net3Day } = useMemo(() => {
-    let spent = 0;
-    let income = 0;
-
-    dayGroups.forEach((day) => {
-      spent += day.spentTotal || 0;
-      income += day.incomeTotal || 0;
-    });
-
-    return {
-      totalSpent: spent,
-      totalIncome: income,
-      net3Day: income - spent,
-    };
-  }, [dayGroups]);
-
   const totalTransactionCount = useMemo(() => {
     return dayGroups.reduce((acc, d) => acc + (d.transactions?.length || 0), 0);
   }, [dayGroups]);
+
+  const filteredTotalCount = useMemo(() => {
+    return filteredDayGroups.reduce((acc, d) => acc + (d.transactions?.length || 0), 0);
+  }, [filteredDayGroups]);
 
   return (
     <View style={styles.screen}>
@@ -214,55 +304,66 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             <Text style={styles.headerTitle}>PE Tracker</Text>
           </View>
 
-          <View style={styles.datePill}>
-            <Text style={styles.datePillText}>{currentDateHeader}</Text>
-          </View>
+          <TouchableOpacity
+            style={styles.datePill}
+            activeOpacity={0.75}
+            onPress={() => setCalendarVisible(true)}
+            accessibilityLabel="Open calendar date picker"
+            accessibilityRole="button"
+          >
+            <AppIcon
+              name="Calendar"
+              size={14}
+              color={isDark ? '#FFFFFF' : colors.bluePrimary}
+            />
+            <Text style={styles.datePillText}>{selectedDateHeader}</Text>
+            <AppIcon
+              name="ChevronDown"
+              size={14}
+              color={isDark ? '#A1A1AA' : colors.textSecondary}
+            />
+          </TouchableOpacity>
         </View>
 
         {/* ======================================================== */}
-        {/* 2. OVERVIEW FINANCIAL SUMMARY STRIP (REAL 3-DAY DATA)    */}
+        {/* 2. OVERVIEW FINANCIAL SUMMARY STRIP (WHOLE MONTH)        */}
         {/* ======================================================== */}
         <View style={styles.summaryCard}>
           <View style={styles.summaryColumn}>
-            <Text style={styles.summaryLabel}>3-Day Spending</Text>
+            <Text style={styles.summaryLabel}>Total Spending</Text>
             <Text style={[styles.summaryValue, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-              ₹{totalSpent.toLocaleString('en-IN')}
+              ₹{monthlyTotals.spent.toLocaleString('en-IN')}
             </Text>
           </View>
 
           <View style={styles.summaryDivider} />
 
           <View style={styles.summaryColumn}>
-            <Text style={styles.summaryLabel}>3-Day Income</Text>
+            <Text style={styles.summaryLabel}>Total Income</Text>
             <Text style={[styles.summaryValue, { color: '#16A34A' }]}>
-              +₹{totalIncome.toLocaleString('en-IN')}
+              +₹{monthlyTotals.income.toLocaleString('en-IN')}
             </Text>
           </View>
 
           <View style={styles.summaryDivider} />
 
           <View style={styles.summaryColumn}>
-            <Text style={styles.summaryLabel}>Net Flow</Text>
-            <Text
-              style={[
-                styles.summaryValue,
-                { color: net3Day >= 0 ? colors.bluePrimary : '#EF4444' },
-              ]}
-            >
-              {net3Day >= 0 ? '+' : ''}₹{net3Day.toLocaleString('en-IN')}
+            <Text style={styles.summaryLabel}>Transactions</Text>
+            <Text style={[styles.summaryValue, { color: colors.bluePrimary }]}>
+              {totalTransactionCount}
             </Text>
           </View>
         </View>
 
         {/* ======================================================== */}
-        {/* 3. SEARCH BAR & BALANCED COMPACT ADD BUTTON              */}
+        {/* 3. SEARCH BAR & + EXPENSE BUTTON                         */}
         {/* ======================================================== */}
         <View style={styles.actionRow}>
           <View style={styles.searchBar}>
             <AppIcon name="Search" size={17} color="#94A3B8" />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search recent 3 days..."
+              placeholder="Search this day..."
               placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
               value={searchQuery}
               onChangeText={handleSearchChange}
@@ -281,19 +382,20 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             style={styles.addBtn}
             activeOpacity={0.85}
             onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
-            accessibilityLabel="Add transaction"
+            accessibilityLabel="Add expense"
           >
-            <AppIcon name="Plus" size={22} color="#FFFFFF" strokeWidth={2.5} />
+            <AppIcon name="Plus" size={16} color="#FFFFFF" strokeWidth={2.6} />
+            <Text style={styles.addBtnText}>Expense</Text>
           </TouchableOpacity>
         </View>
 
         {/* ======================================================== */}
-        {/* 4. RECENT 3-DAY TRANSACTIONS LIST                        */}
+        {/* 4. SELECTED DAY TRANSACTIONS LIST (MAX 6)                */}
         {/* ======================================================== */}
         {isLoading ? (
           <View style={styles.centerContainer}>
             <ActivityIndicator size="large" color={colors.bluePrimary} />
-            <Text style={styles.loadingText}>Loading recent transactions...</Text>
+            <Text style={styles.loadingText}>Loading transactions...</Text>
           </View>
         ) : error ? (
           <View style={styles.centerContainer}>
@@ -307,9 +409,9 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
         ) : totalTransactionCount === 0 ? (
           <View style={styles.emptyContainer}>
             <AppIcon name="ReceiptText" size={44} color={isDark ? '#3F3F46' : '#CBD5E1'} />
-            <Text style={styles.emptyTitle}>No recent transactions</Text>
+            <Text style={styles.emptyTitle}>No transactions on this day</Text>
             <Text style={styles.emptySubtitle}>
-              Tap the "+" button above to log your first expense or income.
+              Tap "+ Expense" above to log an expense or income.
             </Text>
           </View>
         ) : filteredDayGroups.length === 0 ? (
@@ -317,12 +419,14 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             <AppIcon name="Search" size={38} color="#94A3B8" />
             <Text style={styles.emptyTitle}>No results found</Text>
             <Text style={styles.emptySubtitle}>
-              No recent transactions match "{debouncedSearch}".
+              No transactions match "{debouncedSearch}" on this day.
             </Text>
           </View>
         ) : (
           <View style={styles.transactionsContainer}>
-            {filteredDayGroups.map((group) => (
+            {filteredDayGroups.map((group) => {
+              const previewTransactions = group.transactions.slice(0, 6);
+              return (
               <View key={group.date || group.dateLabel} style={styles.daySection}>
                 {/* Daily Header Summary */}
                 <View style={styles.dayHeaderRow}>
@@ -336,9 +440,9 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                   </Text>
                 </View>
 
-                {/* Day's Transactions Card */}
+                {/* Day's Transactions Card (capped at 6) */}
                 <View style={styles.dayCard}>
-                  {group.transactions.map((tx, idx) => {
+                  {previewTransactions.map((tx, idx) => {
                     const catConfig = getCategoryIconConfig(tx.category, isDark);
                     const isIncome =
                       tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
@@ -349,10 +453,12 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                         key={tx.id}
                         style={[
                           styles.transactionRow,
-                          idx === group.transactions.length - 1 && { borderBottomWidth: 0 },
+                          idx === previewTransactions.length - 1 && { borderBottomWidth: 0 },
                         ]}
                         activeOpacity={0.7}
                         onPress={() => onEditTransaction?.(tx)}
+                        onLongPress={() => setActionMenuTx(tx)}
+                        delayLongPress={320}
                       >
                         <View
                           style={[
@@ -394,42 +500,26 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                               ? `₹${tx.amount.toLocaleString('en-IN')}`
                               : `-₹${tx.amount.toLocaleString('en-IN')}`}
                           </Text>
-
-                          <View style={styles.txActionsRow}>
-                            {onDuplicateTransaction && (
-                              <TouchableOpacity
-                                style={styles.actionBtn}
-                                onPress={() => onDuplicateTransaction(tx)}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                              >
-                                <AppIcon name="Plus" size={13} color="#94A3B8" />
-                              </TouchableOpacity>
-                            )}
-                            {onDeleteTransaction && (
-                              <TouchableOpacity
-                                style={styles.actionBtn}
-                                onPress={() => onDeleteTransaction(tx.id, tx.merchant || undefined)}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                              >
-                                <AppIcon name="Trash2" size={13} color="#EF4444" />
-                              </TouchableOpacity>
-                            )}
-                          </View>
                         </View>
                       </TouchableOpacity>
                     );
                   })}
                 </View>
               </View>
-            ))}
+              );
+            })}
 
-            {/* View All History & Insights Link */}
+            {/* View All Expenses Link */}
             <TouchableOpacity
               style={styles.viewAllRow}
               activeOpacity={0.75}
               onPress={() => setHistoryModalVisible(true)}
             >
-              <Text style={styles.viewAllText}>View All History & Insights</Text>
+              <Text style={styles.viewAllText}>
+                {filteredTotalCount > 6
+                  ? `View All Expenses (${filteredTotalCount})`
+                  : 'View All Expenses'}
+              </Text>
               <AppIcon name="ArrowRight" size={16} color={colors.bluePrimary} />
             </TouchableOpacity>
           </View>
@@ -438,13 +528,38 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
         <View style={styles.bottomSpacer} />
       </ScrollView>
 
-      {/* Dedicated History & Insights Full Modal */}
+      {/* Header Calendar Date Picker Modal */}
+      <CalendarPickerModal
+        visible={calendarVisible}
+        selectedDate={selectedDate}
+        minDate={minJoinDate}
+        maxDate={todayDate}
+        onSelectDate={(date) => setSelectedDate(startOfLocalDay(date))}
+        onClose={() => setCalendarVisible(false)}
+      />
+
+      {/* Long-Press Transaction Action Menu */}
+      <TransactionActionMenuModal
+        transaction={actionMenuTx}
+        onClose={() => setActionMenuTx(null)}
+        onEdit={onEditTransaction}
+        onDuplicate={onDuplicateTransaction}
+        onDelete={
+          onDeleteTransaction
+            ? (tx) => onDeleteTransaction(tx.id, tx.merchant || undefined)
+            : undefined
+        }
+      />
+
+      {/* Dedicated All Expenses Full Modal */}
       <Modal
         visible={historyModalVisible}
         animationType="slide"
         onRequestClose={() => setHistoryModalVisible(false)}
       >
         <HistoryScreen
+          selectedDate={selectedDate}
+          onDateChange={(date) => setSelectedDate(startOfLocalDay(date))}
           onClose={() => setHistoryModalVisible(false)}
           onEditTransaction={(tx) => {
             setHistoryModalVisible(false);
@@ -492,12 +607,15 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       letterSpacing: -0.6,
     },
     datePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
       backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E2E8F0',
       borderRadius: 16,
       paddingHorizontal: 12,
-      paddingVertical: 6,
+      paddingVertical: 7,
     },
     datePillText: {
       fontSize: 12,
@@ -557,12 +675,19 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       padding: 0,
     },
     addBtn: {
-      width: 48,
       height: 48,
+      paddingHorizontal: 14,
       borderRadius: 16,
       backgroundColor: colors.bluePrimary,
+      flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      gap: 5,
+    },
+    addBtnText: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      color: '#FFFFFF',
     },
     transactionsContainer: {
       marginTop: 4,

@@ -34,6 +34,7 @@ import {
   formatLastActive,
   platformIcon,
 } from '../services/sessionsApi';
+import { secureStorage } from '../services/secureStorage';
 
 interface AccountScreenProps {
   onScrollingChange?: (isScrolling: boolean) => void;
@@ -124,6 +125,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     supportedBiometry,
     toggleBiometrics,
     configurePin,
+    unlockWithPin,
   } = useAuth();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -200,6 +202,15 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
   const [pinDisableCurrent, setPinDisableCurrent] = useState('');
   const [pinDisableError, setPinDisableError] = useState<string | null>(null);
   const [disablingPin, setDisablingPin] = useState(false);
+  // Change PIN state
+  const [showChangePinModal, setShowChangePinModal] = useState(false);
+  const [changePinStep, setChangePinStep] = useState<'verify' | 'enter' | 'confirm'>('verify');
+  const [changePinVerifyCurrent, setChangePinVerifyCurrent] = useState('');
+  const [changePinVerifiedCurrent, setChangePinVerifiedCurrent] = useState('');
+  const [changePinDraft, setChangePinDraft] = useState('');
+  const [changePinCurrent, setChangePinCurrent] = useState('');
+  const [changePinError, setChangePinError] = useState<string | null>(null);
+  const [changingPin, setChangingPin] = useState(false);
   const isBiometricSupported = Boolean(supportedBiometry);
 
   // Active Sessions state — real data fetched from backend
@@ -489,7 +500,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
   // 3. Biometric and App Password
   const handleToggleBiometric = async (val: boolean) => {
-    if (biometricBusy) return;
+    if (biometricBusy || val === biometricLoginEnabled) return;
 
     if (val && !isBiometricSupported) {
       toast.error(
@@ -501,6 +512,21 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
     setBiometricBusy(true);
     try {
+      // When disabling, verify biometric identity first before proceeding
+      if (!val && user) {
+        const verifyRes = await secureStorage.authenticateWithBiometrics(user.id);
+        if (!verifyRes.success) {
+          setBiometricBusy(false);
+          if (!verifyRes.cancelled) {
+            toast.error(
+              verifyRes.errorMessage ?? 'Biometric verification failed.',
+              'Device Security',
+            );
+          }
+          return;
+        }
+      }
+
       await toggleBiometrics(val);
       setBiometricLoginEnabled(val);
       toast.success(
@@ -586,7 +612,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
   };
 
   const handleTogglePin = (val: boolean) => {
-    if (disablingPin) return;
+    if (disablingPin || val === pinEnabled) return;
     if (val) {
       openPinSetup();
     } else {
@@ -632,6 +658,125 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       setPinDisableCurrent('');
     } finally {
       setDisablingPin(false);
+    }
+  };
+
+  // Change PIN flow: verify current -> enter new -> confirm new
+  const openChangePinModal = () => {
+    setChangePinStep('verify');
+    setChangePinVerifyCurrent('');
+    setChangePinVerifiedCurrent('');
+    setChangePinDraft('');
+    setChangePinCurrent('');
+    setChangePinError(null);
+    setShowChangePinModal(true);
+  };
+
+  const handleChangePinDigitPress = (digit: string) => {
+    if (changingPin || digit === '') return;
+    setChangePinError(null);
+
+    const isVerifyStep = changePinStep === 'verify';
+    const currentValue = isVerifyStep
+      ? changePinVerifyCurrent
+      : changePinCurrent;
+    const setter = isVerifyStep
+      ? setChangePinVerifyCurrent
+      : setChangePinCurrent;
+
+    if (digit === 'DEL') {
+      if (currentValue.length > 0) {
+        animatePinDot(currentValue.length - 1);
+        setter((prev) => prev.slice(0, -1));
+      }
+      return;
+    }
+
+    if (currentValue.length < 4) {
+      const next = currentValue + digit;
+      animatePinDot(next.length - 1);
+      setter(next);
+      if (next.length === 4) {
+        if (changePinStep === 'verify') {
+          // Verify current PIN against local store
+          handleVerifyCurrentPinForChange(next);
+        } else if (changePinStep === 'enter') {
+          // Store the new PIN draft and move to confirm
+          setTimeout(() => {
+            setChangePinDraft(next);
+            setChangePinCurrent('');
+            setChangePinStep('confirm');
+          }, 100);
+        } else {
+          // Confirm step — check if PINs match
+          if (next === changePinDraft) {
+            handleCompleteChangePinSetup(next);
+          } else {
+            setChangePinError('PINs do not match. Please try again.');
+            triggerPinShake();
+            setTimeout(() => {
+              setChangePinStep('enter');
+              setChangePinDraft('');
+              setChangePinCurrent('');
+            }, 600);
+          }
+        }
+      }
+    }
+  };
+
+  const handleVerifyCurrentPinForChange = async (currentPin: string) => {
+    setChangingPin(true);
+    setChangePinError(null);
+    try {
+      if (!user) throw new Error('Not authenticated.');
+      const verifyRes = await unlockWithPin(currentPin);
+      if (!verifyRes.success) {
+        setChangePinError(
+          verifyRes.errorMessage ?? 'Incorrect PIN. Please try again.',
+        );
+        triggerPinShake();
+        setChangePinVerifyCurrent('');
+        return;
+      }
+      // Retain verified current PIN so configurePin can pass it to PATCH /users/me/security
+      setChangePinVerifiedCurrent(currentPin);
+      setTimeout(() => {
+        setChangePinVerifyCurrent('');
+        setChangePinCurrent('');
+        setChangePinStep('enter');
+      }, 100);
+    } catch (err: any) {
+      setChangePinError(err?.message ?? 'Verification failed.');
+      triggerPinShake();
+      setChangePinVerifyCurrent('');
+    } finally {
+      setChangingPin(false);
+    }
+  };
+
+  const handleCompleteChangePinSetup = async (newPin: string) => {
+    setChangingPin(true);
+    setChangePinError(null);
+    try {
+      await configurePin({
+        enable: true,
+        newPin,
+        currentPin: changePinVerifiedCurrent,
+      });
+      setShowChangePinModal(false);
+      setChangePinStep('verify');
+      setChangePinVerifyCurrent('');
+      setChangePinVerifiedCurrent('');
+      setChangePinDraft('');
+      setChangePinCurrent('');
+      toast.success('App Lock PIN changed successfully.', 'App Security');
+    } catch (err: any) {
+      setChangePinError(err?.message ?? 'Could not change app PIN.');
+      setChangePinCurrent('');
+      triggerPinShake();
+    } finally {
+      setChangingPin(false);
     }
   };
 
@@ -1739,23 +1884,60 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.cleanCard}>
-            {/* 1. Enable Biometric Login */}
+            {/* 1. Biometric Login */}
             <View style={styles.cleanSwitchItem}>
               <View style={styles.cleanSwitchItemLeft}>
                 <AppIcon name="Shield" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
-                <Text style={styles.cleanSwitchItemLabel}>Enable Biometric Login</Text>
+                <Text style={styles.cleanSwitchItemLabel}>Biometric Login</Text>
               </View>
               {biometricBusy ? (
                 <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
               ) : (
-                <Switch
-                  value={biometricLoginEnabled}
-                  onValueChange={handleToggleBiometric}
-                  disabled={!isBiometricSupported && !biometricLoginEnabled}
-                  trackColor={{ false: isDark ? 'rgba(255, 255, 255, 0.2)' : '#CBD5E1', true: isDark ? '#F58A07' : colors.navyPrimary }}
-                  thumbColor="#FFFFFF"
-                  testID="enable-biometrics-switch"
-                />
+                <View style={styles.themeSegmentTrack}>
+                  <TouchableOpacity
+                    style={[
+                      styles.themeSegmentBtn,
+                      biometricLoginEnabled && styles.themeSegmentBtnActive,
+                    ]}
+                    onPress={() => handleToggleBiometric(true)}
+                    disabled={!isBiometricSupported && !biometricLoginEnabled}
+                    activeOpacity={0.7}
+                    testID="biometrics-enable-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel="Enable Biometric Login"
+                  >
+                    <Text
+                      style={[
+                        styles.themeSegmentText,
+                        biometricLoginEnabled && styles.themeSegmentTextActive,
+                      ]}
+                    >
+                      Enable
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.themeSegmentBtn,
+                      !biometricLoginEnabled && styles.themeSegmentBtnActive,
+                    ]}
+                    onPress={() => handleToggleBiometric(false)}
+                    disabled={!isBiometricSupported && !biometricLoginEnabled}
+                    activeOpacity={0.7}
+                    testID="biometrics-disable-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel="Disable Biometric Login"
+                  >
+                    <Text
+                      style={[
+                        styles.themeSegmentText,
+                        !biometricLoginEnabled && styles.themeSegmentTextActive,
+                      ]}
+                    >
+                      Disable
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
 
@@ -1773,16 +1955,73 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             <View style={styles.cleanSwitchItem}>
               <View style={styles.cleanSwitchItemLeft}>
                 <AppIcon name="Lock" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
-                <Text style={styles.cleanSwitchItemLabel}>Setup App Password / 4-Digit PIN</Text>
+                <Text style={styles.cleanSwitchItemLabel}>App Lock (4-Digit PIN)</Text>
               </View>
-              <Switch
-                value={pinEnabled}
-                onValueChange={handleTogglePin}
-                trackColor={{ false: isDark ? 'rgba(255, 255, 255, 0.2)' : '#CBD5E1', true: isDark ? '#F58A07' : colors.navyPrimary }}
-                thumbColor="#FFFFFF"
-                testID="enable-pin-switch"
-              />
+              <View style={styles.themeSegmentTrack}>
+                <TouchableOpacity
+                  style={[
+                    styles.themeSegmentBtn,
+                    pinEnabled && styles.themeSegmentBtnActive,
+                  ]}
+                  onPress={() => handleTogglePin(true)}
+                  disabled={disablingPin}
+                  activeOpacity={0.7}
+                  testID="pin-enable-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Enable App Lock PIN"
+                >
+                  <Text
+                    style={[
+                      styles.themeSegmentText,
+                      pinEnabled && styles.themeSegmentTextActive,
+                    ]}
+                  >
+                    Enable
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.themeSegmentBtn,
+                    !pinEnabled && styles.themeSegmentBtnActive,
+                  ]}
+                  onPress={() => handleTogglePin(false)}
+                  disabled={disablingPin}
+                  activeOpacity={0.7}
+                  testID="pin-disable-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Disable App Lock PIN"
+                >
+                  <Text
+                    style={[
+                      styles.themeSegmentText,
+                      !pinEnabled && styles.themeSegmentTextActive,
+                    ]}
+                  >
+                    Disable
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
+
+            {/* 3. Change App Lock PIN (only visible when PIN is enabled) */}
+            {pinEnabled && (
+              <>
+                <View style={styles.divider} />
+                <TouchableOpacity
+                  style={styles.cleanSwitchItem}
+                  onPress={openChangePinModal}
+                  activeOpacity={0.7}
+                  testID="change-pin-btn"
+                >
+                  <View style={styles.cleanSwitchItemLeft}>
+                    <AppIcon name="Key" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                    <Text style={styles.cleanSwitchItemLabel}>Change App Lock PIN</Text>
+                  </View>
+                  <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+                </TouchableOpacity>
+              </>
+            )}
 
           </View>
         </ScrollView>
@@ -1975,6 +2214,116 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               <View style={styles.pinSavingIndicator}>
                 <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
                 <Text style={styles.pinSavingText}>Removing App Lock…</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Sub-Modal: Change App Lock PIN (verify current → enter new → confirm new) */}
+      <Modal
+        visible={showChangePinModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!changingPin) setShowChangePinModal(false);
+        }}
+      >
+        <View style={styles.pinModalBackdrop}>
+          <View style={styles.pinModalCard}>
+            {/* iOS Glass Handle */}
+            <View style={styles.pinModalHandle} />
+
+            <View style={styles.pinModalHeader}>
+              <Text style={styles.pinModalTitle}>
+                {changePinStep === 'verify'
+                  ? 'Enter Current PIN'
+                  : changePinStep === 'enter'
+                    ? 'Set New PIN'
+                    : 'Confirm New PIN'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowChangePinModal(false)}
+                disabled={changingPin}
+                style={styles.pinModalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close Change PIN"
+              >
+                <AppIcon name="X" size={16} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.pinModalSub}>
+              {changePinStep === 'verify'
+                ? 'Confirm your current PIN to change it.'
+                : changePinStep === 'enter'
+                  ? 'Create a new 4-digit PIN for Artha.'
+                  : 'Re-enter your new 4-digit PIN to confirm.'}
+            </Text>
+
+            {changePinError ? (
+              <View style={styles.pinErrorBanner}>
+                <Text style={styles.pinErrorText}>{changePinError}</Text>
+              </View>
+            ) : null}
+
+            {/* 4 Animated PIN Dots with Shake on error */}
+            <Animated.View
+              style={[
+                styles.pinDotsRow,
+                { transform: [{ translateX: pinShakeAnim }] },
+              ]}
+            >
+              {Array.from({ length: 4 }).map((_, index) => {
+                const currentVal =
+                  changePinStep === 'verify'
+                    ? changePinVerifyCurrent
+                    : changePinCurrent;
+                const isFilled = index < currentVal.length;
+                return (
+                  <Animated.View
+                    key={index}
+                    style={[
+                      styles.pinDot,
+                      isFilled && styles.pinDotFilled,
+                      { transform: [{ scale: pinDotAnims[index] }] },
+                    ]}
+                  />
+                );
+              })}
+            </Animated.View>
+
+            <View style={styles.pinKeypadGrid}>
+              {PIN_KEYPAD_ROWS.map((row, rIdx) => (
+                <View key={rIdx} style={styles.pinKeypadRow}>
+                  {row.map((key, cIdx) =>
+                    key === '' ? (
+                      <View key={`spacer-${cIdx}`} style={styles.pinKeypadKeySpacer} />
+                    ) : (
+                      <TouchableOpacity
+                        key={key}
+                        activeOpacity={0.4}
+                        style={styles.pinKeypadKey}
+                        disabled={changingPin}
+                        onPress={() => handleChangePinDigitPress(key)}
+                        testID={`pin-change-key-${key}`}
+                      >
+                        <Text style={styles.pinKeypadKeyText}>
+                          {key === 'DEL' ? '⌫' : key}
+                        </Text>
+                      </TouchableOpacity>
+                    ),
+                  )}
+                </View>
+              ))}
+            </View>
+
+            {changingPin ? (
+              <View style={styles.pinSavingIndicator}>
+                <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <Text style={styles.pinSavingText}>
+                  {changePinStep === 'verify' ? 'Verifying…' : 'Saving PIN…'}
+                </Text>
               </View>
             ) : null}
           </View>
@@ -3148,11 +3497,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     paddingVertical: 14,
   },
   cleanSwitchItemLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    marginRight: 10,
   },
   cleanSwitchItemLabel: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: '600',
     color: isDark ? '#FFFFFF' : themeColors.textPrimary,
