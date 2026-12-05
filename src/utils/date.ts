@@ -22,6 +22,25 @@ export function isSameLocalDay(a: Date, b: Date): boolean {
   );
 }
 
+/**
+ * Short phrase for the day a transaction happened, for messages:
+ * "today", "yesterday" or "on Mon, 1 Dec" (year added when not this year).
+ */
+export function describeTransactionDay(isoString: string | undefined, now: Date = new Date()): string {
+  const d = isoString ? new Date(isoString) : now;
+  if (Number.isNaN(d.getTime())) return 'today';
+  if (isSameLocalDay(d, now)) return 'today';
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (isSameLocalDay(d, yesterday)) return 'yesterday';
+  const weekday = d.toLocaleDateString('en-IN', { weekday: 'short' });
+  const dayMonth = d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  });
+  return `on ${weekday}, ${dayMonth}`;
+}
+
 export function formatCurrentHeaderDate(now: Date = new Date()): string {
   // Format: "Sun, 15 Nov 2026"
   const weekday = now.toLocaleDateString('en-IN', { weekday: 'short' });

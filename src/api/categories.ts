@@ -16,4 +16,10 @@ export const categoriesApi = {
     });
     return res.category;
   },
+
+  async deleteCategory(id: string): Promise<void> {
+    await apiClient.request(`/categories/${id}`, {
+      method: 'DELETE',
+    });
+  },
 };

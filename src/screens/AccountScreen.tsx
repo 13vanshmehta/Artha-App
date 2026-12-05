@@ -9,7 +9,6 @@ import {
   RefreshControl,
   TextInput,
   Switch,
-  Modal,
   Share,
   ActivityIndicator,
   Image,
@@ -17,6 +16,7 @@ import {
   NativeScrollEvent,
   Platform,
 } from 'react-native';
+import { Modal } from '../components/common/Modal';
 import { colors } from '../theme/colors';
 import { spacing, borderRadius, shadows } from '../theme/spacing';
 import { Icon, IconName } from '../components/common/Icon';

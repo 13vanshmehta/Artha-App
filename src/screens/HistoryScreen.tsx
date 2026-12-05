@@ -11,8 +11,12 @@ import {
   Platform,
   StatusBar,
 } from 'react-native';
+import { transactionTypeLabel } from '../utils/transactionLabels';
+import { describeApiError } from '../utils/apiErrors';
+import { transactionMetaLine } from '../utils/refunds';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
+import { HistorySkeleton } from '../components/common/Skeleton';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -192,6 +196,13 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     fetchTransactionsList();
   }, [fetchTransactionsList]);
 
+  // Refresh in place when a transaction is added, edited or deleted elsewhere.
+  useEffect(() => {
+    return queryClient.subscribe(['transactions'], () => {
+      fetchTransactionsList(true);
+    });
+  }, [fetchTransactionsList]);
+
   // Load Next Page (Cursor Pagination)
   const handleLoadMore = async () => {
     if (!hasMore || !nextCursor || isLoadingMore || isLoadingInitial) return;
@@ -226,7 +237,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     }
   };
 
-  // Delete transaction with UNDO toast
+  // Delete transaction (after confirmation)
   const handleDelete = async (tx: Transaction) => {
     const confirmed = await alert.confirm({
       title: 'Delete Transaction',
@@ -250,25 +261,13 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       // Optimistically remove from list
       setTransactions((prev) => prev.filter((t) => t.id !== tx.id));
 
-      // Show Undo Toast
-      toast.action(
-        `Deleted ₹${tx.amount.toLocaleString('en-IN')}`,
-        'UNDO',
-        async () => {
-          try {
-            await transactionsApi.restoreTransaction(tx.id);
-            queryClient.invalidateQueries(['transactions']);
-            queryClient.invalidateQueries(['home']);
-            fetchTransactionsList(true);
-            toast.success('Transaction restored.', 'Restored');
-          } catch {
-            toast.error('Unable to restore transaction.', 'Restore Failed');
-          }
-        },
-        'Transaction Deleted',
-      );
+      // App's delete handler already shows its own toast.
+      if (!onDeleteTransaction) {
+        toast.success(`Deleted ${tx.merchant || tx.category || 'transaction'}.`, 'Transaction Deleted');
+      }
     } catch (err: any) {
-      toast.error(err.message || 'Failed to delete transaction.', 'Error');
+      const { title, message } = describeApiError(err, 'delete the transaction');
+      toast.error(message, title);
     }
   };
 
@@ -407,7 +406,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     onPress={() => setSelectedType(t)}
                   >
                     <Text style={[styles.drawerChipText, selectedType === t && styles.drawerChipTextActive]}>
-                      {t ? t : 'All Types'}
+                      {t ? transactionTypeLabel(t) : 'All Types'}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -463,10 +462,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
 
           {/* Transactions List */}
           {isLoadingInitial ? (
-            <View style={styles.centerContainer}>
-              <ActivityIndicator size="large" color={colors.bluePrimary} />
-              <Text style={styles.loadingText}>Loading transactions...</Text>
-            </View>
+            <HistorySkeleton />
           ) : txError ? (
             <View style={styles.centerContainer}>
               <AppIcon name="CircleAlert" size={36} color="#EF4444" />
@@ -507,8 +503,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                   <TouchableOpacity
                     key={tx.id}
                     style={styles.txCard}
-                    activeOpacity={0.7}
-                    onPress={() => onEditTransaction?.(tx)}
+                    activeOpacity={0.85}
                     onLongPress={() => setActionMenuTx(tx)}
                     delayLongPress={320}
                   >
@@ -521,9 +516,11 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                         {tx.merchant || tx.category}
                       </Text>
                       <Text style={styles.txMeta} numberOfLines={1}>
-                        {tx.accountName ? `${tx.accountName} · ` : ''}
-                        {tx.paymentMethod}
-                        {tx.notes ? ` · "${tx.notes}"` : ''}
+                        {transactionMetaLine(tx, {
+                          title: tx.merchant || tx.category,
+                          showAccount: true,
+                          showNotes: true,
+                        })}
                       </Text>
                     </View>
 
@@ -881,6 +878,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     txInfo: {
       flex: 1,
+      minWidth: 0,
       justifyContent: 'center',
     },
     txMerchant: {
@@ -896,6 +894,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     txRight: {
       alignItems: 'flex-end',
       marginLeft: 8,
+      flexShrink: 0,
     },
     txAmount: {
       fontSize: 14.5,

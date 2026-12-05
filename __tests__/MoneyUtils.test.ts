@@ -6,6 +6,7 @@ import {
   comparePaise,
   addPaise,
   subPaise,
+  toPaiseBigInt,
 } from '../src/utils/money';
 
 describe('Centralized Money Utilities', () => {
@@ -92,5 +93,25 @@ describe('Centralized Money Utilities', () => {
     it('subtracts paise amounts safely', () => {
       expect(subPaise('50000', '15025')).toBe('34975');
     });
+  });
+});
+
+describe('money helpers never throw', () => {
+  it('reads integer paise', () => {
+    expect(formatPaise('15937')).toBe('₹159.37');
+    expect(toPaiseBigInt(15937)).toBe(15937n);
+    expect(paiseMinorToDecimal('15937')).toBe(159.37);
+  });
+  it('treats fractional values as rupees instead of throwing', () => {
+    expect(formatPaise(159.37)).toBe('₹159.37');
+    expect(formatPaise('159.37')).toBe('₹159.37');
+    expect(addPaise('100', 1.5)).toBe('250');
+    expect(comparePaise('15937', 159.37)).toBe(0);
+  });
+  it('maps garbage to zero', () => {
+    expect(formatPaise('abc')).toBe('₹0');
+    expect(toPaiseBigInt(NaN)).toBe(0n);
+    expect(decimalInputToPaiseMinor('1.2.3')).toBe('0');
+    expect(decimalInputToPaiseMinor('₹1,240.50')).toBe('124050');
   });
 });

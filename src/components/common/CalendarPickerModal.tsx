@@ -1,12 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
-  Modal,
+  Animated,
+  Easing,
+  LayoutChangeEvent,
+  PanResponder,
   Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Modal } from './Modal';
 import { useTheme } from '../../context/ThemeContext';
 import { colors } from '../../theme/colors';
 import { isSameLocalDay, startOfLocalDay } from '../../utils/date';
@@ -22,6 +32,15 @@ interface CalendarPickerModalProps {
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** Horizontal travel (px) or flick speed (px/ms) that commits a month change. */
+const SWIPE_DISTANCE = 48;
+const SWIPE_VELOCITY = 0.35;
+/** How far the grid follows the finger past the first/last allowed month. */
+const EDGE_RESISTANCE = 0.22;
+
+/** Months since year 0, so prev/next is just ±1. */
+const monthIndexOf = (d: Date) => d.getFullYear() * 12 + d.getMonth();
 
 export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
   visible,
@@ -41,55 +60,129 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
     [selectedDate],
   );
 
-  const [displayYear, setDisplayYear] = useState(() =>
-    normalizedSelected.getFullYear(),
+  const [displayIndex, setDisplayIndex] = useState(() =>
+    monthIndexOf(normalizedSelected),
   );
-  const [displayMonth, setDisplayMonth] = useState(() =>
-    normalizedSelected.getMonth(),
-  );
+  const displayYear = Math.floor(displayIndex / 12);
+  const displayMonth = displayIndex % 12;
+
+  const minIndex = monthIndexOf(normalizedMin);
+  const maxIndex = monthIndexOf(normalizedMax);
+  const canGoPrevMonth = displayIndex > minIndex;
+  const canGoNextMonth = displayIndex < maxIndex;
+
+  // --- Swipe / slide animation -------------------------------------------
+  const slideX = useRef(new Animated.Value(0)).current;
+  const gridWidthRef = useRef(320);
+  const animatingRef = useRef(false);
+  /** Direction of a month change waiting to slide in after re-render. */
+  const enteringFromRef = useRef<0 | 1 | -1>(0);
 
   useEffect(() => {
     if (visible) {
-      setDisplayYear(normalizedSelected.getFullYear());
-      setDisplayMonth(normalizedSelected.getMonth());
+      slideX.setValue(0);
+      animatingRef.current = false;
+      enteringFromRef.current = 0;
+      setDisplayIndex(monthIndexOf(normalizedSelected));
     }
-  }, [visible, normalizedSelected]);
+  }, [visible, normalizedSelected, slideX]);
 
-  const canGoPrevMonth = useMemo(() => {
-    return (
-      displayYear > normalizedMin.getFullYear() ||
-      (displayYear === normalizedMin.getFullYear() &&
-        displayMonth > normalizedMin.getMonth())
-    );
-  }, [displayYear, displayMonth, normalizedMin]);
-
-  const canGoNextMonth = useMemo(() => {
-    return (
-      displayYear < normalizedMax.getFullYear() ||
-      (displayYear === normalizedMax.getFullYear() &&
-        displayMonth < normalizedMax.getMonth())
-    );
-  }, [displayYear, displayMonth, normalizedMax]);
-
-  const handlePrevMonth = () => {
-    if (!canGoPrevMonth) return;
-    if (displayMonth === 0) {
-      setDisplayYear((y) => y - 1);
-      setDisplayMonth(11);
-    } else {
-      setDisplayMonth((m) => m - 1);
+  /** Slide the current month out, switch, then slide the new one in. */
+  const goToMonth = (delta: 1 | -1) => {
+    if (animatingRef.current) return;
+    const allowed = delta < 0 ? canGoPrevMonth : canGoNextMonth;
+    if (!allowed) {
+      Animated.spring(slideX, {
+        toValue: 0,
+        useNativeDriver: true,
+        bounciness: 6,
+      }).start();
+      return;
     }
+    animatingRef.current = true;
+    Animated.timing(slideX, {
+      toValue: -delta * gridWidthRef.current,
+      duration: 150,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true,
+    }).start(() => {
+      enteringFromRef.current = delta;
+      setDisplayIndex(i => i + delta);
+    });
   };
 
-  const handleNextMonth = () => {
-    if (!canGoNextMonth) return;
-    if (displayMonth === 11) {
-      setDisplayYear((y) => y + 1);
-      setDisplayMonth(0);
-    } else {
-      setDisplayMonth((m) => m + 1);
-    }
+  // Runs before paint, so the new month never flashes in the old position.
+  useLayoutEffect(() => {
+    const delta = enteringFromRef.current;
+    if (delta === 0) return;
+    enteringFromRef.current = 0;
+    slideX.setValue(delta * gridWidthRef.current);
+    Animated.timing(slideX, {
+      toValue: 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      animatingRef.current = false;
+    });
+  }, [displayIndex, slideX]);
+
+  // The responder is created once; it reads the latest values through refs.
+  const goToMonthRef = useRef(goToMonth);
+  goToMonthRef.current = goToMonth;
+  const edgesRef = useRef({ prev: canGoPrevMonth, next: canGoNextMonth });
+  edgesRef.current = { prev: canGoPrevMonth, next: canGoNextMonth };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      // Only claim clearly horizontal drags, so taps and vertical scrolls on
+      // the day cells keep working.
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+      onPanResponderGrant: () => {
+        slideX.stopAnimation();
+      },
+      onPanResponderMove: (_, g) => {
+        if (animatingRef.current) return;
+        const blocked =
+          (g.dx > 0 && !edgesRef.current.prev) ||
+          (g.dx < 0 && !edgesRef.current.next);
+        slideX.setValue(blocked ? g.dx * EDGE_RESISTANCE : g.dx);
+      },
+      onPanResponderRelease: (_, g) => {
+        if (animatingRef.current) return;
+        if (g.dx <= -SWIPE_DISTANCE || g.vx <= -SWIPE_VELOCITY) {
+          goToMonthRef.current(1);
+        } else if (g.dx >= SWIPE_DISTANCE || g.vx >= SWIPE_VELOCITY) {
+          goToMonthRef.current(-1);
+        } else {
+          Animated.spring(slideX, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 6,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(slideX, { toValue: 0, useNativeDriver: true }).start();
+      },
+    }),
+  ).current;
+
+  const onGridLayout = (e: LayoutChangeEvent) => {
+    gridWidthRef.current = e.nativeEvent.layout.width || gridWidthRef.current;
   };
+
+  const handlePrevMonth = () => goToMonth(-1);
+  const handleNextMonth = () => goToMonth(1);
+
+  const slideOpacity = slideX.interpolate({
+    inputRange: [-320, 0, 320],
+    outputRange: [0.2, 1, 0.2],
+    extrapolate: 'clamp',
+  });
 
   const monthLabel = useMemo(() => {
     const d = new Date(displayYear, displayMonth, 1);
@@ -131,16 +224,13 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
       onRequestClose={onClose}
     >
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+        <Pressable style={styles.sheet} onPress={e => e.stopPropagation()}>
           {/* Month / Year Navigation Header */}
           <View style={styles.monthHeader}>
             <TouchableOpacity
               onPress={handlePrevMonth}
               disabled={!canGoPrevMonth}
-              style={[
-                styles.navBtn,
-                !canGoPrevMonth && styles.navBtnDisabled,
-              ]}
+              style={[styles.navBtn, !canGoPrevMonth && styles.navBtnDisabled]}
               accessibilityLabel="Previous month"
             >
               <AppIcon
@@ -163,10 +253,7 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
             <TouchableOpacity
               onPress={handleNextMonth}
               disabled={!canGoNextMonth}
-              style={[
-                styles.navBtn,
-                !canGoNextMonth && styles.navBtnDisabled,
-              ]}
+              style={[styles.navBtn, !canGoNextMonth && styles.navBtnDisabled]}
               accessibilityLabel="Next month"
             >
               <AppIcon
@@ -185,59 +272,80 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Weekday Labels */}
-          <View style={styles.weekdaysRow}>
-            {WEEKDAYS.map((day) => (
-              <Text key={day} style={styles.weekdayText}>
-                {day}
-              </Text>
-            ))}
-          </View>
+          {/* Swipeable month body: weekdays + grid */}
+          <View
+            style={styles.swipeViewport}
+            onLayout={onGridLayout}
+            {...panResponder.panHandlers}
+          >
+            {/* Weekday Labels */}
+            <View style={styles.weekdaysRow}>
+              {WEEKDAYS.map(day => (
+                <Text key={day} style={styles.weekdayText}>
+                  {day}
+                </Text>
+              ))}
+            </View>
 
-          {/* Calendar Grid */}
-          <View style={styles.grid}>
-            {calendarCells.map((cellDate, idx) => {
-              if (!cellDate) {
-                return <View key={`empty-${idx}`} style={styles.dayCell} />;
-              }
+            <Animated.View
+              style={{
+                transform: [{ translateX: slideX }],
+                opacity: slideOpacity,
+              }}
+            >
+              {/* Calendar Grid */}
+              <View style={styles.grid}>
+                {calendarCells.map((cellDate, idx) => {
+                  if (!cellDate) {
+                    return <View key={`empty-${idx}`} style={styles.dayCell} />;
+                  }
 
-              const time = cellDate.getTime();
-              const isDisabled =
-                time < normalizedMin.getTime() || time > normalizedMax.getTime();
-              const isSelected = isSameLocalDay(cellDate, normalizedSelected);
-              const isToday = isSameLocalDay(cellDate, normalizedMax);
+                  const time = cellDate.getTime();
+                  const isDisabled =
+                    time < normalizedMin.getTime() ||
+                    time > normalizedMax.getTime();
+                  const isSelected = isSameLocalDay(
+                    cellDate,
+                    normalizedSelected,
+                  );
+                  const isToday = isSameLocalDay(cellDate, normalizedMax);
 
-              return (
-                <View key={cellDate.toISOString()} style={styles.dayCell}>
-                  <TouchableOpacity
-                    disabled={isDisabled}
-                    activeOpacity={0.75}
-                    onPress={() => {
-                      onSelectDate(cellDate);
-                      onClose();
-                    }}
-                    style={[
-                      styles.dayCircle,
-                      isToday && !isSelected && styles.todayRing,
-                      isSelected && styles.selectedCircle,
-                    ]}
-                    accessibilityLabel={cellDate.toDateString()}
-                    accessibilityState={{ disabled: isDisabled, selected: isSelected }}
-                  >
-                    <Text
-                      style={[
-                        styles.dayText,
-                        isDisabled && styles.dayTextDisabled,
-                        isToday && !isSelected && styles.todayText,
-                        isSelected && styles.selectedText,
-                      ]}
-                    >
-                      {cellDate.getDate()}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              );
-            })}
+                  return (
+                    <View key={cellDate.toISOString()} style={styles.dayCell}>
+                      <TouchableOpacity
+                        disabled={isDisabled}
+                        activeOpacity={0.75}
+                        onPress={() => {
+                          onSelectDate(cellDate);
+                          onClose();
+                        }}
+                        style={[
+                          styles.dayCircle,
+                          isToday && !isSelected && styles.todayRing,
+                          isSelected && styles.selectedCircle,
+                        ]}
+                        accessibilityLabel={cellDate.toDateString()}
+                        accessibilityState={{
+                          disabled: isDisabled,
+                          selected: isSelected,
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.dayText,
+                            isDisabled && styles.dayTextDisabled,
+                            isToday && !isSelected && styles.todayText,
+                            isSelected && styles.selectedText,
+                          ]}
+                        >
+                          {cellDate.getDate()}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </View>
+            </Animated.View>
           </View>
 
           {/* Footer: Joined date info + Today shortcut */}
@@ -305,6 +413,9 @@ const createStyles = (isDark: boolean) =>
       fontSize: 16,
       fontWeight: '800',
       color: isDark ? '#FFFFFF' : '#0F172A',
+    },
+    swipeViewport: {
+      overflow: 'hidden',
     },
     weekdaysRow: {
       flexDirection: 'row',

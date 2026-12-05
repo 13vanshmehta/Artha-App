@@ -7,7 +7,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -20,6 +19,7 @@ import {
   PanResponder,
   useWindowDimensions,
 } from 'react-native';
+import { Modal } from './Modal';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { colors } from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
@@ -418,13 +418,10 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
           <Pressable style={styles.backdropPressable} onPress={onClose} />
         </Animated.View>
 
-        {isIOS ? (
-          <KeyboardAvoidingView style={styles.iosKeyboardWrap} behavior="padding">
-            {sheetCardNode}
-          </KeyboardAvoidingView>
-        ) : (
-          sheetCardNode
-        )}
+        {/* Both platforms: edge-to-edge Android no longer resizes for the keyboard. */}
+        <KeyboardAvoidingView style={styles.keyboardWrap} behavior="padding">
+          {sheetCardNode}
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -436,7 +433,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flex: 1,
       justifyContent: 'flex-end',
     },
-    iosKeyboardWrap: {
+    keyboardWrap: {
       flex: 1,
       justifyContent: 'flex-end',
     },

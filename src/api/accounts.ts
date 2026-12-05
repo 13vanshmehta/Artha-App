@@ -67,4 +67,36 @@ export const accountsApi = {
     });
     return normalizeAccount(res.account);
   },
+
+  async updateAccount(
+    id: string,
+    dto: Partial<CreateAccountDto>,
+  ): Promise<Account> {
+    const initialBalanceMinor =
+      dto.initialBalanceMinor ||
+      (dto.initialBalance !== undefined
+        ? decimalInputToPaiseMinor(dto.initialBalance)
+        : undefined);
+
+    const body: Record<string, unknown> = {
+      ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+      ...(dto.type !== undefined ? { type: dto.type } : {}),
+      ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+      ...(initialBalanceMinor !== undefined
+        ? { openingBalanceMinor: initialBalanceMinor }
+        : {}),
+    };
+
+    const res = await apiClient.request<{ account: any }>(`/accounts/${id}`, {
+      method: 'PATCH',
+      body,
+    });
+    return normalizeAccount(res.account);
+  },
+
+  async archiveAccount(id: string): Promise<void> {
+    await apiClient.request(`/accounts/${id}`, {
+      method: 'DELETE',
+    });
+  },
 };

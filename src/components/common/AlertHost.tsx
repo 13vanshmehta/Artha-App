@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   ActivityIndicator,
   Pressable,
 } from 'react-native';
+import { Modal } from './Modal';
 import { useAlert, ActiveAlert } from '../../context/AlertContext';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { useTheme } from '../../context/ThemeContext';

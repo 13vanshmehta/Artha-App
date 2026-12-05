@@ -28,6 +28,8 @@ import { Palette } from '../../theme/colors';
 import { toast } from '../../context/ToastContext';
 import { ApiError } from '../../services/apiClient';
 import { borderRadius, spacing } from '../../theme/spacing';
+import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
+import type { ScrollViewInstance } from 'react-native';
 
 export type AuthScreenStep =
   | 'welcome'
@@ -155,6 +157,8 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
 
   // Directional slide + fade screen transition animations
   const fadeAnim = useRef(new Animated.Value(1)).current;
+  const authScrollRef = useRef<ScrollViewInstance>(null);
+  useKeepFocusedInputVisible(authScrollRef);
   const screenSlideX = useRef(new Animated.Value(0)).current;
 
   const triggerStepAnimation = (
@@ -618,7 +622,8 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
           paddingTop: Platform.OS === 'ios' ? insets.top : insets.top + 4,
         },
       ]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      // Edge-to-edge Android does not resize for the keyboard: pad everywhere.
+      behavior="padding"
     >
       {step === 'welcome' ? (
         <SplashScreen
@@ -629,6 +634,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
         />
       ) : (
         <ScrollView
+          ref={authScrollRef}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

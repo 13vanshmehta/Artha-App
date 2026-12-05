@@ -56,9 +56,14 @@ export function normalizeTransaction(raw: any): Transaction {
   const destinationAccountName = raw.destinationAccount?.name || raw.destinationAccountName || null;
 
   // Category mappings
+  // Transfers and adjustments have no category; name them by what they are.
   const categoryName =
     (typeof raw.category === 'object' && raw.category ? raw.category.name : raw.category) ||
-    'Other';
+    (raw.type === TransactionType.TRANSFER
+      ? 'Transfer'
+      : raw.type === TransactionType.ADJUSTMENT
+      ? 'Adjustment'
+      : 'Uncategorized');
   const categoryId =
     (typeof raw.category === 'object' && raw.category ? raw.category.id : raw.categoryId) || null;
 
@@ -75,10 +80,22 @@ export function normalizeTransaction(raw: any): Transaction {
     accountName,
     destinationAccountId,
     destinationAccountName,
-    paymentMethod: raw.paymentMethod || 'UPI',
+    // Transfers, refunds and adjustments have no method: do not invent one.
+    paymentMethod: raw.paymentMethod || '',
     notes: raw.note || raw.notes || null,
     adjustmentDirection: raw.direction || raw.adjustmentDirection || null,
     originalTransactionId: raw.relatedTransactionId || raw.originalTransactionId || null,
+    refundOf: raw.refundOf
+      ? {
+          id: String(raw.refundOf.id),
+          payee: raw.refundOf.payee ?? null,
+          amountMinor: String(raw.refundOf.amountMinor ?? '0'),
+          occurredAt: String(raw.refundOf.occurredAt),
+          isDeleted: Boolean(raw.refundOf.isDeleted),
+        }
+      : null,
+    refundedMinor: raw.refundedMinor != null ? String(raw.refundedMinor) : null,
+    refundableMinor: raw.refundableMinor != null ? String(raw.refundableMinor) : null,
     incurredAt: raw.occurredAt || raw.incurredAt || raw.createdAt || new Date().toISOString(),
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt,
@@ -113,9 +130,12 @@ export const transactionsApi = {
       // If backend didn't compute totals, compute from normalized items
       if (spentTotal === 0 && incomeTotal === 0 && normalizedTx.length > 0) {
         normalizedTx.forEach((tx: Transaction) => {
+          // Refunds reduce what was spent; they are not income.
           if (tx.type === TransactionType.EXPENSE) spentTotal += tx.amount;
+          else if (tx.type === TransactionType.REFUND) spentTotal -= tx.amount;
           else if (tx.type === TransactionType.INCOME) incomeTotal += tx.amount;
         });
+        spentTotal = Math.max(0, Math.round(spentTotal * 100) / 100);
       }
 
       let dateLabel = day.dateLabel || day.label || 'Recent';

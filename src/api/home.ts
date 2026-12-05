@@ -28,7 +28,10 @@ export function normalizeHomeData(raw: any): HomeDashboardData {
   if (monthRaw.incomeMinor !== undefined) {
     income = paiseMinorToDecimal(monthRaw.incomeMinor);
   }
-  if (monthRaw.expenseMinor !== undefined) {
+  // "Spent" is net of refunds: money that came back is not money spent.
+  if (monthRaw.netSpendingMinor !== undefined) {
+    expenses = Math.max(0, paiseMinorToDecimal(monthRaw.netSpendingMinor));
+  } else if (monthRaw.expenseMinor !== undefined) {
     expenses = paiseMinorToDecimal(monthRaw.expenseMinor);
   }
   if (monthRaw.netFlowMinor !== undefined) {
@@ -66,7 +69,7 @@ export function normalizeHomeData(raw: any): HomeDashboardData {
       amount = paiseMinorToDecimal(c.expenseMinor);
     }
     return {
-      category: c.name || c.category || 'Other',
+      category: c.name || c.category || 'Uncategorized',
       amount,
       percentage:
         typeof c.sharePercent === 'number'

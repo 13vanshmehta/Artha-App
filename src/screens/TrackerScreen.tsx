@@ -10,9 +10,11 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
   ActivityIndicator,
-  Modal,
 } from 'react-native';
+import { transactionMetaLine } from '../utils/refunds';
+import { Modal } from '../components/common/Modal';
 import { AppIcon } from '../components/icons/AppIcon';
+import { TrackerSkeleton } from '../components/common/Skeleton';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';
@@ -24,7 +26,6 @@ import { queryClient } from '../state/queryClient';
 import {
   formatCurrentHeaderDate,
   formatTransactionDateGroup,
-  formatTransactionTime,
   isSameLocalDay,
   startOfLocalDay,
   toLocalDateKey,
@@ -35,10 +36,12 @@ import { HistoryScreen } from './HistoryScreen';
 
 interface TrackerScreenProps {
   onScrollingChange?: (isScrolling: boolean) => void;
-  onOpenAddTransaction?: (type?: TransactionType) => void;
+  onOpenAddTransaction?: (type?: TransactionType, date?: Date) => void;
   onEditTransaction?: (item: Transaction) => void;
   onDuplicateTransaction?: (item: Transaction) => void;
   onDeleteTransaction?: (id: string, merchant?: string) => Promise<void> | void;
+  /** Jump to this day (e.g. opened from a notification). A new `key` re-applies it. */
+  focusRequest?: { date: Date; key: number } | null;
 }
 
 export const TrackerScreen: React.FC<TrackerScreenProps> = ({
@@ -47,6 +50,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
   onEditTransaction,
   onDuplicateTransaction,
   onDeleteTransaction,
+  focusRequest,
 }) => {
   const { isDark, colors: themeColors } = useTheme();
   const { user } = useAuth();
@@ -67,6 +71,16 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
     }
     return todayDate;
   }, [user?.createdAt, todayDate]);
+
+  // Opened from a notification: show the day the activity happened.
+  useEffect(() => {
+    if (!focusRequest) return;
+    const day = startOfLocalDay(focusRequest.date);
+    const today = startOfLocalDay();
+    setSelectedDate(day.getTime() > today.getTime() ? today : day);
+    setCalendarVisible(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest?.key]);
 
   useEffect(() => {
     // Check every minute if the calendar day rolled over
@@ -185,7 +199,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
 
         if (summaryRes) {
           setMonthlyTotals({
-            spent: summaryRes.expenses || 0,
+            spent: Math.max(0, summaryRes.netSpending || 0),
             income: summaryRes.income || 0,
           });
         }
@@ -197,19 +211,16 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
           let spentTotal = 0;
           let incomeTotal = 0;
           items.forEach((tx) => {
+            // Refunds reduce what was spent; they are not income.
             if (tx.type === TransactionType.EXPENSE) spentTotal += tx.amount;
-            else if (
-              tx.type === TransactionType.INCOME ||
-              tx.type === TransactionType.REFUND
-            ) {
-              incomeTotal += tx.amount;
-            }
+            else if (tx.type === TransactionType.REFUND) spentTotal -= tx.amount;
+            else if (tx.type === TransactionType.INCOME) incomeTotal += tx.amount;
           });
           setDayGroups([
             {
               date: dateKey,
               dateLabel: formatTransactionDateGroup(selectedDate.toISOString()),
-              spentTotal,
+              spentTotal: Math.max(0, Math.round(spentTotal * 100) / 100),
               incomeTotal,
               transactionCount: items.length,
               transactions: items,
@@ -381,11 +392,11 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
           <TouchableOpacity
             style={styles.addBtn}
             activeOpacity={0.85}
-            onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
-            accessibilityLabel="Add expense"
+            onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE, selectedDate)}
+            accessibilityLabel="Add transaction"
           >
             <AppIcon name="Plus" size={16} color="#FFFFFF" strokeWidth={2.6} />
-            <Text style={styles.addBtnText}>Expense</Text>
+            <Text style={styles.addBtnText}>Transaction</Text>
           </TouchableOpacity>
         </View>
 
@@ -393,10 +404,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
         {/* 4. SELECTED DAY TRANSACTIONS LIST (MAX 6)                */}
         {/* ======================================================== */}
         {isLoading ? (
-          <View style={styles.centerContainer}>
-            <ActivityIndicator size="large" color={colors.bluePrimary} />
-            <Text style={styles.loadingText}>Loading transactions...</Text>
-          </View>
+          <TrackerSkeleton />
         ) : error ? (
           <View style={styles.centerContainer}>
             <AppIcon name="CircleAlert" size={36} color="#EF4444" />
@@ -411,7 +419,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             <AppIcon name="ReceiptText" size={44} color={isDark ? '#3F3F46' : '#CBD5E1'} />
             <Text style={styles.emptyTitle}>No transactions on this day</Text>
             <Text style={styles.emptySubtitle}>
-              Tap "+ Expense" above to log an expense or income.
+              Tap "+ Transaction" above to record an expense, income, transfer, refund/cashback or adjustment.
             </Text>
           </View>
         ) : filteredDayGroups.length === 0 ? (
@@ -455,8 +463,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                           styles.transactionRow,
                           idx === previewTransactions.length - 1 && { borderBottomWidth: 0 },
                         ]}
-                        activeOpacity={0.7}
-                        onPress={() => onEditTransaction?.(tx)}
+                        activeOpacity={0.85}
                         onLongPress={() => setActionMenuTx(tx)}
                         delayLongPress={320}
                       >
@@ -478,8 +485,11 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                             {tx.merchant || tx.category}
                           </Text>
                           <Text style={styles.txMeta} numberOfLines={1}>
-                            {formatTransactionTime(tx.incurredAt)} · {tx.accountName || 'Cash'} · {tx.paymentMethod}
-                            {tx.notes ? ` · "${tx.notes}"` : ''}
+                            {transactionMetaLine(tx, {
+                              title: tx.merchant || tx.category,
+                              showAccount: true,
+                              showNotes: true,
+                            })}
                           </Text>
                         </View>
 
@@ -736,6 +746,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     txMain: {
       flex: 1,
+      minWidth: 0,
       justifyContent: 'center',
     },
     txMerchant: {
@@ -751,6 +762,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     txRight: {
       alignItems: 'flex-end',
       marginLeft: 8,
+      flexShrink: 0,
     },
     txAmount: {
       fontSize: 14.5,

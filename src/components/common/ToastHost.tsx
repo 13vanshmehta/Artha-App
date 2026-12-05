@@ -2,6 +2,8 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useReducer,
   useRef,
   useState,
 } from 'react';
@@ -85,12 +87,20 @@ export const ToastCard: React.FC<ToastCardProps> = ({
     }
   }, [item.duration, progressAnim]);
 
+  // Latest "is leaving" flag, read by the async entrance below.
+  const exitingRef = useRef(!!item.exiting);
+  exitingRef.current = !!item.exiting;
+
   useEffect(() => {
+    if (exitingRef.current) return; // mounted while already leaving: no entrance
     entranceAnim.setValue(0);
 
     Promise.resolve(AccessibilityInfo.isReduceMotionEnabled?.())
       .then((reduceMotion) => {
         reduceMotionRef.current = !!reduceMotion;
+        // The toast may have been dismissed while we waited: never animate it
+        // back in, that would cancel its exit and leave it stuck on screen.
+        if (exitingRef.current) return;
         if (reduceMotion) {
           entranceAnim.setValue(1);
         } else {
@@ -121,12 +131,19 @@ export const ToastCard: React.FC<ToastCardProps> = ({
       easing: Easing.in(Easing.cubic),
       useNativeDriver: true,
     });
-    animation.start(({ finished }) => {
-      if (finished) {
-        onExited(item.id);
-      }
-    });
-    return () => animation.stop();
+    // Remove the card when the exit ends, even if something interrupted the
+    // animation: a leaving toast must never stay on screen.
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      onExited(item.id);
+    };
+    animation.start(finish);
+    return () => {
+      animation.stop();
+      finish();
+    };
   }, [item.exiting, entranceAnim, item.id, onExited]);
 
   const translateY = entranceAnim.interpolate({
@@ -233,7 +250,36 @@ export const ToastCard: React.FC<ToastCardProps> = ({
   );
 };
 
+/*
+ * Several ToastHosts can be mounted at once: one at the app root and one inside
+ * every open Modal (see ./Modal). Only the most recently mounted one draws the
+ * toasts, so they always appear in the top-most window.
+ */
+let nextHostId = 0;
+const hostStack: number[] = [];
+const hostStackListeners = new Set<() => void>();
+
+function useIsTopToastHost(): boolean {
+  const [hostId] = useState(() => ++nextHostId);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+
+  useLayoutEffect(() => {
+    hostStack.push(hostId);
+    hostStackListeners.add(rerender);
+    hostStackListeners.forEach((l) => l());
+    return () => {
+      const index = hostStack.indexOf(hostId);
+      if (index !== -1) hostStack.splice(index, 1);
+      hostStackListeners.delete(rerender);
+      hostStackListeners.forEach((l) => l());
+    };
+  }, [hostId]);
+
+  return hostStack[hostStack.length - 1] === hostId;
+}
+
 export const ToastHost: React.FC = () => {
+  const isTopHost = useIsTopToastHost();
   const styles = useThemedStyles(makeStyles);
   const insets = useContext(SafeAreaInsetsContext) ?? {
     top: 0,
@@ -244,24 +290,48 @@ export const ToastHost: React.FC = () => {
   const [renderedToasts, setRenderedToasts] = useState<RenderedToastItem[]>(
     () => toastManager.getSnapshot().visible,
   );
+  const isTopHostRef = useRef(isTopHost);
+  isTopHostRef.current = isTopHost;
 
   useEffect(() => {
     return toastManager.subscribe((snapshot) => {
       setRenderedToasts((prev) => {
         const nextMap = new Map(snapshot.visible.map((t) => [t.id, t]));
         const existingIds = new Set(prev.map((t) => t.id));
-        const stillPresent = prev.map((t) => nextMap.get(t.id) ?? { ...t, exiting: true });
+        // Only the visible host animates toasts out; a hidden host has no
+        // card to finish the exit, so it forgets dismissed toasts right away.
+        const stillPresent = isTopHostRef.current
+          ? prev.map((t) => nextMap.get(t.id) ?? { ...t, exiting: true })
+          : prev.filter((t) => nextMap.has(t.id)).map((t) => nextMap.get(t.id)!);
         const newOnes = snapshot.visible.filter((t) => !existingIds.has(t.id));
         return [...stillPresent, ...newOnes];
       });
     });
   }, []);
 
+  // Becoming the visible host: start from the manager's current toasts, so
+  // nothing half-dismissed elsewhere shows up here.
+  useEffect(() => {
+    if (!isTopHost) return;
+    const live = new Map(toastManager.getSnapshot().visible.map((t) => [t.id, t]));
+    setRenderedToasts((prev) => {
+      const kept = prev.filter((t) => live.has(t.id) && !t.exiting).map((t) => live.get(t.id)!);
+      const keptIds = new Set(kept.map((t) => t.id));
+      return [...kept, ...[...live.values()].filter((t) => !keptIds.has(t.id))];
+    });
+  }, [isTopHost]);
+
+  const handleDismiss = useCallback((id: string) => {
+    toastManager.dismiss(id);
+    // Also leave locally, in case the manager no longer knows this toast.
+    setRenderedToasts((prev) => prev.map((t) => (t.id === id ? { ...t, exiting: true } : t)));
+  }, []);
+
   const handleExited = useCallback((id: string) => {
     setRenderedToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  if (renderedToasts.length === 0) {
+  if (!isTopHost || renderedToasts.length === 0) {
     return null;
   }
 
@@ -277,7 +347,7 @@ export const ToastHost: React.FC = () => {
         <ToastCard
           key={item.id}
           item={item}
-          onDismiss={(id) => toastManager.dismiss(id)}
+          onDismiss={handleDismiss}
           onExited={handleExited}
         />
       ))}

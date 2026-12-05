@@ -10,6 +10,32 @@
 
 const CLEAN_INPUT_REGEX = /[^\d.-]/g;
 
+type PaiseInput = string | number | bigint | undefined | null;
+
+/**
+ * Turns a paise value into a BigInt without ever throwing.
+ *
+ * Integer strings and integer numbers are paise. A value with a fractional
+ * part ("159.37", 159.37) cannot be paise: it is a rupee amount passed by
+ * mistake, so it is converted from rupees instead of crashing the caller.
+ * Anything unparseable counts as 0.
+ */
+export function toPaiseBigInt(value: PaiseInput): bigint {
+  if (value === undefined || value === null) return 0n;
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 0n;
+    return Number.isInteger(value) ? BigInt(value) : BigInt(decimalInputToPaiseMinor(value));
+  }
+  const str = String(value).trim();
+  if (/^-?\d+$/.test(str)) return BigInt(str);
+  if (/^-?[\d,]*\.?\d+$/.test(str) || /^-?[\d,]+\.?\d*$/.test(str)) {
+    if (__DEV__) console.warn(`money: expected integer paise, got "${str}"; reading it as rupees`);
+    return BigInt(decimalInputToPaiseMinor(str));
+  }
+  return 0n;
+}
+
 /**
  * Converts user-entered decimal currency input (e.g. "500.25", "1,240.50", "450")
  * into an integer paise string (e.g. "50025", "124050", "45000").
@@ -25,6 +51,7 @@ export function decimalInputToPaiseMinor(input: string | number | undefined | nu
   const isNegative = str.startsWith('-');
   const unsignedStr = isNegative ? str.slice(1) : str;
 
+  if (!/^\d*\.?\d*$/.test(unsignedStr)) return '0';
   const parts = unsignedStr.split('.');
   const wholePart = parts[0] || '0';
   const fracPart = parts[1] || '';
@@ -60,8 +87,7 @@ export function paiseMinorToDecimal(paiseMinor: string | number | bigint | undef
     // If already small float passed by mistake, return as-is or convert
     return Number.isInteger(paiseMinor) ? paiseMinor / 100 : paiseMinor;
   }
-  const parsed = BigInt(String(paiseMinor).trim() || '0');
-  return Number(parsed) / 100;
+  return Number(toPaiseBigInt(paiseMinor)) / 100;
 }
 
 export interface FormatPaiseOptions {
@@ -90,7 +116,7 @@ export function formatPaise(
     return `${currencySymbol}0`;
   }
 
-  const big = typeof paiseMinor === 'bigint' ? paiseMinor : BigInt(String(paiseMinor).trim() || '0');
+  const big = toPaiseBigInt(paiseMinor);
   const isNegative = big < 0n;
   const absBig = isNegative ? -big : big;
 
@@ -133,8 +159,8 @@ export function formatDecimalCurrency(
  * Returns -1 if a < b, 0 if a === b, 1 if a > b.
  */
 export function comparePaise(a: string | number | bigint, b: string | number | bigint): number {
-  const bigA = typeof a === 'bigint' ? a : BigInt(String(a).trim() || '0');
-  const bigB = typeof b === 'bigint' ? b : BigInt(String(b).trim() || '0');
+  const bigA = toPaiseBigInt(a);
+  const bigB = toPaiseBigInt(b);
 
   if (bigA < bigB) return -1;
   if (bigA > bigB) return 1;
@@ -146,7 +172,7 @@ export function comparePaise(a: string | number | bigint, b: string | number | b
  */
 export function addPaise(...amounts: (string | number | bigint)[]): string {
   const total = amounts.reduce<bigint>((sum, val) => {
-    const b = typeof val === 'bigint' ? val : BigInt(String(val).trim() || '0');
+    const b = toPaiseBigInt(val);
     return sum + b;
   }, 0n);
   return total.toString();
@@ -156,7 +182,7 @@ export function addPaise(...amounts: (string | number | bigint)[]): string {
  * Subtracts `b` from `a` safely in minor paise units.
  */
 export function subPaise(a: string | number | bigint, b: string | number | bigint): string {
-  const bigA = typeof a === 'bigint' ? a : BigInt(String(a).trim() || '0');
-  const bigB = typeof b === 'bigint' ? b : BigInt(String(b).trim() || '0');
+  const bigA = toPaiseBigInt(a);
+  const bigB = toPaiseBigInt(b);
   return (bigA - bigB).toString();
 }

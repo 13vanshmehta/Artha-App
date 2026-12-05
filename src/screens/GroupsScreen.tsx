@@ -5,12 +5,12 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Modal,
   TextInput,
   RefreshControl,
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
+import { Modal } from '../components/common/Modal';
 import { AppIcon } from '../components/icons/AppIcon';
 import { colors } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';

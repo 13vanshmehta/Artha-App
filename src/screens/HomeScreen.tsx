@@ -6,7 +6,6 @@ import {
   ScrollView,
   RefreshControl,
   TouchableOpacity,
-  Modal,
   Pressable,
   NativeSyntheticEvent,
   NativeScrollEvent,
@@ -15,6 +14,8 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { transactionMetaLine } from '../utils/refunds';
+import { Modal } from '../components/common/Modal';
 import Svg, { G, Circle } from 'react-native-svg';
 import { AppIcon } from '../components/icons/AppIcon';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
@@ -22,6 +23,11 @@ import { colors } from '../theme/colors';
 import { AuthContext } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/common/Logo';
+import { OverviewSkeleton } from '../components/common/OverviewSkeleton';
+import { InsightsSkeleton } from '../components/common/Skeleton';
+import { AccountsModal } from '../components/finance/AccountsModal';
+import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
+import { getAccountEmoji } from '../components/finance/TransactionModal';
 import {
   NotificationsModal,
   NotificationItem,
@@ -30,6 +36,7 @@ import { HistoryScreen } from './HistoryScreen';
 import { notificationService } from '../services/notificationService';
 import {
   Account,
+  AccountType,
   AnalyticsChartsData,
   AnalyticsSummaryData,
   HomeDashboardData,
@@ -53,8 +60,11 @@ interface HomeScreenProps {
   expenses?: Transaction[];
   onRefresh?: () => Promise<void> | void;
   onScrollingChange?: (isScrolling: boolean) => void;
+  onHorizontalScrollLock?: (locked: boolean) => void;
   onNavigateToTab?: (tab: 'Home' | 'PE Tracker' | 'Groups' | 'Account') => void;
   onOpenAddTransaction?: (type?: TransactionType) => void;
+  /** Opens the screen a notification is about. Returns false if it has no destination. */
+  onOpenNotificationActivity?: (payload: Record<string, unknown> | undefined) => boolean;
   onEditTransaction?: (transaction: Transaction) => void;
 }
 
@@ -65,14 +75,20 @@ const SWITCHER_WIDTH = 224;
 const SWITCHER_PADDING = 3.5;
 const SWITCHER_TAB_WIDTH = (SWITCHER_WIDTH - SWITCHER_PADDING * 2) / 2;
 
+/** Whole rupees with Indian digit grouping, e.g. 125000.4 → "1,25,000". */
+const formatRupees = (amount: number): string =>
+  Math.round(amount).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   userName,
   userAvatarUrl: _userAvatarUrl,
   expenses: _expensesProp,
   onRefresh,
   onScrollingChange,
+  onHorizontalScrollLock,
   onNavigateToTab,
   onOpenAddTransaction,
+  onOpenNotificationActivity,
   onEditTransaction,
 }) => {
   const authContext = React.useContext(AuthContext);
@@ -101,7 +117,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isBalanceHidden, setIsBalanceHidden] = useState(false);
   const [selectedCategoryDetail, setSelectedCategoryDetail] = useState<string | null>(null);
   const [insightsCategoryView, setInsightsCategoryView] = useState<'chart' | 'list'>('chart');
-  const [goalsModalVisible, setGoalsModalVisible] = useState(false);
+  const [accountsModalVisible, setAccountsModalVisible] = useState(false);
+  const [actionMenuTx, setActionMenuTx] = useState<Transaction | null>(null);
   const [allExpensesModalVisible, setAllExpensesModalVisible] = useState(false);
 
   // Insights Filter State (committed + draft so tapping outside discards changes)
@@ -329,10 +346,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onScrollingChange?.(false);
   }, [onScrollingChange]);
 
-  // Load Real Home Data
+  // Load Real Home Data + Accounts Snapshot
   const loadHome = useCallback(async (isSilent = false) => {
     if (!isSilent) setIsLoading(true);
     setError(null);
+    accountsApi.getAccounts().then(setAccounts).catch(() => {});
     try {
       const data = await homeApi.getHomeData();
       setHomeData(data);
@@ -386,9 +404,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             income += tx.amount;
           } else if (tx.type === TransactionType.REFUND) {
             refunds += tx.amount;
+            // A refund gives back part of what was spent in its category.
+            const catName = tx.category || 'Uncategorized';
+            const existing = byCat.get(catName);
+            if (existing) existing.amount = Math.max(0, existing.amount - tx.amount);
           } else if (tx.type === TransactionType.EXPENSE) {
             expenses += tx.amount;
-            const catName = tx.category || 'Other';
+            const catName = tx.category || 'Uncategorized';
             const catColor = getCategoryIconConfig(catName, isDark).iconColor;
             const existing = byCat.get(catName);
             byCat.set(catName, {
@@ -522,6 +544,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const monthlyNetFlow = totalIncome - totalExpenses;
   const monthlySavingsRate =
     totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : 0;
+  const spentOfIncomePercent =
+    totalIncome > 0 ? Math.min(100, Math.round((totalExpenses / totalIncome) * 100)) : 0;
+  const balanceParts = useMemo(() => {
+    const [whole, fraction] = Math.abs(netBalance)
+      .toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      .split('.');
+    return { sign: netBalance < 0 ? '−' : '', whole, fraction: fraction ?? '00' };
+  }, [netBalance]);
 
   // Monthly Budget calculations
   const monthlyBudget = useMemo(() => {
@@ -725,10 +755,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {/* Page 1: Overview */}
             <View style={[styles.slidingPageItem, { width: windowWidth }]}>
               {isLoading ? (
-                <View style={styles.loadingContainer}>
-                  <ActivityIndicator size="large" color={colors.bluePrimary} />
-                  <Text style={styles.loadingText}>Loading your finances...</Text>
-                </View>
+                <OverviewSkeleton />
               ) : error ? (
                 <View style={styles.errorContainer}>
                   <AppIcon name="CircleAlert" size={36} color="#EF4444" />
@@ -740,101 +767,168 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </View>
               ) : (
                 <>
-                  {/* B. TOTAL BALANCE CARD WITH YELLOW CIRCLE ACCENT */}
+                  {/* B. TOTAL BALANCE HERO CARD */}
                   <View style={styles.balanceCard}>
-                    {/* Reference yellow circular graphic in top-right */}
+                    {/* Subtle geometric accent rings */}
                     <View style={styles.accentCircleOuter}>
                       <View style={styles.accentCircleInner} />
                     </View>
 
+                    {/* Label + privacy toggle */}
                     <View style={styles.balanceTopRow}>
-                      <View style={styles.balanceLabelGroup}>
-                        <Text style={styles.balanceLabel}>
-                          {accountCount > 0
-                            ? `Total balance · ${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`
-                            : 'Total balance'}
-                        </Text>
-                        <TouchableOpacity
-                          style={styles.eyeBtn}
-                          onPress={() => setIsBalanceHidden((prev) => !prev)}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          accessibilityLabel="Toggle Balance Visibility"
-                        >
-                          <AppIcon
-                            name={isBalanceHidden ? 'EyeOff' : 'Eye'}
-                            size={16}
-                            color="rgba(255, 255, 255, 0.85)"
-                          />
-                        </TouchableOpacity>
-                      </View>
+                      <Text style={styles.balanceLabel}>TOTAL BALANCE</Text>
+                      <TouchableOpacity
+                        style={styles.eyeBtn}
+                        onPress={() => setIsBalanceHidden((prev) => !prev)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={isBalanceHidden ? 'Show amounts' : 'Hide amounts'}
+                      >
+                        <AppIcon
+                          name={isBalanceHidden ? 'EyeOff' : 'Eye'}
+                          size={16}
+                          color="rgba(255, 255, 255, 0.9)"
+                        />
+                      </TouchableOpacity>
                     </View>
 
-                    {/* Large Hero Amount */}
-                    <Text style={styles.balanceAmount}>
-                      {isBalanceHidden ? '₹••••••••' : `₹${netBalance.toLocaleString('en-IN')}`}
-                    </Text>
-
-                    {/* Sub-Metric Badges Inside Card */}
-                    <View style={styles.subMetricsContainer}>
-                      {/* Income Pill */}
-                      <View style={styles.subMetricPill}>
-                        <View style={styles.subMetricIconCircleIncome}>
-                          <AppIcon name="ArrowDown" size={13} color="#FFFFFF" strokeWidth={2.6} />
-                        </View>
-                        <View>
-                          <Text style={styles.subMetricCaption}>Income • {currentMonthShort}</Text>
-                          <Text style={styles.subMetricValue}>
-                            {isBalanceHidden
-                              ? '₹••••'
-                              : `+₹${totalIncome.toLocaleString('en-IN')}`}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {/* Expenses Pill */}
-                      <View style={styles.subMetricPill}>
-                        <View style={styles.subMetricIconCircleExpense}>
-                          <AppIcon name="ArrowUp" size={13} color="#FFFFFF" strokeWidth={2.6} />
-                        </View>
-                        <View>
-                          <Text style={styles.subMetricCaption}>Spent • {currentMonthShort}</Text>
-                          <Text style={styles.subMetricValue}>
-                            {isBalanceHidden
-                              ? '₹••••'
-                              : `-₹${totalExpenses.toLocaleString('en-IN')}`}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-
-                    {/* Helpful Monthly Flow & Savings Insight Strip */}
-                    {!isBalanceHidden && (
-                      <View style={styles.balanceInsightStrip}>
-                        <Text style={styles.balanceInsightText}>
-                          {totalIncome > 0
-                            ? monthlyNetFlow >= 0
-                              ? `Net: +₹${monthlyNetFlow.toLocaleString('en-IN')} · Saved ${Math.max(0, monthlySavingsRate)}% of ${currentMonthShort} income`
-                              : `Overspent by ₹${Math.abs(monthlyNetFlow).toLocaleString('en-IN')} this month`
-                            : todaySpent > 0
-                            ? `Spent today: ₹${todaySpent.toLocaleString('en-IN')} · Track income to see savings`
-                            : `Log income & expenses to track ${currentMonthShort} cash flow`}
-                        </Text>
-                      </View>
+                    {/* Hero amount: rupees large, paise quiet */}
+                    {isBalanceHidden ? (
+                      <Text style={styles.balanceAmount}>₹ ••••••</Text>
+                    ) : (
+                      <Text
+                        style={styles.balanceAmount}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        accessibilityLabel={`Total balance ${balanceParts.sign}₹${balanceParts.whole}.${balanceParts.fraction}`}
+                      >
+                        <Text style={styles.balanceCurrency}>{balanceParts.sign}₹</Text>
+                        {balanceParts.whole}
+                        <Text style={styles.balanceFraction}>.{balanceParts.fraction}</Text>
+                      </Text>
                     )}
+
+                    <TouchableOpacity
+                      style={styles.accountsLink}
+                      onPress={() => setAccountsModalVisible(true)}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel="Manage accounts"
+                    >
+                      <Text style={styles.accountsLinkText}>
+                        {accountCount > 0
+                          ? `Across ${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`
+                          : 'Add your cash, bank & wallet accounts'}
+                      </Text>
+                      <AppIcon name="ChevronRight" size={14} color="rgba(255, 255, 255, 0.7)" />
+                    </TouchableOpacity>
+
+                    {/* This month at a glance */}
+                    <View style={styles.monthPanel}>
+                      <View style={styles.monthPanelHeader}>
+                        <Text style={styles.monthPanelTitle}>{currentMonthName}</Text>
+                        {totalIncome > 0 ? (
+                          <View
+                            style={[
+                              styles.monthBadge,
+                              monthlyNetFlow < 0 && styles.monthBadgeWarn,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.monthBadgeText,
+                                monthlyNetFlow < 0 && styles.monthBadgeTextWarn,
+                              ]}
+                            >
+                              {monthlyNetFlow >= 0
+                                ? `Saved ${Math.max(0, monthlySavingsRate)}%`
+                                : 'Overspent'}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Text style={styles.monthPanelHint}>
+                            {isBalanceHidden
+                              ? 'Today ₹•••'
+                              : `Today ₹${formatRupees(todaySpent)}`}
+                          </Text>
+                        )}
+                      </View>
+
+                      {/* Share of this month's income already spent */}
+                      <View
+                        style={styles.monthTrack}
+                        accessibilityLabel={
+                          totalIncome > 0
+                            ? `${spentOfIncomePercent}% of this month's income spent`
+                            : 'No income recorded this month'
+                        }
+                      >
+                        <View
+                          style={[
+                            styles.monthTrackFill,
+                            { width: `${spentOfIncomePercent}%` },
+                            monthlyNetFlow < 0 && styles.monthTrackFillWarn,
+                          ]}
+                        />
+                      </View>
+
+                      <View style={styles.monthStatsRow}>
+                        <View style={styles.monthStat}>
+                          <View style={styles.monthStatLabelRow}>
+                            <View style={[styles.monthStatDot, styles.monthStatDotIn]} />
+                            <Text style={styles.monthStatLabel}>Income</Text>
+                          </View>
+                          <Text style={styles.monthStatValue} numberOfLines={1}>
+                            {isBalanceHidden ? '₹•••' : `₹${formatRupees(totalIncome)}`}
+                          </Text>
+                        </View>
+                        <View style={styles.monthStatDivider} />
+                        <View style={styles.monthStat}>
+                          <View style={styles.monthStatLabelRow}>
+                            <View style={[styles.monthStatDot, styles.monthStatDotOut]} />
+                            <Text style={styles.monthStatLabel}>Spent</Text>
+                          </View>
+                          <Text style={styles.monthStatValue} numberOfLines={1}>
+                            {isBalanceHidden ? '₹•••' : `₹${formatRupees(totalExpenses)}`}
+                          </Text>
+                        </View>
+                        <View style={styles.monthStatDivider} />
+                        <View style={styles.monthStat}>
+                          <View style={styles.monthStatLabelRow}>
+                            <View style={[styles.monthStatDot, styles.monthStatDotNet]} />
+                            <Text style={styles.monthStatLabel}>
+                              {monthlyNetFlow >= 0 ? 'Saved' : 'Over by'}
+                            </Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.monthStatValue,
+                              monthlyNetFlow < 0 && styles.monthStatValueWarn,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {isBalanceHidden
+                              ? '₹•••'
+                              : `₹${formatRupees(Math.abs(monthlyNetFlow))}`}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
                   </View>
 
                   {/* C. 4 CIRCULAR ACTION BUTTONS DIRECTLY BELOW CARD */}
                   <View style={styles.actionCirclesRow}>
-                    {/* Button 1: Expense */}
+                    {/* Button 1: Add a transaction (any type; the sheet starts on Expense) */}
                     <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCirclePrimary]}
                         activeOpacity={0.8}
                         onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
+                        accessibilityLabel="Add transaction"
                       >
                         <AppIcon name="Plus" size={22} color="#FFFFFF" strokeWidth={2.4} />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Expense</Text>
+                      <Text style={styles.actionCircleLabel}>Transaction</Text>
                     </View>
 
                     {/* Button 2: Insights */}
@@ -854,22 +948,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <Text style={styles.actionCircleLabel}>Insights</Text>
                     </View>
 
-                    {/* Button 3: Goals (Disabled for now) */}
-                    <View style={[styles.actionCircleItem, styles.actionCircleDisabled]}>
+                    {/* Button 3: Accounts (Manage Cash, Banks & Wallets) */}
+                    <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCircleLight]}
-                        disabled={true}
-                        accessibilityState={{ disabled: true }}
-                        accessibilityLabel="Goals coming soon"
+                        activeOpacity={0.8}
+                        onPress={() => setAccountsModalVisible(true)}
+                        accessibilityLabel="Manage Accounts and Wallets"
                       >
                         <AppIcon
-                          name="Flag"
+                          name="Wallet"
                           size={19}
-                          color={isDark ? '#71717A' : '#94A3B8'}
+                          color={isDark ? '#F58A07' : colors.navyPrimary}
                           strokeWidth={2.2}
                         />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Goals</Text>
+                      <Text style={styles.actionCircleLabel}>Accounts</Text>
                     </View>
 
                     {/* Button 4: Tracker */}
@@ -890,6 +984,99 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </View>
                   </View>
 
+                  {/* C2. ACCOUNTS & WALLETS SNAPSHOT STRIP */}
+                  <View style={styles.cardContainer}>
+                    <View style={styles.cardHeaderRow}>
+                      <Text style={styles.cardSectionTitle}>Your Accounts</Text>
+                      <TouchableOpacity
+                        activeOpacity={0.7}
+                        onPress={() => setAccountsModalVisible(true)}
+                      >
+                        <Text style={styles.cardActionLink}>Manage →</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {accounts.length > 0 ? (
+                      <ScrollView
+                        horizontal
+                        nestedScrollEnabled={true}
+                        directionalLockEnabled={true}
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.accountsStripScroll}
+                        onTouchStart={() => onHorizontalScrollLock?.(true)}
+                        onTouchEnd={() => onHorizontalScrollLock?.(false)}
+                        onTouchCancel={() => onHorizontalScrollLock?.(false)}
+                        onScrollBeginDrag={() => onHorizontalScrollLock?.(true)}
+                        onScrollEndDrag={() => onHorizontalScrollLock?.(false)}
+                        onMomentumScrollEnd={() => onHorizontalScrollLock?.(false)}
+                      >
+                        {accounts.map((acc) => {
+                          const accentColor =
+                            acc.type === AccountType.CASH
+                              ? '#10B981'
+                              : acc.type === AccountType.WALLET
+                              ? '#F59E0B'
+                              : acc.type === AccountType.CREDIT_CARD
+                              ? '#8B5CF6'
+                              : colors.bluePrimary;
+
+                          return (
+                            <TouchableOpacity
+                              key={acc.id}
+                              style={[
+                                styles.accountMiniCard,
+                                { borderTopColor: accentColor, borderTopWidth: 3 },
+                              ]}
+                              activeOpacity={0.8}
+                              onPress={() => setAccountsModalVisible(true)}
+                            >
+                              <View style={styles.accountMiniTop}>
+                                <View
+                                  style={[
+                                    styles.accountMiniIconWrap,
+                                    { backgroundColor: `${accentColor}1A` },
+                                  ]}
+                                >
+                                  <Text style={styles.accountMiniEmoji}>
+                                    {getAccountEmoji(acc.type)}
+                                  </Text>
+                                </View>
+                                <Text style={styles.accountMiniType} numberOfLines={1}>
+                                  {acc.type.replace('_', ' ')}
+                                </Text>
+                              </View>
+                              <Text style={styles.accountMiniName} numberOfLines={1}>
+                                {acc.name}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.accountMiniBalance,
+                                  acc.balance < 0 && { color: '#EF4444' },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {isBalanceHidden
+                                  ? '₹••••'
+                                  : `₹${acc.balance.toLocaleString('en-IN')}`}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.emptyAccountsBtn}
+                        onPress={() => setAccountsModalVisible(true)}
+                        activeOpacity={0.8}
+                      >
+                        <AppIcon name="Plus" size={16} color={colors.bluePrimary} />
+                        <Text style={styles.emptyAccountsBtnText}>
+                          Add Cash, Bank, or Wallet Account
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
                   {/* Meaningful Empty State Card when user has zero transactions */}
                   {!hasFinancialData && (
                     <View style={styles.emptyJourneyCard}>
@@ -908,42 +1095,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </TouchableOpacity>
                     </View>
                   )}
-
-                  {/* D. MONTHLY BUDGET CARD */}
-                  <View style={styles.cardContainer}>
-                    <View style={styles.cardHeaderRow}>
-                      <Text style={styles.cardSectionTitle}>{currentMonthName} budget</Text>
-                      <TouchableOpacity
-                        activeOpacity={0.7}
-                        onPress={() => setGoalsModalVisible(true)}
-                      >
-                        <Text style={styles.cardActionLink}>Details →</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.budgetRow}>
-                      <Text style={styles.budgetBold}>₹{totalExpenses.toLocaleString('en-IN')}</Text>
-                      <Text style={styles.budgetRegular}> of ₹{monthlyBudget.toLocaleString('en-IN')}</Text>
-                    </View>
-
-                    {/* Progress Bar */}
-                    <View style={styles.progressBarTrack}>
-                      <View
-                        style={[
-                          styles.progressBarFill,
-                          {
-                            width: `${budgetSpentPercent}%`,
-                            backgroundColor:
-                              budgetSpentPercent > 90 ? '#EF4444' : colors.bluePrimary,
-                          },
-                        ]}
-                      />
-                    </View>
-
-                    <Text style={styles.budgetSubInfo}>
-                      {todaySpent > 0 ? `Today: ₹${todaySpent.toLocaleString('en-IN')} · ` : ''}₹{budgetRemaining.toLocaleString('en-IN')} left · {daysRemaining} days to go
-                    </Text>
-                  </View>
 
                   {/* E. SPENDING BY CATEGORY (SEGMENTED BAR + CATEGORY CARDS) */}
                   <View style={styles.cardContainer}>
@@ -1017,7 +1168,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   {/* F. RECENT ACTIVITY LIST */}
                   <View style={styles.cardContainer}>
                     <View style={styles.cardHeaderRow}>
-                      <Text style={styles.cardSectionTitle}>Recent Activity</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={styles.cardSectionTitle}>Recent Activity</Text>
+                        {todaySpent > 0 && (
+                          <Text style={styles.budgetSubInfo}>
+                            · Today ₹{todaySpent.toLocaleString('en-IN')}
+                          </Text>
+                        )}
+                      </View>
                       <TouchableOpacity
                         activeOpacity={0.7}
                         onPress={() => setAllExpensesModalVisible(true)}
@@ -1029,18 +1187,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     {recentTransactions.length > 0 ? (
                       <View style={styles.activityList}>
                         {recentTransactions.map((tx, idx) => {
+                          // Money in: income, and refunds coming back.
                           const isIncome =
-                            tx.type === TransactionType.INCOME;
+                            tx.type === TransactionType.INCOME ||
+                            tx.type === TransactionType.REFUND;
                           const catConfig = getCategoryIconConfig(tx.category || '', isDark);
-                          const dateLabel = tx.incurredAt
-                            ? formatTransactionTime(tx.incurredAt)
-                            : 'Today';
 
                           return (
                             <TouchableOpacity
                               key={tx.id || idx}
-                              activeOpacity={0.7}
-                              onPress={() => onEditTransaction?.(tx)}
+                              activeOpacity={0.85}
+                              onLongPress={() => setActionMenuTx(tx)}
+                              delayLongPress={300}
                               style={[
                                 styles.activityRow,
                                 idx < recentTransactions.length - 1 && styles.activityRowDivider,
@@ -1059,12 +1217,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                     color={catConfig.iconColor}
                                   />
                                 </View>
-                                <View>
+                                <View style={styles.activityTextCol}>
                                   <Text style={styles.activityMerchantText} numberOfLines={1}>
                                     {tx.merchant || tx.category}
                                   </Text>
-                                  <Text style={styles.activityMetaText}>
-                                    {dateLabel} · {tx.paymentMethod}
+                                  <Text style={styles.activityMetaText} numberOfLines={1}>
+                                    {transactionMetaLine(tx, { title: tx.merchant || tx.category })}
                                   </Text>
                                 </View>
                               </View>
@@ -1201,7 +1359,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {/* D. TOTAL SPENT HERO CARD */}
+              {/* D. TOTAL SPENT HERO CARD (or Shimmer Skeleton while loading) */}
+              {isLoadingInsights && !analyticsData ? (
+                <InsightsSkeleton />
+              ) : (
+                <>
               <View style={styles.totalSpentCard}>
                 <Text style={styles.totalSpentCaption}>
                   {timeRange === 'week'
@@ -1211,7 +1373,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Text style={styles.totalSpentAmount}>
                   {isLoadingInsights
                     ? '...'
-                    : `₹${(analyticsData?.expenses ?? 0).toLocaleString('en-IN')}`}
+                    : `₹${(analyticsData?.netSpending ?? 0).toLocaleString('en-IN')}`}
                 </Text>
 
                 <View style={styles.trendBadge}>
@@ -1221,7 +1383,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       ? `Savings rate: ${Math.max(
                           0,
                           Math.round(
-                            (((analyticsData?.income ?? 0) - (analyticsData?.expenses ?? 0)) /
+                            (((analyticsData?.income ?? 0) - (analyticsData?.netSpending ?? 0)) /
                               (analyticsData?.income ?? 1)) *
                               100,
                           ),
@@ -1234,7 +1396,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   About ₹
                   {Math.round(
                     analyticsData?.averageDailySpend ??
-                      (analyticsData?.expenses ?? 0) / insightsPeriodInfo.daysInPeriod,
+                      (analyticsData?.netSpending ?? 0) / insightsPeriodInfo.daysInPeriod,
                   ).toLocaleString('en-IN')}{' '}
                   a day · {insightsPeriodInfo.daysInPeriod}{' '}
                   {insightsPeriodInfo.daysInPeriod === 1 ? 'day' : 'days'}
@@ -1286,7 +1448,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                             0,
                             Math.round(
                               (((analyticsData?.income ?? 0) -
-                                (analyticsData?.expenses ?? 0)) /
+                                (analyticsData?.netSpending ?? 0)) /
                                 (analyticsData?.income ?? 1)) *
                                 100,
                             ),
@@ -1408,6 +1570,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </View>
                 )}
               </View>
+                </>
+              )}
             </View>
             {/* End Page 2: Insights */}
           </Animated.View>
@@ -1492,32 +1656,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </Modal>
 
       {/* ======================================================== */}
-      {/* GOALS / BUDGET DETAILS MODAL                             */}
+      {/* RECENT ACTIVITY LONG-PRESS OPTION MENU                   */}
       {/* ======================================================== */}
-      <Modal
-        visible={goalsModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setGoalsModalVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.goalsSheet}>
-            <Text style={styles.goalsTitle}>{currentMonthName} Budget Details</Text>
-            <Text style={styles.goalsSubtitle}>
-              You have a monthly budget of ₹{monthlyBudget.toLocaleString('en-IN')}. You've used ₹
-              {totalExpenses.toLocaleString('en-IN')} ({budgetSpentPercent}%) with ₹
-              {budgetRemaining.toLocaleString('en-IN')} remaining for the next {daysRemaining} days.
-            </Text>
+      <TransactionActionMenuModal
+        transaction={actionMenuTx}
+        onClose={() => setActionMenuTx(null)}
+        onEdit={(tx) => onEditTransaction?.(tx)}
+      />
 
-            <TouchableOpacity
-              style={styles.drilldownDoneBtn}
-              onPress={() => setGoalsModalVisible(false)}
-            >
-              <Text style={styles.drilldownDoneBtnText}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {/* ======================================================== */}
+      {/* ACCOUNTS & WALLETS MANAGEMENT MODAL                      */}
+      {/* ======================================================== */}
+      <AccountsModal
+        visible={accountsModalVisible}
+        onClose={() => setAccountsModalVisible(false)}
+        onChanged={() => loadHome(true)}
+        onOpenTransfer={() => onOpenAddTransaction?.(TransactionType.TRANSFER)}
+      />
 
       {/* ======================================================== */}
       {/* INSIGHTS FILTER MODAL                                    */}
@@ -1703,6 +1858,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         onDeleteNotification={handleDeleteNotification}
         onMarkAllAsRead={handleMarkAllNotificationsAsRead}
         onClearAll={handleClearAllNotifications}
+        onOpenNotification={(item) => {
+          if (onOpenNotificationActivity?.(item.payload)) {
+            setNotificationsModalVisible(false);
+          }
+        }}
       />
     </View>
   );
@@ -2001,68 +2161,154 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 8,
-    },
-    balanceLabelGroup: {
-      flexDirection: 'row',
-      alignItems: 'center',
+      marginBottom: 4,
     },
     balanceLabel: {
-      fontSize: 13,
-      color: 'rgba(255, 255, 255, 0.85)',
-      fontWeight: '500',
-      marginRight: 6,
+      fontSize: 11.5,
+      color: 'rgba(255, 255, 255, 0.7)',
+      fontWeight: '700',
+      letterSpacing: 1.2,
     },
     eyeBtn: {
-      padding: 2,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     balanceAmount: {
-      fontSize: 32,
+      fontSize: 36,
       fontWeight: '800',
       color: '#FFFFFF',
-      letterSpacing: -0.5,
+      letterSpacing: -0.8,
+      fontVariant: ['tabular-nums'],
+    },
+    balanceCurrency: {
+      fontSize: 24,
+      fontWeight: '700',
+      color: 'rgba(255, 255, 255, 0.85)',
+    },
+    balanceFraction: {
+      fontSize: 20,
+      fontWeight: '700',
+      color: 'rgba(255, 255, 255, 0.55)',
+    },
+    accountsLink: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 2,
+      marginTop: 4,
       marginBottom: 18,
+      paddingVertical: 2,
     },
-    subMetricsContainer: {
+    accountsLinkText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.72)',
+    },
+    monthPanel: {
+      backgroundColor: 'rgba(255, 255, 255, 0.07)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.08)',
+      borderRadius: 18,
+      padding: 14,
+    },
+    monthPanelHeader: {
       flexDirection: 'row',
-      gap: 10,
-    },
-    subMetricPill: {
-      flex: 1,
-      flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: 'rgba(0, 0, 0, 0.22)',
-      borderRadius: 14,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      gap: 10,
+      justifyContent: 'space-between',
+      marginBottom: 10,
     },
-    subMetricIconCircleIncome: {
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: '#10B981',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    subMetricIconCircleExpense: {
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: '#EF4444',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    subMetricCaption: {
-      fontSize: 10.5,
-      color: 'rgba(255, 255, 255, 0.75)',
-      fontWeight: '500',
-    },
-    subMetricValue: {
-      fontSize: 13.5,
+    monthPanelTitle: {
+      fontSize: 13,
       fontWeight: '700',
       color: '#FFFFFF',
-      marginTop: 1,
+    },
+    monthPanelHint: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.65)',
+    },
+    monthBadge: {
+      backgroundColor: 'rgba(16, 185, 129, 0.18)',
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 10,
+    },
+    monthBadgeWarn: {
+      backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    },
+    monthBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: '#34D399',
+    },
+    monthBadgeTextWarn: {
+      color: '#F87171',
+    },
+    monthTrack: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+      overflow: 'hidden',
+      marginBottom: 14,
+    },
+    monthTrackFill: {
+      height: '100%',
+      borderRadius: 3,
+      backgroundColor: isDark ? '#F58A07' : '#60A5FA',
+    },
+    monthTrackFillWarn: {
+      backgroundColor: '#F87171',
+    },
+    monthStatsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    monthStat: {
+      flex: 1,
+    },
+    monthStatDivider: {
+      width: 1,
+      height: 28,
+      marginHorizontal: 10,
+      backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    },
+    monthStatLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginBottom: 3,
+    },
+    monthStatDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    monthStatDotIn: {
+      backgroundColor: '#34D399',
+    },
+    monthStatDotOut: {
+      backgroundColor: '#F87171',
+    },
+    monthStatDotNet: {
+      backgroundColor: isDark ? '#F58A07' : '#60A5FA',
+    },
+    monthStatLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.65)',
+    },
+    monthStatValue: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#FFFFFF',
+      fontVariant: ['tabular-nums'],
+    },
+    monthStatValueWarn: {
+      color: '#F87171',
     },
 
     // 4 Circular Action Buttons
@@ -2249,9 +2495,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderBottomColor: isDark ? '#1E1E1E' : '#F1F5F9',
     },
     activityLeft: {
+      flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
+      marginRight: 12,
+    },
+    activityTextCol: {
+      flex: 1,
+      minWidth: 0,
     },
     activityIconCircle: {
       width: 38,
@@ -2273,6 +2526,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     activityAmountText: {
       fontSize: 14.5,
       fontWeight: '700',
+      flexShrink: 0,
     },
 
     // ========================================================
@@ -2692,5 +2946,103 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     filterChipTextActive: {
       color: '#FFFFFF',
+    },
+    accountsHeaderActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    transferMiniPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 12,
+      backgroundColor: isDark ? 'rgba(37, 99, 235, 0.16)' : '#EFF6FF',
+    },
+    transferMiniPillText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.bluePrimary,
+    },
+    accountsStripScroll: {
+      gap: 10,
+      paddingTop: 10,
+      paddingBottom: 2,
+    },
+    accountMiniCard: {
+      width: 146,
+      padding: 12,
+      borderRadius: 16,
+      backgroundColor: isDark ? '#18181B' : '#F8FAFC',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+    },
+    accountMiniTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+    },
+    accountMiniIconWrap: {
+      width: 30,
+      height: 30,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    accountMiniEmoji: {
+      fontSize: 15,
+    },
+    accountMiniType: {
+      fontSize: 9.5,
+      fontWeight: '700',
+      color: isDark ? '#71717A' : '#94A3B8',
+      textTransform: 'uppercase',
+    },
+    accountMiniName: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      color: isDark ? '#FFFFFF' : '#0F172A',
+    },
+    accountMiniBalance: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: isDark ? '#F8FAFC' : '#0F172A',
+      marginTop: 4,
+    },
+    accountMiniAddCard: {
+      width: 78,
+      borderRadius: 16,
+      borderWidth: 1.5,
+      borderStyle: 'dashed',
+      borderColor: isDark ? 'rgba(59, 130, 246, 0.5)' : '#93C5FD',
+      backgroundColor: isDark ? 'rgba(37, 99, 235, 0.08)' : '#EFF6FF',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    accountMiniAddText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.bluePrimary,
+    },
+    emptyAccountsBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      marginTop: 10,
+      paddingVertical: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: colors.bluePrimary,
+    },
+    emptyAccountsBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.bluePrimary,
     },
   });

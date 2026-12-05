@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
+import { Linking } from 'react-native';
 import {
   StatusBar,
   StyleSheet,
@@ -7,6 +8,7 @@ import {
   Animated,
   useWindowDimensions,
 } from 'react-native';
+import { describeApiError } from './src/utils/apiErrors';
 import {
   SafeAreaProvider,
   initialWindowMetrics,
@@ -37,7 +39,9 @@ import {
 import { transactionsApi } from './src/api/transactions';
 import { queryClient } from './src/state/queryClient';
 import { notificationService } from './src/services/notificationService';
+import { ArthaLink, dateFromKey, parseArthaLink } from './src/navigation/deepLinks';
 import { formatPaise } from './src/utils/money';
+import { describeTransactionDay } from './src/utils/date';
 
 const TAB_ORDER: TabKey[] = ['Home', 'PE Tracker', 'Groups', 'Account'];
 
@@ -53,6 +57,7 @@ function AppContent() {
 
   const [currentTab, setCurrentTab] = useState<TabKey>('Home');
   const [isScrolling, setIsScrolling] = useState(false);
+  const [pagerScrollEnabled, setPagerScrollEnabled] = useState(true);
 
   // Horizontal scroll driver
   const scrollX = useRef(new Animated.Value(0)).current;
@@ -163,10 +168,13 @@ function AppContent() {
   const [modalVisible, setModalVisible] = useState(false);
   const [modalDefaultType, setModalDefaultType] = useState<TransactionType>(TransactionType.EXPENSE);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  // Day a new entry is recorded on: the day picked in PE Tracker, else today.
+  const [modalDefaultDate, setModalDefaultDate] = useState<Date | undefined>(undefined);
 
-  const handleOpenAdd = (type: TransactionType = TransactionType.EXPENSE) => {
+  const handleOpenAdd = (type: TransactionType = TransactionType.EXPENSE, date?: Date) => {
     setEditingTransaction(null);
     setModalDefaultType(type);
+    setModalDefaultDate(date);
     setModalVisible(true);
   };
 
@@ -175,6 +183,72 @@ function AppContent() {
     setModalDefaultType(item.type || TransactionType.EXPENSE);
     setModalVisible(true);
   };
+
+  // ---- Opening an activity from a notification (system tray, in-app or shortcut)
+  // PE Tracker jumps to this day when `key` changes.
+  const [trackerFocus, setTrackerFocus] = useState<{ date: Date; key: number } | null>(null);
+  const [pendingLink, setPendingLink] = useState<ArthaLink | null>(null);
+  const appReady = !showSplash && status === 'authenticated';
+
+  const openLink = useCallback(
+    (link: ArthaLink) => {
+      if (link.kind === 'newExpense') {
+        handleOpenAdd(TransactionType.EXPENSE);
+        return;
+      }
+      if (link.notificationId) notificationService.markAsRead(link.notificationId);
+      const day = link.date ? dateFromKey(link.date) : null;
+      setModalVisible(false);
+      if (day) setTrackerFocus({ date: day, key: Date.now() });
+      handleSelectTab('PE Tracker');
+    },
+    // handleOpenAdd only sets state
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handleSelectTab],
+  );
+
+  /** In-app notification tap: same destination as the system notification. */
+  const handleOpenNotificationActivity = useCallback(
+    (payload: Record<string, unknown> | undefined) => {
+      const transactionId = payload?.transactionId;
+      if (typeof transactionId !== 'string' || !transactionId) return false;
+      const occurredAt = typeof payload?.occurredAt === 'string' ? payload.occurredAt : undefined;
+      const d = occurredAt ? new Date(occurredAt) : null;
+      const date =
+        d && !Number.isNaN(d.getTime())
+          ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+          : null;
+      openLink({ kind: 'transaction', transactionId, date, notificationId: null });
+      return true;
+    },
+    [openLink],
+  );
+
+  // Links that open the app (cold start) or arrive while it runs.
+  useEffect(() => {
+    Linking.getInitialURL()
+      .then((url) => {
+        const link = parseArthaLink(url);
+        if (link) setPendingLink(link);
+      })
+      .catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      const link = parseArthaLink(url);
+      if (link) setPendingLink(link);
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Act on a link once the user is signed in and past splash / app lock.
+  useEffect(() => {
+    if (!pendingLink || !appReady) return;
+    // Let the main screen mount (it resets to Home on sign-in) before moving.
+    const timer = setTimeout(() => {
+      openLink(pendingLink);
+      setPendingLink(null);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [pendingLink, appReady, openLink]);
 
   const handleDuplicateTransaction = (item: Transaction) => {
     // Pre-fill fields but strip ID and idempotency key so it records as a brand new transaction
@@ -188,123 +262,119 @@ function AppContent() {
     toast.info('Review and save duplicate transaction.', 'Duplicate Ready');
   };
 
+  /** Everything that shows ledger data (home, tracker, history, balances) refetches. */
+  const refreshLedgerViews = () => {
+    queryClient.invalidateQueries(['transactions']);
+    queryClient.invalidateQueries(['home']);
+    queryClient.invalidateQueries(['accounts']);
+  };
+
   const handleSaveTransaction = async (
     data: CreateTransactionDto | UpdateTransactionDto,
     existingId?: string,
   ) => {
+    // 1. The request itself. Only a failure here keeps the sheet open.
+    let saved: Transaction;
     try {
+      saved = existingId
+        ? await transactionsApi.updateTransaction(existingId, data as UpdateTransactionDto)
+        : await transactionsApi.createTransaction(data as CreateTransactionDto);
+    } catch (err: any) {
+      const { title, message } = describeApiError(err, 'save the transaction');
+      toast.error(message, title);
+      throw err;
+    }
+
+    // 2. Saved: close the sheet and refresh every screen right away.
+    setModalVisible(false);
+    refreshLedgerViews();
+
+    // 3. Feedback. A problem here must never look like a failed save.
+    try {
+      const displayAmt = formatPaise(saved.amountMinor);
+      const label = saved.merchant || saved.category || 'Transaction';
+      const when = describeTransactionDay(saved.incurredAt); // "today", "on Mon, 1 Dec"
       if (existingId) {
-        const updated = await transactionsApi.updateTransaction(
-          existingId,
-          data as UpdateTransactionDto,
-        );
-        queryClient.invalidateQueries(['transactions']);
-        queryClient.invalidateQueries(['home']);
-        const displayAmt = formatPaise(updated.amount);
-        const label = updated.merchant || updated.category || 'Transaction';
-        toast.success(
-          `Updated ${displayAmt} for ${label}.`,
-          'Transaction Saved',
-        );
-        // Real-time notification & system tray notification
+        toast.success(`Updated ${displayAmt} for ${label}, ${when}.`, 'Transaction Saved');
         notificationService.addNotification({
           title: 'Transaction Updated',
-          message: `${label} was updated to ${displayAmt}.`,
+          message: `${label} (${when}) was updated to ${displayAmt}.`,
           iconName: 'Check',
           iconColor: '#3B82F6',
           iconBg: '#EFF6FF',
-          payload: { transactionId: updated.id },
-        });
-      } else {
-        const created = await transactionsApi.createTransaction(
-          data as CreateTransactionDto,
-        );
-        queryClient.invalidateQueries(['transactions']);
-        queryClient.invalidateQueries(['home']);
-        const displayAmt = formatPaise(created.amount);
-        const label = created.merchant || created.category || 'Transaction';
-        toast.success(
-          `Added ${displayAmt} for ${label}.`,
-          created.type === TransactionType.INCOME ? 'Income Logged' : 'Transaction Logged',
-        );
-
-        // Real-time notification & system tray notification based on transaction type
-        if (created.type === TransactionType.EXPENSE) {
-          notificationService.addNotification({
-            title: 'Expense Recorded',
-            message: `${displayAmt} paid for ${label}.`,
-            iconName: 'ArrowUpRight',
-            iconColor: '#EF4444',
-            iconBg: '#FEE2E2',
-            payload: { transactionId: created.id, type: created.type },
-          });
-        } else if (created.type === TransactionType.INCOME) {
-          notificationService.addNotification({
-            title: 'Income Credited',
-            message: `${displayAmt} received from ${label}.`,
-            iconName: 'ArrowDownLeft',
-            iconColor: '#16A34A',
-            iconBg: '#DCFCE7',
-            payload: { transactionId: created.id, type: created.type },
-          });
-        } else if (created.type === TransactionType.TRANSFER) {
-          notificationService.addNotification({
-            title: 'Transfer Completed',
-            message: `Transferred ${displayAmt} between accounts.`,
-            iconName: 'ArrowRight',
-            iconColor: '#2563EB',
-            iconBg: '#DBEAFE',
-            payload: { transactionId: created.id, type: created.type },
-          });
-        } else if (created.type === TransactionType.REFUND) {
-          notificationService.addNotification({
-            title: 'Refund Processed',
-            message: `Refund of ${displayAmt} recorded for ${label}.`,
-            iconName: 'ArrowDownLeft',
-            iconColor: '#0D9488',
-            iconBg: '#CCFBF1',
-            payload: { transactionId: created.id, type: created.type },
-          });
-        } else if (created.type === TransactionType.ADJUSTMENT) {
-          notificationService.addNotification({
-            title: 'Balance Adjusted',
-            message: `Account adjustment of ${displayAmt} applied.`,
-            iconName: 'SlidersHorizontal',
-            iconColor: '#8B5CF6',
-            iconBg: '#EDE9FE',
-            payload: { transactionId: created.id, type: created.type },
-          });
-        }
+          payload: { transactionId: saved.id, occurredAt: saved.incurredAt },
+        }).catch(() => {});
+        return;
       }
-      setModalVisible(false);
-    } catch (err: any) {
-      toast.error(err?.message || 'Failed to save transaction.', 'Error');
-      throw err;
+
+      toast.success(
+        saved.type === TransactionType.TRANSFER
+          ? `Transferred ${displayAmt} ${when}.`
+          : saved.type === TransactionType.ADJUSTMENT
+          ? `Adjusted balance by ${displayAmt} ${when}.`
+          : `Added ${displayAmt} for ${label} ${when}.`,
+        saved.type === TransactionType.INCOME
+          ? 'Income Logged'
+          : saved.type === TransactionType.REFUND
+          ? 'Refund/Cashback Logged'
+          : 'Transaction Logged',
+      );
+      const notice = ({
+        [TransactionType.EXPENSE]: {
+          title: 'Expense Recorded',
+          message: `${displayAmt} paid for ${label} ${when}.`,
+          iconName: 'ArrowUpRight',
+          iconColor: '#EF4444',
+          iconBg: '#FEE2E2',
+        },
+        [TransactionType.INCOME]: {
+          title: 'Income Credited',
+          message: `${displayAmt} received from ${label} ${when}.`,
+          iconName: 'ArrowDownLeft',
+          iconColor: '#16A34A',
+          iconBg: '#DCFCE7',
+        },
+        [TransactionType.TRANSFER]: {
+          title: 'Transfer Completed',
+          message: `Transferred ${displayAmt} between accounts ${when}.`,
+          iconName: 'ArrowRight',
+          iconColor: '#2563EB',
+          iconBg: '#DBEAFE',
+        },
+        [TransactionType.REFUND]: {
+          title: 'Refund/Cashback Received',
+          message: `Refund/cashback of ${displayAmt} recorded for ${label} ${when}.`,
+          iconName: 'ArrowDownLeft',
+          iconColor: '#0D9488',
+          iconBg: '#CCFBF1',
+        },
+        [TransactionType.ADJUSTMENT]: {
+          title: 'Balance Adjusted',
+          message: `Account adjustment of ${displayAmt} applied ${when}.`,
+          iconName: 'SlidersHorizontal',
+          iconColor: '#8B5CF6',
+          iconBg: '#EDE9FE',
+        },
+      } as const)[saved.type as TransactionType];
+      if (notice) {
+        notificationService.addNotification({
+          ...notice,
+          payload: { transactionId: saved.id, type: saved.type, occurredAt: saved.incurredAt },
+        }).catch(() => {});
+      }
+    } catch (err) {
+      if (__DEV__) console.warn('Post-save feedback failed', err);
     }
   };
 
   const handleDeleteTransaction = async (id: string, merchant?: string) => {
     try {
       await transactionsApi.deleteTransaction(id);
-      queryClient.invalidateQueries(['transactions']);
-      queryClient.invalidateQueries(['home']);
-      toast.action(
-        `Deleted ${merchant || 'transaction'}`,
-        'UNDO',
-        async () => {
-          try {
-            await transactionsApi.restoreTransaction(id);
-            queryClient.invalidateQueries(['transactions']);
-            queryClient.invalidateQueries(['home']);
-            toast.success('Transaction restored.', 'Restored');
-          } catch {
-            toast.error('Unable to restore transaction.', 'Restore Failed');
-          }
-        },
-        'Transaction Removed',
-      );
+      refreshLedgerViews();
+      toast.success(`Deleted ${merchant || 'transaction'}.`, 'Transaction Removed');
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to delete transaction.', 'Error');
+      const { title, message } = describeApiError(err, 'delete the transaction');
+      toast.error(message, title);
       throw err;
     }
   };
@@ -384,6 +454,7 @@ function AppContent() {
         ref={scrollViewRef}
         horizontal
         pagingEnabled
+        scrollEnabled={pagerScrollEnabled}
         showsHorizontalScrollIndicator={false}
         bounces={false}
         overScrollMode="never"
@@ -420,15 +491,18 @@ function AppContent() {
             userName={user?.displayName || 'User'}
             userAvatarUrl={user?.avatarUrl}
             onScrollingChange={setIsScrolling}
+            onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
             onNavigateToTab={handleSelectTab}
             onOpenAddTransaction={handleOpenAdd}
             onEditTransaction={handleOpenEdit}
+            onOpenNotificationActivity={handleOpenNotificationActivity}
           />
         </View>
 
         {/* 2. PE Tracker */}
         <View style={{ width: windowWidth, height: '100%' }}>
           <TrackerScreen
+            focusRequest={trackerFocus}
             onScrollingChange={setIsScrolling}
             onOpenAddTransaction={handleOpenAdd}
             onEditTransaction={handleOpenEdit}
@@ -467,6 +541,8 @@ function AppContent() {
         onDelete={handleDeleteTransaction}
         initialData={editingTransaction}
         defaultType={modalDefaultType}
+        defaultDate={modalDefaultDate}
+        minDate={user?.createdAt ? new Date(user.createdAt) : undefined}
       />
 
       {/* Global Toast Notification Host */}

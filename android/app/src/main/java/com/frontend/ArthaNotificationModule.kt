@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -54,11 +55,41 @@ class ArthaNotificationModule(reactContext: ReactApplicationContext) :
         notificationId: Double,
         promise: Promise
     ) {
+        show(title, message, notificationId, null, promise)
+    }
+
+    /**
+     * Same as showNotification, but tapping it opens [deepLink] (an artha:// URL)
+     * so the app can go straight to the activity it is about.
+     */
+    @ReactMethod
+    fun showNotificationWithLink(
+        title: String,
+        message: String,
+        notificationId: Double,
+        deepLink: String?,
+        promise: Promise
+    ) {
+        show(title, message, notificationId, deepLink, promise)
+    }
+
+    private fun show(
+        title: String,
+        message: String,
+        notificationId: Double,
+        deepLink: String?,
+        promise: Promise
+    ) {
         try {
             createNotificationChannel()
 
             val intent = Intent(reactApplicationContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                // Only our own scheme: never open arbitrary URLs from a notification.
+                if (deepLink != null && deepLink.startsWith("artha://")) {
+                    action = Intent.ACTION_VIEW
+                    data = Uri.parse(deepLink)
+                }
             }
             val flagImmutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

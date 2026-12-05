@@ -1,4 +1,5 @@
 import { Platform, NativeModules, PermissionsAndroid } from 'react-native';
+import { buildTransactionLink } from '../navigation/deepLinks';
 import type { MMKV } from 'react-native-mmkv';
 import { AppIconName } from '../components/icons/AppIcon';
 
@@ -150,6 +151,7 @@ async function triggerSystemTrayNotification(
   title: string,
   message: string,
   id: number,
+  deepLink?: string,
 ): Promise<void> {
   if (Platform.OS !== 'android') return;
 
@@ -174,12 +176,27 @@ async function triggerSystemTrayNotification(
     }
 
     const nativeManager = NativeModules.ArthaNotificationManager;
-    if (nativeManager && typeof nativeManager.showNotification === 'function') {
+    if (deepLink && nativeManager && typeof nativeManager.showNotificationWithLink === 'function') {
+      // Tapping it opens the app on that activity.
+      await nativeManager.showNotificationWithLink(title, message, id, deepLink);
+    } else if (nativeManager && typeof nativeManager.showNotification === 'function') {
       await nativeManager.showNotification(title, message, id);
     }
   } catch {
     // Graceful fallback for environments without native modules
   }
+}
+
+/** The artha:// link a notification opens, when it is about a transaction. */
+export function notificationDeepLink(item: Pick<NotificationItem, 'id' | 'payload'>): string | undefined {
+  const transactionId = item.payload?.transactionId;
+  if (typeof transactionId !== 'string' || !transactionId) return undefined;
+  const occurredAt = item.payload?.occurredAt;
+  return buildTransactionLink({
+    transactionId,
+    occurredAt: typeof occurredAt === 'string' ? occurredAt : undefined,
+    notificationId: item.id,
+  });
 }
 
 export const notificationService = {
@@ -222,8 +239,13 @@ export const notificationService = {
     persistToStorage(updated);
     notifySubscribers();
 
-    // Trigger Android system notification tray
-    await triggerSystemTrayNotification(newItem.title, newItem.message, numericId);
+    // Trigger Android system notification tray; it links to the activity when known.
+    await triggerSystemTrayNotification(
+      newItem.title,
+      newItem.message,
+      numericId,
+      notificationDeepLink(newItem),
+    );
 
     return newItem;
   },

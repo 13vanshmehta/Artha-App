@@ -132,7 +132,7 @@ export function normalizeAnalyticsCharts(raw: any): AnalyticsChartsData {
         else if (c.expenseMinor !== undefined) amount = paiseMinorToDecimal(c.expenseMinor);
 
         return {
-          category: c.name || c.category || 'Other',
+          category: c.name || c.category || 'Uncategorized',
           amount,
           percentage: typeof c.sharePercent === 'number' ? c.sharePercent : (typeof c.percentage === 'number' ? c.percentage : 0),
           color: c.color || '#3B82F6',

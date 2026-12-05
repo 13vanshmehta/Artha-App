@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
-  Modal,
+  Keyboard,
   View,
   Text,
   StyleSheet,
@@ -11,6 +11,9 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { TRANSACTION_TYPE_LABELS, transactionTypeLabel } from '../../utils/transactionLabels';
+import { describeApiError } from '../../utils/apiErrors';
+import { Modal } from '../common/Modal';
 import { AppIcon } from '../icons/AppIcon';
 import { getCategoryIconConfig } from '../icons/categoryIcons';
 import { useTheme } from '../../context/ThemeContext';
@@ -32,8 +35,29 @@ import { accountsApi } from '../../api/accounts';
 import { categoriesApi } from '../../api/categories';
 import { queryClient } from '../../state/queryClient';
 import { generateClientTransactionId } from '../../utils/idempotency';
-import { decimalInputToPaiseMinor } from '../../utils/money';
+import { decimalInputToPaiseMinor, formatPaise, paiseMinorToDecimal, toPaiseBigInt } from '../../utils/money';
+import { transactionsApi } from '../../api/transactions';
 import { notificationService } from '../../services/notificationService';
+import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
+import { CalendarPickerModal } from '../common/CalendarPickerModal';
+import {
+  describeTransactionDay,
+  formatTransactionTime,
+  isSameLocalDay,
+  startOfLocalDay,
+  toLocalDateKey,
+} from '../../utils/date';
+
+/** The expense a refund is for, as shown in the "Refund for" card. */
+interface RefundTarget {
+  id: string;
+  payee: string | null;
+  amountMinor: string;
+  occurredAt: string;
+  /** Unknown when editing an existing refund whose expense was not loaded. */
+  refundableMinor: string | null;
+}
+import type { ScrollViewInstance } from 'react-native';
 
 export interface TransactionModalProps {
   visible: boolean;
@@ -45,15 +69,17 @@ export interface TransactionModalProps {
   onDelete?: (id: string, merchant?: string) => Promise<void> | void;
   initialData?: Transaction | null;
   defaultType?: TransactionType;
+  /** Day a new transaction is recorded on (e.g. the day picked in PE Tracker). Defaults to today. */
+  defaultDate?: Date;
+  /** Earliest day the date picker allows (the user's join day). */
+  minDate?: Date;
 }
 
-export const PAYMENT_METHOD_OPTIONS: { key: string; label: string }[] = [
+export const BANK_PAYMENT_METHOD_OPTIONS: { key: string; label: string }[] = [
   { key: 'UPI', label: 'UPI' },
-  { key: 'CASH', label: 'Cash' },
   { key: 'DEBIT_CARD', label: 'Debit Card' },
   { key: 'CREDIT_CARD', label: 'Credit Card' },
   { key: 'BANK_TRANSFER', label: 'Bank Transfer' },
-  { key: 'WALLET', label: 'Wallet' },
   { key: 'OTHER', label: 'Other' },
 ];
 
@@ -62,22 +88,15 @@ const DEFAULT_EXPENSE_CATEGORIES = [
   'Transport',
   'Shopping',
   'Bills & Utilities',
-  'Entertainment',
-  'Health & Wellness',
-  'Travel',
-  'Education',
-  'Groceries',
-  'Other',
 ];
 
 const DEFAULT_INCOME_CATEGORIES = [
   'Salary',
-  'Investments',
   'Freelance',
+  'Investments',
   'Gift',
-  'Refund',
-  'Other',
 ];
+
 
 const DEFAULT_FALLBACK_ACCOUNTS: Account[] = [
   {
@@ -120,6 +139,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   onDelete,
   initialData,
   defaultType = TransactionType.EXPENSE,
+  defaultDate,
+  minDate,
 }) => {
   const { isDark, colors: themeColors } = useTheme();
   const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
@@ -143,10 +164,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [accounts, setAccounts] = useState<Account[]>(DEFAULT_FALLBACK_ACCOUNTS);
   const [categories, setCategories] = useState<Category[]>([]);
 
-  // New Category inline creation state
+  // New Category inline creation & long-press delete state
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [creatingCategoryLoading, setCreatingCategoryLoading] = useState(false);
+  const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
+
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === accountId),
+    [accounts, accountId],
+  );
+
+  // Sync paymentMethod automatically when Cash or Wallet account is chosen
+  useEffect(() => {
+    if (!selectedAccount) return;
+    if (selectedAccount.type === AccountType.CASH) {
+      setPaymentMethod('CASH');
+    } else if (selectedAccount.type === AccountType.WALLET) {
+      setPaymentMethod('WALLET');
+    } else if (paymentMethod === 'CASH' || paymentMethod === 'WALLET') {
+      setPaymentMethod('UPI');
+    }
+  }, [selectedAccount?.id, selectedAccount?.type]);
 
   // Add Account Modal State
   const [isAddingAccount, setIsAddingAccount] = useState(false);
@@ -158,7 +197,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   // Submitting state and idempotency key
   const [submitting, setSubmitting] = useState(false);
+  // The day the transaction happened. Time of day is filled in on save.
+  const [txDate, setTxDate] = useState<Date>(() => startOfLocalDay());
+  // Which calendar is open: the transaction's date, or the day browsed for refunds.
+  const [datePickerTarget, setDatePickerTarget] = useState<'tx' | 'refundBrowse' | null>(null);
+
+  // REFUND: pick the expense being refunded, one day of expenses at a time.
+  const [refundTarget, setRefundTarget] = useState<RefundTarget | null>(null);
+  const [refundBrowseDate, setRefundBrowseDate] = useState<Date>(() => startOfLocalDay());
+  const [refundDayExpenses, setRefundDayExpenses] = useState<Transaction[]>([]);
+  const [refundDayLoading, setRefundDayLoading] = useState(false);
+  const [refundDayError, setRefundDayError] = useState<string | null>(null);
   const clientTxIdRef = useRef<string>(generateClientTransactionId());
+  const bodyScrollRef = useRef<ScrollViewInstance>(null);
+  useKeepFocusedInputVisible(bodyScrollRef);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -208,6 +260,34 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   // Sync initialData or reset on open
   useEffect(() => {
     if (!visible) return;
+
+    const today = startOfLocalDay();
+    if (initialData?.incurredAt && !Number.isNaN(new Date(initialData.incurredAt).getTime())) {
+      setTxDate(startOfLocalDay(new Date(initialData.incurredAt)));
+    } else if (defaultDate && startOfLocalDay(defaultDate).getTime() <= today.getTime()) {
+      setTxDate(startOfLocalDay(defaultDate));
+    } else {
+      setTxDate(today);
+    }
+    setDatePickerTarget(null);
+    setRefundBrowseDate(
+      initialData?.refundOf
+        ? startOfLocalDay(new Date(initialData.refundOf.occurredAt))
+        : defaultDate && startOfLocalDay(defaultDate).getTime() <= today.getTime()
+        ? startOfLocalDay(defaultDate)
+        : today,
+    );
+    setRefundTarget(
+      initialData?.refundOf
+        ? {
+            id: initialData.refundOf.id,
+            payee: initialData.refundOf.payee,
+            amountMinor: initialData.refundOf.amountMinor,
+            occurredAt: initialData.refundOf.occurredAt,
+            refundableMinor: null,
+          }
+        : null,
+    );
 
     if (initialData) {
       const initType = initialData.type || TransactionType.EXPENSE;
@@ -271,12 +351,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
     setIsCreatingCategory(false);
     setNewCategoryName('');
+    setDeletingCategoryId(null);
     setIsAddingAccount(false);
     setNewAccountName('');
-  }, [initialData, defaultType, visible]);
+  }, [initialData, defaultType, defaultDate, visible]);
 
   const handleTypeSelect = (selected: TransactionType) => {
     setType(selected);
+    if (selected === TransactionType.REFUND && !refundTarget) {
+      setRefundBrowseDate(txDate);
+    }
     const isIncome = selected === TransactionType.INCOME;
     const catName =
       isIncome
@@ -298,18 +382,48 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   const availableCategories = useMemo(() => {
-    const isIncomeType = type === TransactionType.INCOME || type === TransactionType.REFUND;
+    // A refund gives back money from an expense, so it uses expense categories.
+    const isIncomeType = type === TransactionType.INCOME;
     const backendMatching = categories.filter((c) =>
       isIncomeType ? c.type === 'INCOME' || c.type === 'ALL' : c.type === 'EXPENSE' || c.type === 'ALL',
     );
 
     if (backendMatching.length > 0) {
-      return backendMatching.map((c) => ({ id: c.id, name: c.name, isCustom: c.isCustom }));
+      // The server already returns exactly the user's list: the broad
+      // defaults they have not hidden plus their own categories, in order.
+      return backendMatching.map((c) => ({
+        id: c.id,
+        name: c.name,
+        isCustom: Boolean(c.isCustom),
+      }));
     }
 
     const defaultNames = isIncomeType ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES;
     return defaultNames.map((name) => ({ id: `default-${name}`, name, isCustom: false }));
   }, [categories, type]);
+
+  const handleDeleteCategory = async (cat: { id: string; name: string; isCustom: boolean }) => {
+    // Placeholder chips (shown only while offline) have no server id.
+    if (cat.id.startsWith('default-')) {
+      setDeletingCategoryId(null);
+      return;
+    }
+    try {
+      await categoriesApi.deleteCategory(cat.id);
+      setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+      if (category === cat.name) {
+        const fallback = availableCategories.find((c) => c.id !== cat.id);
+        setCategory(fallback?.name || '');
+        setCategoryId(fallback && !fallback.id.startsWith('default-') ? fallback.id : undefined);
+      }
+      setDeletingCategoryId(null);
+      toast.success(`Deleted "${cat.name}"`);
+    } catch (err: any) {
+      const { title, message } = describeApiError(err, 'remove the category');
+      toast.error(message, title);
+      setDeletingCategoryId(null);
+    }
+  };
 
   const handleCreateCategory = async () => {
     const trimmed = newCategoryName.trim();
@@ -326,18 +440,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         color: colors.bluePrimary,
         type: type === TransactionType.INCOME ? 'INCOME' : 'EXPENSE',
       });
-      setCategories((prev) => [...prev, created]);
+      setCategories((prev) => [
+        ...prev.filter((c) => c.id !== created.id),
+        { ...created, isCustom: true },
+      ]);
       setCategory(created.name);
       setCategoryId(created.id);
       setIsCreatingCategory(false);
       setNewCategoryName('');
       toast.success(`Category "${created.name}" created.`, 'Category Added');
-    } catch {
-      // Local fallback if offline
-      setCategory(trimmed);
-      setIsCreatingCategory(false);
-      setNewCategoryName('');
-      toast.info(`Selected "${trimmed}".`, 'Category Set');
+    } catch (err: any) {
+      // Never pretend it worked: an unsaved category cannot be recorded later.
+      const { title, message } = describeApiError(err, 'create the category');
+      toast.error(message, title);
     } finally {
       setCreatingCategoryLoading(false);
     }
@@ -388,7 +503,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         payload: { accountId: newAcc.id },
       });
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to create account.', 'Error');
+      const { title, message } = describeApiError(err, 'create the account');
+      toast.error(message, title);
     } finally {
       setAddingAccountLoading(false);
     }
@@ -414,18 +530,29 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       return;
     }
 
+    const effectivePaymentMethod =
+      selectedAccount?.type === AccountType.CASH
+        ? 'CASH'
+        : selectedAccount?.type === AccountType.WALLET
+        ? 'WALLET'
+        : paymentMethod || 'UPI';
+
     if (type === TransactionType.EXPENSE) {
       if (!category) {
         toast.error('Please select a category.', 'Category Required');
         return;
       }
-      if (!paymentMethod) {
-        toast.error('Please select a payment method.', 'Payment Method Required');
+      if (!merchant.trim()) {
+        toast.error('Please enter who you paid (Merchant / Person).', 'Paid To Required');
         return;
       }
     } else if (type === TransactionType.INCOME) {
       if (!category) {
         toast.error('Please select a category.', 'Category Required');
+        return;
+      }
+      if (!merchant.trim()) {
+        toast.error('Please enter where the income came from.', 'Source Required');
         return;
       }
     } else if (type === TransactionType.TRANSFER) {
@@ -438,7 +565,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         return;
       }
     } else if (type === TransactionType.REFUND) {
-      // Amount and Received Into already validated
+      if (!refundTarget || !originalTransactionId) {
+        toast.error('Choose the expense this refund/cashback is for.', 'Expense Required');
+        return;
+      }
+      if (refundExpenseDay && txDate.getTime() < refundExpenseDay.getTime()) {
+        toast.error('A refund/cashback cannot be dated before its expense.', 'Check the Date');
+        return;
+      }
     } else if (type === TransactionType.ADJUSTMENT) {
       if (!reason.trim()) {
         toast.error('Please provide a reason for the adjustment.', 'Reason Required');
@@ -456,7 +590,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       const toAcc = accounts.find((a) => a.id === destinationAccountId)?.name || 'Account';
       defaultTitle = `Transfer: ${fromAcc} → ${toAcc}`;
     } else if (type === TransactionType.REFUND) {
-      defaultTitle = merchant.trim() || 'Refund Received';
+      defaultTitle = merchant.trim() || refundTarget?.payee || 'Refund/Cashback';
     } else if (type === TransactionType.ADJUSTMENT) {
       defaultTitle = `Balance Adjustment (${adjustmentDirection === AdjustmentDirection.INCREASE ? '+' : '-'})`;
     }
@@ -475,13 +609,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           : type === TransactionType.INCOME || type === TransactionType.REFUND
           ? accountId
           : undefined,
-      paymentMethod: type === TransactionType.EXPENSE ? paymentMethod : undefined,
+      paymentMethod:
+        type === TransactionType.EXPENSE || type === TransactionType.INCOME
+          ? effectivePaymentMethod
+          : undefined,
       merchant: merchant.trim() || defaultTitle,
       notes: type === TransactionType.ADJUSTMENT ? reason.trim() : (notes.trim() || undefined),
       reason: type === TransactionType.ADJUSTMENT ? reason.trim() : undefined,
       adjustmentDirection: type === TransactionType.ADJUSTMENT ? adjustmentDirection : undefined,
       originalTransactionId: type === TransactionType.REFUND && originalTransactionId.trim() ? originalTransactionId.trim() : undefined,
-      incurredAt: initialData?.incurredAt || new Date().toISOString(),
+      incurredAt: resolveIncurredAt(),
     };
 
     setSubmitting(true);
@@ -515,6 +652,123 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const isEditing = Boolean(initialData);
 
+  // Load only the browsed day's expenses (light on the phone and the database).
+  const showRefundBrowser = visible && type === TransactionType.REFUND && !refundTarget;
+  const refundBrowseKey = toLocalDateKey(refundBrowseDate);
+  useEffect(() => {
+    if (!showRefundBrowser) return;
+    let cancelled = false;
+    setRefundDayLoading(true);
+    setRefundDayError(null);
+    transactionsApi
+      .getTransactions({
+        type: TransactionType.EXPENSE,
+        startDate: refundBrowseKey,
+        endDate: refundBrowseKey,
+        limit: 50,
+        sort: 'date_desc',
+      })
+      .then((res) => {
+        if (!cancelled) setRefundDayExpenses(res.items || []);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setRefundDayExpenses([]);
+          setRefundDayError(err?.message || 'Could not load expenses for this day.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRefundDayLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showRefundBrowser, refundBrowseKey]);
+
+  const todayStart = startOfLocalDay();
+  const refundBrowseMin = minDate ? startOfLocalDay(minDate) : new Date(2000, 0, 1);
+  const canBrowseBack = refundBrowseDate.getTime() > refundBrowseMin.getTime();
+  const canBrowseForward = refundBrowseDate.getTime() < todayStart.getTime();
+  const shiftRefundBrowseDay = (days: number) => {
+    const next = new Date(refundBrowseDate);
+    next.setDate(next.getDate() + days);
+    if (next.getTime() > todayStart.getTime() || next.getTime() < refundBrowseMin.getTime()) return;
+    setRefundBrowseDate(startOfLocalDay(next));
+  };
+
+  const selectRefundExpense = (expense: Transaction) => {
+    const refundable = expense.refundableMinor ?? expense.amountMinor ?? '0';
+    setRefundTarget({
+      id: expense.id,
+      payee: expense.merchant ?? null,
+      amountMinor: expense.amountMinor ?? '0',
+      occurredAt: expense.incurredAt,
+      refundableMinor: refundable,
+    });
+    setOriginalTransactionId(expense.id);
+    setMerchant(expense.merchant || '');
+    if (expense.category) setCategory(expense.category);
+    setCategoryId(expense.categoryId || undefined);
+    // Money usually comes back to the account it was paid from.
+    if (accounts.some((a) => a.id === expense.accountId)) setAccountId(expense.accountId);
+    // Suggest what is not yet refunded (or the full amount); the user can
+    // enter any amount, less or more.
+    if (!amount.trim()) {
+      const suggested = toPaiseBigInt(refundable) > 0n ? refundable : expense.amountMinor ?? '0';
+      setAmount(String(paiseMinorToDecimal(suggested)));
+    }
+    // A refund cannot be dated before its expense.
+    const expenseDay = startOfLocalDay(new Date(expense.incurredAt));
+    if (txDate.getTime() < expenseDay.getTime()) setTxDate(expenseDay);
+  };
+
+  const clearRefundTarget = () => {
+    if (refundTarget) setRefundBrowseDate(startOfLocalDay(new Date(refundTarget.occurredAt)));
+    setRefundTarget(null);
+    setOriginalTransactionId('');
+  };
+
+  /**
+   * Today → now. Another day → that day at the current time of day, so entries
+   * keep a natural order. Editing without changing the day keeps the original
+   * timestamp.
+   */
+  function resolveIncurredAt(): string {
+    const original = initialData?.incurredAt ? new Date(initialData.incurredAt) : null;
+    if (original && !Number.isNaN(original.getTime()) && isSameLocalDay(original, txDate)) {
+      return original.toISOString();
+    }
+    const now = new Date();
+    if (isSameLocalDay(txDate, now)) return now.toISOString();
+    const at = new Date(txDate);
+    at.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+    return at.toISOString();
+  }
+
+  // Never hide the transaction's own day, even if it predates the join day.
+  const refundExpenseDay =
+    type === TransactionType.REFUND && refundTarget
+      ? startOfLocalDay(new Date(refundTarget.occurredAt))
+      : null;
+  const pickerMinDate =
+    refundExpenseDay ??
+    startOfLocalDay(
+      new Date(Math.min((minDate ?? new Date(2000, 0, 1)).getTime(), txDate.getTime())),
+    );
+
+  const txDateLabel = (() => {
+    const now = new Date();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const dayMonth = txDate.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: txDate.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+    });
+    if (isSameLocalDay(txDate, now)) return `Today, ${dayMonth}`;
+    if (isSameLocalDay(txDate, yesterday)) return `Yesterday, ${dayMonth}`;
+    return `${txDate.toLocaleDateString('en-IN', { weekday: 'short' })}, ${dayMonth}`;
+  })();
+
   return (
     <Modal
       visible={visible}
@@ -523,7 +777,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        // Android draws edge-to-edge, so the window no longer shrinks for the
+        // keyboard: pad on both platforms or the form sits behind it.
+        behavior="padding"
         style={styles.overlay}
       >
         <TouchableOpacity
@@ -551,9 +807,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </View>
 
           <ScrollView
+            ref={bodyScrollRef}
             style={styles.bodyScroll}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
           >
             {/* 1. Transaction Type Selector Tabs */}
             {!isEditing && (
@@ -563,7 +821,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     { key: TransactionType.EXPENSE, label: 'Expense', icon: 'ArrowDown' },
                     { key: TransactionType.INCOME, label: 'Income', icon: 'ArrowUp' },
                     { key: TransactionType.TRANSFER, label: 'Transfer', icon: 'ArrowRight' },
-                    { key: TransactionType.REFUND, label: 'Refund', icon: 'ArrowDownLeft' },
+                    { key: TransactionType.REFUND, label: TRANSACTION_TYPE_LABELS[TransactionType.REFUND], icon: 'ArrowDownLeft' },
                     { key: TransactionType.ADJUSTMENT, label: 'Adjustment', icon: 'SlidersHorizontal' },
                   ].map((tab) => {
                     const isSelected = type === tab.key;
@@ -604,7 +862,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
             {/* 2. Amount-First Fast Entry */}
             <View style={styles.amountContainer}>
-              <Text style={styles.amountLabel}>AMOUNT</Text>
+              <View style={styles.amountHeaderRow}>
+                <Text style={[styles.amountLabel, { marginBottom: 0 }]}>AMOUNT</Text>
+                <TouchableOpacity
+                  style={styles.dateChip}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setDatePickerTarget('tx');
+                  }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Date: ${txDateLabel}. Tap to change`}
+                  testID="transaction-date-chip"
+                >
+                  <AppIcon name="Calendar" size={13} color={isDark ? '#A1A1AA' : '#475569'} />
+                  <Text style={styles.dateChipText}>{txDateLabel}</Text>
+                  <AppIcon name="ChevronDown" size={13} color={isDark ? '#A1A1AA' : '#475569'} />
+                </TouchableOpacity>
+              </View>
               <View style={styles.amountInputRow}>
                 <Text style={styles.currencySymbol}>₹</Text>
                 <TextInput
@@ -621,6 +896,29 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
             {/* 3. Type-Specific Form Sections */}
 
+            {/* Concise Helper Hint for Transfer / Refund / Adjustment */}
+            {type === TransactionType.TRANSFER && (
+              <View style={styles.typeHintBox}>
+                <Text style={styles.typeHintText}>
+                  Moves money between your own accounts (e.g. Bank → Cash or Wallet). Does not count as spending or income.
+                </Text>
+              </View>
+            )}
+            {type === TransactionType.REFUND && (
+              <View style={styles.typeHintBox}>
+                <Text style={styles.typeHintText}>
+                  Money back for a past purchase: a refund or cashback, of any amount. Credits your selected account and lowers net spending.
+                </Text>
+              </View>
+            )}
+            {type === TransactionType.ADJUSTMENT && (
+              <View style={styles.typeHintBox}>
+                <Text style={styles.typeHintText}>
+                  Reconciles an account to match your real-world balance (e.g. unlogged cash or bank interest).
+                </Text>
+              </View>
+            )}
+
             {/* ======================================================== */}
             {/* 1. EXPENSE FORM                                          */}
             {/* ======================================================== */}
@@ -628,34 +926,60 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <>
                 {/* Category (Required) */}
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Category</Text>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.inputLabel}>Category</Text>
+                    <Text style={styles.labelHint}>Hold a category to remove</Text>
+                  </View>
                   <View style={styles.categoryPillsWrap}>
                     {availableCategories.map((cat) => {
                       const isSelected = category === cat.name;
+                      const isDeleting = deletingCategoryId === cat.id;
                       const iconCfg = getCategoryIconConfig(cat.name, isDark);
                       return (
-                        <TouchableOpacity
-                          key={cat.id}
-                          style={[styles.categoryChip, isSelected && styles.categoryChipActive]}
-                          onPress={() => {
-                            setCategory(cat.name);
-                            setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
-                          }}
-                        >
-                          <AppIcon
-                            name={iconCfg.iconName}
-                            size={13}
-                            color={isSelected ? '#FFFFFF' : iconCfg.iconColor}
-                          />
-                          <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
-                            {cat.name}
-                          </Text>
-                        </TouchableOpacity>
+                        <View key={cat.id} style={styles.categoryChipOuter}>
+                          <TouchableOpacity
+                            style={[styles.categoryChip, isSelected && styles.categoryChipActive]}
+                            onPress={() => {
+                              setDeletingCategoryId(null);
+                              setCategory(cat.name);
+                              setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
+                            }}
+                            onLongPress={() => {
+                              // Any category can be removed: custom ones are archived,
+                              // built-in ones hidden for this user. History keeps them.
+                              if (!cat.id.startsWith('default-')) {
+                                setDeletingCategoryId(isDeleting ? null : cat.id);
+                              }
+                            }}
+                            delayLongPress={350}
+                          >
+                            <AppIcon
+                              name={iconCfg.iconName}
+                              size={13}
+                              color={isSelected ? '#FFFFFF' : iconCfg.iconColor}
+                            />
+                            <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
+                              {cat.name}
+                            </Text>
+                          </TouchableOpacity>
+                          {isDeleting && (
+                            <TouchableOpacity
+                              style={styles.categoryDeleteBadge}
+                              onPress={() => handleDeleteCategory(cat)}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <AppIcon name="X" size={10} color="#FFFFFF" strokeWidth={3} />
+                            </TouchableOpacity>
+                          )}
+                        </View>
                       );
                     })}
                     <TouchableOpacity
                       style={styles.createCatBtn}
-                      onPress={() => setIsCreatingCategory(true)}
+                      onPress={() => {
+                        setDeletingCategoryId(null);
+                        setIsCreatingCategory(true);
+                      }}
                     >
                       <AppIcon name="Plus" size={13} color={colors.bluePrimary} />
                       <Text style={styles.createCatBtnText}>New Category</Text>
@@ -689,33 +1013,36 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </View>
                 </View>
 
-                {/* Payment Method (How payment happened) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Payment Method</Text>
-                  <View style={styles.pillSelectorRow}>
-                    {PAYMENT_METHOD_OPTIONS.map((method) => {
-                      const isSelected = paymentMethod === method.key;
-                      return (
-                        <TouchableOpacity
-                          key={method.key}
-                          style={[styles.smallPill, isSelected && styles.smallPillActive]}
-                          onPress={() => setPaymentMethod(method.key)}
-                        >
-                          <Text style={[styles.smallPillText, isSelected && styles.smallPillTextActive]}>
-                            {method.label}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
+                {/* Payment Method: hidden for Cash and Wallet accounts; shown for Bank/Card */}
+                {selectedAccount?.type !== AccountType.CASH &&
+                  selectedAccount?.type !== AccountType.WALLET && (
+                    <View style={styles.formGroup}>
+                      <Text style={styles.inputLabel}>Payment Method</Text>
+                      <View style={styles.pillSelectorRow}>
+                        {BANK_PAYMENT_METHOD_OPTIONS.map((method) => {
+                          const isSelected = paymentMethod === method.key;
+                          return (
+                            <TouchableOpacity
+                              key={method.key}
+                              style={[styles.smallPill, isSelected && styles.smallPillActive]}
+                              onPress={() => setPaymentMethod(method.key)}
+                            >
+                              <Text style={[styles.smallPillText, isSelected && styles.smallPillTextActive]}>
+                                {method.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
 
-                {/* Payee / Merchant (Optional) */}
+                {/* Paid To / Merchant (Required) */}
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Payee / Merchant (Optional)</Text>
+                  <Text style={styles.inputLabel}>Paid To (Merchant / Person) *</Text>
                   <TextInput
                     style={styles.textInput}
-                    placeholder="e.g. Starbucks, Swiggy, Amazon"
+                    placeholder="e.g. Starbucks, Swiggy, Amazon, Rent"
                     placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
                     value={merchant}
                     onChangeText={setMerchant}
@@ -739,34 +1066,60 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
 
             {/* ======================================================== */}
-            {/* 2. INCOME FORM (NO Payment Method)                       */}
+            {/* 2. INCOME FORM                                           */}
             {/* ======================================================== */}
             {type === TransactionType.INCOME && (
               <>
                 {/* Category (Required) */}
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Category</Text>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.inputLabel}>Category</Text>
+                    <Text style={styles.labelHint}>Hold a category to remove</Text>
+                  </View>
                   <View style={styles.categoryPillsWrap}>
                     {availableCategories.map((cat) => {
                       const isSelected = category === cat.name;
+                      const isDeleting = deletingCategoryId === cat.id;
                       return (
-                        <TouchableOpacity
-                          key={cat.id}
-                          style={[styles.categoryChip, isSelected && styles.categoryChipIncomeActive]}
-                          onPress={() => {
-                            setCategory(cat.name);
-                            setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
-                          }}
-                        >
-                          <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
-                            {cat.name}
-                          </Text>
-                        </TouchableOpacity>
+                        <View key={cat.id} style={styles.categoryChipOuter}>
+                          <TouchableOpacity
+                            style={[styles.categoryChip, isSelected && styles.categoryChipIncomeActive]}
+                            onPress={() => {
+                              setDeletingCategoryId(null);
+                              setCategory(cat.name);
+                              setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
+                            }}
+                            onLongPress={() => {
+                              // Any category can be removed: custom ones are archived,
+                              // built-in ones hidden for this user. History keeps them.
+                              if (!cat.id.startsWith('default-')) {
+                                setDeletingCategoryId(isDeleting ? null : cat.id);
+                              }
+                            }}
+                            delayLongPress={350}
+                          >
+                            <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
+                              {cat.name}
+                            </Text>
+                          </TouchableOpacity>
+                          {isDeleting && (
+                            <TouchableOpacity
+                              style={styles.categoryDeleteBadge}
+                              onPress={() => handleDeleteCategory(cat)}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <AppIcon name="X" size={10} color="#FFFFFF" strokeWidth={3} />
+                            </TouchableOpacity>
+                          )}
+                        </View>
                       );
                     })}
                     <TouchableOpacity
                       style={styles.createCatBtn}
-                      onPress={() => setIsCreatingCategory(true)}
+                      onPress={() => {
+                        setDeletingCategoryId(null);
+                        setIsCreatingCategory(true);
+                      }}
                     >
                       <AppIcon name="Plus" size={13} color="#16A34A" />
                       <Text style={[styles.createCatBtnText, { color: '#16A34A' }]}>New Category</Text>
@@ -800,12 +1153,36 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </View>
                 </View>
 
-                {/* Source / From (Optional) */}
+                {/* Payment Method for Bank/Card accounts */}
+                {selectedAccount?.type !== AccountType.CASH &&
+                  selectedAccount?.type !== AccountType.WALLET && (
+                    <View style={styles.formGroup}>
+                      <Text style={styles.inputLabel}>Received Via</Text>
+                      <View style={styles.pillSelectorRow}>
+                        {BANK_PAYMENT_METHOD_OPTIONS.map((method) => {
+                          const isSelected = paymentMethod === method.key;
+                          return (
+                            <TouchableOpacity
+                              key={method.key}
+                              style={[styles.smallPill, isSelected && styles.smallPillActive]}
+                              onPress={() => setPaymentMethod(method.key)}
+                            >
+                              <Text style={[styles.smallPillText, isSelected && styles.smallPillTextActive]}>
+                                {method.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
+                {/* Received From (Required) */}
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Source / From (Optional)</Text>
+                  <Text style={styles.inputLabel}>Received From (Source / Payer) *</Text>
                   <TextInput
                     style={styles.textInput}
-                    placeholder="e.g. Employer, Client, Investment Return"
+                    placeholder="e.g. Employer, Client Name, Dividend"
                     placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
                     value={merchant}
                     onChangeText={setMerchant}
@@ -955,24 +1332,130 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </View>
                 </View>
 
-                {/* Original Transaction / Reference (Optional) */}
+                {/* Refund For: the expense being refunded (required) */}
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Original Transaction (Optional)</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="Original transaction ID or reference..."
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={originalTransactionId}
-                    onChangeText={setOriginalTransactionId}
-                  />
+                  <Text style={styles.inputLabel}>Refund/Cashback For *</Text>
+                  {refundTarget ? (
+                    <View style={styles.refundTargetCard} testID="refund-target-card">
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.refundTargetTitle} numberOfLines={1}>
+                          {refundTarget.payee || 'Expense'}
+                        </Text>
+                        <Text style={styles.refundTargetMeta}>
+                          {formatPaise(refundTarget.amountMinor)} spent{' '}
+                          {describeTransactionDay(refundTarget.occurredAt)}
+                          {refundTarget.refundableMinor !== null &&
+                          refundTarget.refundableMinor !== refundTarget.amountMinor
+                            ? ` · ${formatPaise(refundTarget.refundableMinor)} not yet refunded`
+                            : ''}
+                        </Text>
+                      </View>
+                      {!isEditing && (
+                        <TouchableOpacity
+                          onPress={clearRefundTarget}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          style={styles.refundChangeBtn}
+                        >
+                          <Text style={styles.refundChangeText}>Change</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ) : (
+                    <View style={styles.refundBrowser}>
+                      <View style={styles.refundDayNav}>
+                        <TouchableOpacity
+                          style={[styles.refundDayArrow, !canBrowseBack && styles.refundDayArrowDisabled]}
+                          onPress={() => shiftRefundBrowseDay(-1)}
+                          disabled={!canBrowseBack}
+                          accessibilityLabel="Previous day"
+                          testID="refund-day-prev"
+                        >
+                          <AppIcon name="ChevronLeft" size={16} color={isDark ? '#E4E4E7' : '#0F172A'} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.refundDayLabelBtn}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            setDatePickerTarget('refundBrowse');
+                          }}
+                          accessibilityLabel="Pick a day"
+                          testID="refund-day-label"
+                        >
+                          <AppIcon name="Calendar" size={13} color={isDark ? '#A1A1AA' : '#475569'} />
+                          <Text style={styles.refundDayLabel}>
+                            {refundBrowseDate.toLocaleDateString('en-IN', {
+                              weekday: 'short',
+                              day: 'numeric',
+                              month: 'short',
+                              year:
+                                refundBrowseDate.getFullYear() !== todayStart.getFullYear()
+                                  ? 'numeric'
+                                  : undefined,
+                            })}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.refundDayArrow, !canBrowseForward && styles.refundDayArrowDisabled]}
+                          onPress={() => shiftRefundBrowseDay(1)}
+                          disabled={!canBrowseForward}
+                          accessibilityLabel="Next day"
+                          testID="refund-day-next"
+                        >
+                          <AppIcon name="ChevronRight" size={16} color={isDark ? '#E4E4E7' : '#0F172A'} />
+                        </TouchableOpacity>
+                      </View>
+
+                      {refundDayLoading ? (
+                        <ActivityIndicator style={{ paddingVertical: 14 }} color="#0D9488" />
+                      ) : refundDayError ? (
+                        <Text style={styles.refundEmptyText}>{refundDayError}</Text>
+                      ) : refundDayExpenses.length === 0 ? (
+                        <Text style={styles.refundEmptyText}>
+                          No expenses on this day. Use the arrows or the date to look on another day.
+                        </Text>
+                      ) : (
+                        refundDayExpenses.map((exp) => {
+                          const refundable = exp.refundableMinor ?? exp.amountMinor ?? '0';
+                          const fullyRefunded = toPaiseBigInt(refundable) <= 0n;
+                          const partly = !fullyRefunded && refundable !== exp.amountMinor;
+                          return (
+                            <TouchableOpacity
+                              key={exp.id}
+                              style={styles.refundExpenseRow}
+                              onPress={() => selectRefundExpense(exp)}
+                              testID={`refund-expense-${exp.id}`}
+                            >
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.refundTargetTitle} numberOfLines={1}>
+                                  {exp.merchant || exp.category}
+                                </Text>
+                                <Text style={styles.refundTargetMeta} numberOfLines={1}>
+                                  {exp.category} · {formatTransactionTime(exp.incurredAt)}
+                                  {exp.accountName ? ` · ${exp.accountName}` : ''}
+                                </Text>
+                              </View>
+                              <View style={{ alignItems: 'flex-end' }}>
+                                <Text style={styles.refundExpenseAmount}>{formatPaise(exp.amountMinor)}</Text>
+                                {(fullyRefunded || partly) && (
+                                  <Text style={styles.refundTargetMeta}>
+                                    {fullyRefunded ? 'Refunded' : `${formatPaise(refundable)} not refunded`}
+                                  </Text>
+                                )}
+                              </View>
+                            </TouchableOpacity>
+                          );
+                        })
+                      )}
+                    </View>
+                  )}
                 </View>
 
-                {/* Original Merchant / Payee (Optional) */}
+                {/* Original Merchant / Payee (Required) */}
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Source / Merchant (Optional)</Text>
+                  <Text style={styles.inputLabel}>Received From</Text>
                   <TextInput
                     style={styles.textInput}
-                    placeholder="e.g. Amazon Refund, Airline Cancellation"
+                    placeholder="e.g. Amazon, Paytm Cashback, Airline"
                     placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
                     value={merchant}
                     onChangeText={setMerchant}
@@ -1236,13 +1719,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
                 <Text style={styles.saveBtnText}>
-                  {isEditing ? 'Save Changes' : `Save ${type}`}
+                  {isEditing ? 'Save Changes' : `Save ${transactionTypeLabel(type)}`}
                 </Text>
               )}
             </TouchableOpacity>
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      <CalendarPickerModal
+        visible={datePickerTarget !== null}
+        selectedDate={datePickerTarget === 'refundBrowse' ? refundBrowseDate : txDate}
+        minDate={datePickerTarget === 'refundBrowse' ? refundBrowseMin : pickerMinDate}
+        maxDate={startOfLocalDay()}
+        onSelectDate={(d) => {
+          if (datePickerTarget === 'refundBrowse') setRefundBrowseDate(startOfLocalDay(d));
+          else setTxDate(startOfLocalDay(d));
+          setDatePickerTarget(null);
+        }}
+        onClose={() => setDatePickerTarget(null)}
+      />
     </Modal>
   );
 };
@@ -1348,6 +1844,28 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
     },
+    amountHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 6,
+    },
+    dateChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#E2E8F0',
+    },
+    dateChipText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: isDark ? '#E4E4E7' : '#0F172A',
+    },
     amountLabel: {
       fontSize: 10.5,
       fontWeight: '700',
@@ -1374,6 +1892,95 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     formGroup: {
       marginBottom: 16,
+    },
+    refundTargetCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(45, 212, 191, 0.35)' : '#99F6E4',
+      backgroundColor: isDark ? 'rgba(13, 148, 136, 0.12)' : '#F0FDFA',
+    },
+    refundTargetTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: isDark ? '#FFFFFF' : '#0F172A',
+    },
+    refundTargetMeta: {
+      marginTop: 2,
+      fontSize: 11.5,
+      color: isDark ? '#A1A1AA' : '#64748B',
+    },
+    refundChangeBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF',
+    },
+    refundChangeText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: '#0D9488',
+    },
+    refundBrowser: {
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
+      backgroundColor: isDark ? '#1C1C1E' : '#F8FAFC',
+      padding: 8,
+    },
+    refundDayNav: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+    },
+    refundDayArrow: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+    },
+    refundDayArrowDisabled: {
+      opacity: 0.35,
+    },
+    refundDayLabelBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    refundDayLabel: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: isDark ? '#E4E4E7' : '#0F172A',
+    },
+    refundEmptyText: {
+      fontSize: 12,
+      color: isDark ? '#A1A1AA' : '#64748B',
+      textAlign: 'center',
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+    },
+    refundExpenseRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+      borderRadius: 12,
+      marginTop: 4,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
+    },
+    refundExpenseAmount: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     inputLabel: {
       fontSize: 12.5,
@@ -1470,6 +2077,48 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 7,
+    },
+    labelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 6,
+    },
+    labelHint: {
+      fontSize: 11,
+      color: isDark ? '#71717A' : '#94A3B8',
+      fontWeight: '500',
+    },
+    categoryChipOuter: {
+      position: 'relative',
+    },
+    categoryDeleteBadge: {
+      position: 'absolute',
+      top: -5,
+      right: -5,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: '#EF4444',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: isDark ? '#18181B' : '#FFFFFF',
+    },
+    typeHintBox: {
+      backgroundColor: isDark ? 'rgba(59, 130, 246, 0.12)' : '#EFF6FF',
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      marginBottom: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(59, 130, 246, 0.25)' : '#DBEAFE',
+    },
+    typeHintText: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: isDark ? '#93C5FD' : '#1E40AF',
+      fontWeight: '500',
     },
     categoryChip: {
       flexDirection: 'row',

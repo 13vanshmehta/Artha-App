@@ -101,10 +101,23 @@ export interface Transaction {
   notes?: string | null;
   adjustmentDirection?: AdjustmentDirection | null;
   originalTransactionId?: string | null;
+  /** REFUND only: the expense this refund is for. */
+  refundOf?: RefundOfRef | null;
+  /** EXPENSE only: paise refunded so far and paise still refundable. */
+  refundedMinor?: string | null;
+  refundableMinor?: string | null;
   incurredAt: string;
   createdAt: string;
   updatedAt?: string;
   deletedAt?: string | null;
+}
+
+export interface RefundOfRef {
+  id: string;
+  payee: string | null;
+  amountMinor: string;
+  occurredAt: string;
+  isDeleted: boolean;
 }
 
 export interface RecentDayGroup {

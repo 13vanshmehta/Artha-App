@@ -1,15 +1,15 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  Modal,
   Platform,
   Animated,
   Dimensions,
 } from 'react-native';
+import { Modal } from '../components/common/Modal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Palette } from '../theme/colors';
 import { useThemedStyles } from '../theme/useThemedStyles';
@@ -34,6 +34,8 @@ interface NotificationsModalProps {
   onDeleteNotification: (id: string) => void;
   onMarkAllAsRead: () => void;
   onClearAll: () => void;
+  /** Tap on a notification: open what it is about (if anything). */
+  onOpenNotification?: (item: NotificationItem) => void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
@@ -44,12 +46,30 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onDeleteNotification,
   onMarkAllAsRead,
   onClearAll,
+  onOpenNotification,
 }) => {
   const { isDark, colors: c } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const [activeDeleteId, setActiveDeleteId] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
+
+  // Seeing the list counts as reading it: everything is marked read on open.
+  // What was unread keeps its "new" look until the screen closes.
+  const [newThisVisit, setNewThisVisit] = useState<Set<string>>(() => new Set());
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
+  useEffect(() => {
+    if (!visible) {
+      setNewThisVisit(new Set());
+      return;
+    }
+    const unread = notificationsRef.current.filter((n) => !n.read).map((n) => n.id);
+    setNewThisVisit(new Set(unread));
+    if (unread.length > 0) onMarkAllAsRead();
+    // Only when the screen opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   const animMap = useRef<{
     [id: string]: { translateX: Animated.Value; opacity: Animated.Value };
@@ -261,10 +281,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                           <TouchableOpacity
                             style={[
                               styles.notificationRow,
-                              !item.read && styles.notificationRowUnread,
+                              (!item.read || newThisVisit.has(item.id)) && styles.notificationRowUnread,
                             ]}
                             activeOpacity={0.7}
-                            onPress={() => onMarkAsRead(item.id)}
+                            onPress={() => {
+                              if (!item.read) onMarkAsRead(item.id);
+                              onOpenNotification?.(item);
+                            }}
                             onLongPress={() => handleToggleDelete(item.id)}
                           >
                             {/* Category Icon */}
@@ -287,7 +310,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                                 <Text
                                   style={[
                                     styles.itemTitle,
-                                    !item.read && styles.itemTitleUnread,
+                                    (!item.read || newThisVisit.has(item.id)) && styles.itemTitleUnread,
                                   ]}
                                   numberOfLines={2}
                                 >
