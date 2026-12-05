@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import {
+  Image,
   View,
   Text,
   StyleSheet,
@@ -22,7 +23,6 @@ import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
 import { AuthContext } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { Logo } from '../components/common/Logo';
 import { OverviewSkeleton } from '../components/common/OverviewSkeleton';
 import { InsightsSkeleton } from '../components/common/Skeleton';
 import { AccountsModal } from '../components/finance/AccountsModal';
@@ -92,6 +92,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onEditTransaction,
 }) => {
   const authContext = React.useContext(AuthContext);
+  // Header photo: the signed-in user's avatar (initial if none or it fails to load).
+  const headerAvatarUrl = _userAvatarUrl || authContext?.user?.avatarUrl || null;
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  useEffect(() => setAvatarFailed(false), [headerAvatarUrl]);
   const { isDark, colors: themeColors } = useTheme();
   const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
 
@@ -660,9 +664,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               style={styles.logoCircle}
               activeOpacity={0.85}
               onPress={() => onNavigateToTab?.('Account')}
-              accessibilityLabel="Artha Logo"
+              accessibilityLabel="Your profile"
+              testID="home-header-avatar"
             >
-              <Logo size={36} variant={isDark ? 'white' : 'navy'} animated={false} />
+              {headerAvatarUrl && !avatarFailed ? (
+                <Image
+                  source={{ uri: headerAvatarUrl }}
+                  style={styles.headerAvatarImage}
+                  resizeMode="cover"
+                  onError={() => setAvatarFailed(true)}
+                />
+              ) : (
+                <Text style={styles.headerAvatarInitial}>
+                  {(displayName.trim()[0] || 'A').toUpperCase()}
+                </Text>
+              )}
             </TouchableOpacity>
 
             <View style={styles.greetingBox}>
@@ -2054,10 +2070,21 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flex: 1,
       marginRight: 12,
     },
+    headerAvatarImage: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+    },
+    headerAvatarInitial: {
+      fontSize: 19,
+      fontWeight: '700',
+      color: isDark ? '#FFFFFF' : '#031D44',
+    },
     logoCircle: {
       width: 48,
       height: 48,
       borderRadius: 24,
+      overflow: 'hidden',
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       alignItems: 'center',
       justifyContent: 'center',
