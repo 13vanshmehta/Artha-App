@@ -60,6 +60,31 @@ import {
   MoreVertical,
   Sun,
   Moon,
+  QrCode,
+  UserPlus,
+  UserCheck,
+  UserX,
+  Ban,
+  Link,
+  Copy,
+  Archive,
+  RotateCcw,
+  MessageSquare,
+  Settings,
+  Receipt,
+  Percent,
+  Hash,
+  Scale,
+  ListChecks,
+  ArrowLeftRight,
+  Repeat,
+  Filter,
+  Heart,
+  Sparkles,
+  Clock,
+  Crown,
+  Send,
+  CheckCircle2,
   LucideProps,
 } from 'lucide-react-native';
 
@@ -122,7 +147,32 @@ export type AppIconName =
   | 'Flag'
   | 'MoreVertical'
   | 'Sun'
-  | 'Moon';
+  | 'Moon'
+  | 'QrCode'
+  | 'UserPlus'
+  | 'UserCheck'
+  | 'UserX'
+  | 'Ban'
+  | 'Link'
+  | 'Copy'
+  | 'Archive'
+  | 'RotateCcw'
+  | 'MessageSquare'
+  | 'Settings'
+  | 'Receipt'
+  | 'Percent'
+  | 'Hash'
+  | 'Scale'
+  | 'ListChecks'
+  | 'ArrowLeftRight'
+  | 'Repeat'
+  | 'Filter'
+  | 'Heart'
+  | 'Sparkles'
+  | 'Clock'
+  | 'Crown'
+  | 'Send'
+  | 'CheckCircle2';
 
 const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Home,
@@ -184,6 +234,31 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   MoreVertical,
   Sun,
   Moon,
+  QrCode,
+  UserPlus,
+  UserCheck,
+  UserX,
+  Ban,
+  Link,
+  Copy,
+  Archive,
+  RotateCcw,
+  MessageSquare,
+  Settings,
+  Receipt,
+  Percent,
+  Hash,
+  Scale,
+  ListChecks,
+  ArrowLeftRight,
+  Repeat,
+  Filter,
+  Heart,
+  Sparkles,
+  Clock,
+  Crown,
+  Send,
+  CheckCircle2,
 };
 
 export interface AppIconProps {

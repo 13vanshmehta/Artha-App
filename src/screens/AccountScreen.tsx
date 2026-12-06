@@ -18,12 +18,15 @@ import {
 } from 'react-native';
 import { Modal } from '../components/common/Modal';
 import { colors } from '../theme/colors';
-import { spacing, borderRadius, shadows } from '../theme/spacing';
-import { Icon, IconName } from '../components/common/Icon';
+import { spacing, shadows } from '../theme/spacing';
+import { Icon } from '../components/common/Icon';
 import { AppIcon, AppIconName } from '../components/icons/AppIcon';
 import { AccountPageSheetModal } from '../components/common/AccountPageSheetModal';
+import { PhoneNumberInput } from '../components/common/PhoneNumberInput';
+import { SessionsSkeleton } from '../components/common/Skeleton';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { isValidUpiId } from '../utils/upi';
 import { toast } from '../context/ToastContext';
 import {
   SessionItem,
@@ -35,23 +38,19 @@ import {
   platformIcon,
 } from '../services/sessionsApi';
 import { secureStorage } from '../services/secureStorage';
+import { UserQrCode } from '../components/common/UserQrCode';
+import { getOrStoreUserQrPayload } from '../utils/qrCode';
+import { useMySocialProfile } from '../hooks/useGroupsQueries';
+import { fetchGoogleAccountPhoneNumber } from '../services/socialAuth';
 
 interface AccountScreenProps {
   onScrollingChange?: (isScrolling: boolean) => void;
 }
 
-interface OverviewRowItem {
-  id: string;
-  title: string;
-  subtitle?: string;
-  icon: IconName;
-  trailingValue?: string;
-  onPress: () => void;
-  testID?: string;
-}
 
 type DetailSheetKey =
   | null
+  | 'my_qr'
   | 'manage_profile'
   | 'account_settings'
   | 'account_security'
@@ -130,9 +129,69 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
   const [refreshing, setRefreshing] = useState(false);
   const [activeSheet, setActiveSheet] = useState<DetailSheetKey>(null);
+  const [qrArtistic, setQrArtistic] = useState(true);
+  const qrSvgRef = useRef<any>(null);
+  const { data: socialProfile } = useMySocialProfile();
+  const userQrPayload = useMemo(() => {
+    const preferred =
+      socialProfile?.qrPayload ||
+      (socialProfile?.username ? `artha://u/${socialProfile.username}` : '') ||
+      (user?.id ? `artha://u/${user.id}` : '');
+    return getOrStoreUserQrPayload(user?.id ?? 'me', preferred);
+  }, [socialProfile?.qrPayload, socialProfile?.username, user?.id]);
+
+  const handleShareQrAndLink = useCallback(() => {
+    const profileLink = socialProfile?.shareUrl || userQrPayload;
+    const senderName = user?.displayName || 'me';
+    const shareMessage = [
+      `Hey! Join ${senderName} on Artha — Know. Spend. Grow.`,
+      `Track expenses and split bills effortlessly with friends & groups.`,
+      ``,
+      `Connect with my profile: ${profileLink}`,
+      ``,
+      `(Open this link in Artha, or paste it in Friends → Add via QR Code. If Artha isn't installed yet, you'll see "Suitable app not found" — Play Store link coming soon!)`,
+    ].join('\n');
+
+    let didShare = false;
+    const shareTextOnly = () => {
+      if (didShare) return;
+      didShare = true;
+      Share.share({
+        title: 'Join me on Artha',
+        message: shareMessage,
+      }).catch(() => {});
+    };
+
+    if (qrSvgRef.current?.toDataURL && Platform.OS === 'ios') {
+      const fallbackTimer = setTimeout(shareTextOnly, 250);
+      try {
+        qrSvgRef.current.toDataURL((base64: string) => {
+          clearTimeout(fallbackTimer);
+          if (didShare) return;
+          if (base64) {
+            didShare = true;
+            Share.share({
+              title: 'Join me on Artha',
+              message: shareMessage,
+              url: `data:image/png;base64,${base64}`,
+            }).catch(() => {
+              didShare = false;
+              shareTextOnly();
+            });
+          } else {
+            shareTextOnly();
+          }
+        });
+        return;
+      } catch {
+        clearTimeout(fallbackTimer);
+      }
+    }
+    shareTextOnly();
+  }, [socialProfile?.shareUrl, userQrPayload, user?.displayName]);
 
   // Global Theme Hook
-  const { theme, isDark, toggleTheme, setTheme, colors: themeColors } = useTheme();
+  const { theme, isDark, setTheme, colors: themeColors } = useTheme();
   const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
 
   // Account Settings state
@@ -159,7 +218,8 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
   // Manage Profile state
   const [profileNameInput, setProfileNameInput] = useState(user?.displayName ?? '');
   const [profileEmailInput, setProfileEmailInput] = useState(user?.email ?? '');
-  const [profilePhoneInput, setProfilePhoneInput] = useState(user?.phoneNumber ?? '+91 98765 43210');
+  const [profilePhoneInput, setProfilePhoneInput] = useState(user?.phoneNumber ?? '');
+  const [profileUpiInput, setProfileUpiInput] = useState(user?.upiId ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [nameFieldError, setNameFieldError] = useState<string | null>(null);
 
@@ -234,6 +294,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     if (user?.displayName) setProfileNameInput(user.displayName);
     if (user?.email) setProfileEmailInput(user.email);
     if (user?.phoneNumber) setProfilePhoneInput(user.phoneNumber);
+    setProfileUpiInput(user?.upiId ?? '');
   }, [user]);
 
   // Keep the biometric switch in sync with the actual enrolled state on this
@@ -263,6 +324,24 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       : user?.provider === 'apple' || user?.linkedProviders?.includes('APPLE')
         ? 'Apple'
         : 'Google';
+
+  // When opening Edit Profile for a Google OAuth user with no stored phone number,
+  // try fetching it silently from Google if already authorized.
+  useEffect(() => {
+    if (
+      activeSheet === 'manage_profile' &&
+      isSocialUser &&
+      socialProviderName === 'Google' &&
+      !user?.phoneNumber &&
+      !profilePhoneInput.trim()
+    ) {
+      fetchGoogleAccountPhoneNumber(false).then((res) => {
+        if (res.phoneNumber) {
+          setProfilePhoneInput((prev) => (prev.trim() ? prev : res.phoneNumber!));
+        }
+      });
+    }
+  }, [activeSheet, isSocialUser, socialProviderName, user?.phoneNumber]);
 
   // Smooth scroll tracker
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -298,7 +377,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     ]).start();
   };
   const handleScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    (_event: NativeSyntheticEvent<NativeScrollEvent>) => {
       onScrollingChange?.(true);
       if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
       scrollTimeoutRef.current = setTimeout(() => {
@@ -359,11 +438,18 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       return;
     }
 
+    const upi = profileUpiInput.trim();
+    if (upi && !isValidUpiId(upi)) {
+      toast.error('Enter a UPI ID like name@okaxis, or leave it empty.', 'Invalid UPI ID');
+      return;
+    }
+
     setSavingProfile(true);
     try {
       await updateProfile({
         displayName: profileNameInput.trim(),
         phoneNumber: profilePhoneInput.trim(),
+        ...(upi !== (user?.upiId ?? '') ? { upiId: upi } : {}),
       });
       toast.success('Profile updated successfully.', 'Profile Saved');
       setActiveSheet(null);
@@ -805,11 +891,6 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     }
   }, [activeSheet, loadSessions]);
 
-  /** Confirm that a session is recognised — UI only (keeps it in list). */
-  const handleKeepSession = (id: string) => {
-    toast.success('Session confirmed.', 'Active Sessions');
-  };
-
   /**
    * Revoke a specific session.
    * - If it's the current device: redirect to confirmation modal for current device logout.
@@ -906,12 +987,19 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     }
   };
 
-  // Share invite
+  // Share invite with real Artha profile deep link
   const handleInviteFriends = async () => {
     try {
+      const profileLink = socialProfile?.shareUrl || userQrPayload;
+      const senderName = user?.displayName || 'me';
       await Share.share({
-        message: 'Join me on Artha — the smart personal expense and group split manager: https://artha.app',
-        title: 'Invite to Artha',
+        message: [
+          `Hey! Join ${senderName} on Artha — Know. Spend. Grow.`,
+          `Track personal expenses and split bills effortlessly with friends & groups.`,
+          ``,
+          `Tap to connect as friends: ${profileLink}`,
+        ].join('\n'),
+        title: 'Join me on Artha',
       });
     } catch {
       // Ignore
@@ -958,20 +1046,44 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
         {/* 2. TOP PROFILE CARD WITH BOTTOM-RIGHT EDIT PENCIL */}
         <View style={styles.profileCard} testID="profile-card">
-          <View style={styles.profileAvatarBox}>
-            {user?.avatarUrl ? (
-              <Image source={{ uri: user.avatarUrl }} style={styles.profileAvatarImg} />
-            ) : (
-              <Text style={styles.profileAvatarText}>
-                {getInitials(user?.displayName)}
-              </Text>
-            )}
-          </View>
+          <TouchableOpacity
+            onPress={() => setActiveSheet('my_qr')}
+            activeOpacity={0.85}
+            accessibilityLabel="Open my Artha QR code"
+            style={{ position: 'relative', marginRight: 14, width: 52, height: 52 }}
+          >
+            <View style={[styles.profileAvatarBox, { marginRight: 0 }]}>
+              {user?.avatarUrl ? (
+                <Image source={{ uri: user.avatarUrl }} style={styles.profileAvatarImg} />
+              ) : (
+                <Text style={styles.profileAvatarText}>
+                  {getInitials(user?.displayName)}
+                </Text>
+              )}
+            </View>
+            <View
+              style={{
+                position: 'absolute',
+                right: 0,
+                bottom: 0,
+                width: 20,
+                height: 20,
+                borderRadius: 10,
+                backgroundColor: colors.accent,
+                borderWidth: 2,
+                borderColor: isDark ? colors.midnightCard : '#FFFFFF',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <AppIcon name="QrCode" size={10} color="#FFFFFF" />
+            </View>
+          </TouchableOpacity>
 
           <View style={styles.profileMetaWrap}>
             <View style={styles.nameRow}>
               <Text style={styles.profileNameText} numberOfLines={1}>
-                {user?.displayName || 'Vansh Mehta'}
+                {user?.displayName || 'Artha User'}
               </Text>
               <View style={styles.verifiedBadgePill}>
                 <AppIcon name="Check" size={10} color="#16A34A" />
@@ -979,7 +1091,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               </View>
             </View>
             <Text style={styles.profileEmailText} numberOfLines={1}>
-              {user?.email || 'user@example.com'}
+              {user?.email || ''}
             </Text>
           </View>
 
@@ -1227,6 +1339,125 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       </ScrollView>
 
       {/* ========================================================================= */}
+      {/* MODAL 0: MY ARTHA QR CODE (Generated & Stored per user) */}
+      {/* ========================================================================= */}
+      <AccountPageSheetModal
+        visible={activeSheet === 'my_qr'}
+        onClose={() => setActiveSheet(null)}
+        topLabel="PROFILE QR"
+        title="My Profile QR"
+        subtitle="Scan or share this QR to connect on Artha"
+      >
+        <ScrollView
+          style={styles.sheetBodyScroll}
+          contentContainerStyle={[styles.sheetBodyContent, { alignItems: 'center', gap: 16 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <View
+            style={{
+              padding: 18,
+              borderRadius: 26,
+              backgroundColor: isDark ? themeColors.midnightCard : '#FFFFFF',
+              borderWidth: 1,
+              borderColor: isDark ? 'rgba(255,255,255,0.12)' : themeColors.border,
+              alignItems: 'center',
+              gap: 14,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 6 },
+              shadowOpacity: 0.14,
+              shadowRadius: 14,
+              elevation: 5,
+            }}
+          >
+            <UserQrCode
+              svgRef={qrSvgRef}
+              payload={userQrPayload}
+              displayName={user?.displayName || 'Artha User'}
+              avatarUrl={user?.avatarUrl}
+              size={232}
+              artistic={qrArtistic}
+              accentColor={themeColors.accent}
+              navyColor={themeColors.navyDeep}
+            />
+            <View style={{ alignItems: 'center', gap: 3 }}>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: themeColors.textPrimary }}>
+                {user?.displayName || 'Artha User'}
+              </Text>
+              {socialProfile?.username ? (
+                <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.accent }}>
+                  @{socialProfile.username}
+                </Text>
+              ) : (
+                <Text
+                  style={{ fontSize: 12, color: themeColors.textMuted, maxWidth: 232 }}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  {userQrPayload}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+            <TouchableOpacity
+              onPress={() => setQrArtistic((v) => !v)}
+              activeOpacity={0.85}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                paddingVertical: 12,
+                borderRadius: 14,
+                backgroundColor: isDark ? themeColors.midnightCard : themeColors.backgroundSecondary,
+                borderWidth: 1,
+                borderColor: isDark ? 'rgba(255,255,255,0.12)' : themeColors.border,
+              }}
+            >
+              <AppIcon name="Sparkles" size={16} color={themeColors.accent} />
+              <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>
+                {qrArtistic ? 'Classic QR' : 'Photo QR'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handleShareQrAndLink}
+              activeOpacity={0.85}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                paddingVertical: 12,
+                borderRadius: 14,
+                backgroundColor: themeColors.accent,
+              }}
+            >
+              <AppIcon name="Share2" size={16} color="#FFFFFF" />
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
+                Share QR & Link
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <Text
+            style={{
+              fontSize: 12,
+              color: themeColors.textMuted,
+              textAlign: 'center',
+              lineHeight: 18,
+              paddingHorizontal: 12,
+            }}
+          >
+            Your personal QR is stored on this device. Friends can tap Discover → Add via QR Code to connect with you.
+          </Text>
+        </ScrollView>
+      </AccountPageSheetModal>
+
+      {/* ========================================================================= */}
       {/* MODAL 1: MANAGE PROFILE UPDATION */}
       {/* ========================================================================= */}
       <AccountPageSheetModal
@@ -1386,16 +1617,35 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
               {/* Phone Number Field */}
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Phone Number</Text>
-                <TextInput
-                  style={styles.textInput}
+                <Text style={styles.inputLabel}>Mobile Number</Text>
+                <PhoneNumberInput
                   value={profilePhoneInput}
                   onChangeText={setProfilePhoneInput}
-                  placeholder="+91 98765 43210"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="phone-pad"
+                  placeholder="98765 43210"
                   testID="manage-profile-phone-input"
                 />
+                <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 4 }}>
+                  Social connections use your verified email. Your mobile number also helps auto-link group invites.
+                </Text>
+              </View>
+
+              {/* UPI ID: shared only with people who owe you money */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>UPI ID</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={profileUpiInput}
+                  onChangeText={setProfileUpiInput}
+                  placeholder="yourname@okaxis"
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  testID="manage-profile-upi-input"
+                />
+                <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 4 }}>
+                  Friends who owe you see it on the pay screen, so they can pay you with one tap.
+                </Text>
               </View>
 
               {/* Save Button */}
@@ -2346,12 +2596,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           showsVerticalScrollIndicator={false}
         >
           {/* Loading state */}
-          {sessionsLoading && (
-            <View style={styles.sessionsLoadingBox}>
-              <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
-              <Text style={styles.sessionsLoadingText}>Loading verified sessions…</Text>
-            </View>
-          )}
+          {sessionsLoading && <SessionsSkeleton count={3} />}
 
           {/* Empty state */}
           {!sessionsLoading && sessions.length === 0 && (
@@ -2731,7 +2976,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               style={[styles.textInput, { flex: 1 }]}
               value={newBlockedUserEmail}
               onChangeText={setNewBlockedUserEmail}
-              placeholder="user@example.com"
+              placeholder="Email address"
               placeholderTextColor="#94A3B8"
               keyboardType="email-address"
               autoCapitalize="none"

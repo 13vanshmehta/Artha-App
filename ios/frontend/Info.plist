@@ -54,6 +54,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSContactsUsageDescription</key>
+	<string>Artha uses your contacts to help you find friends already on Artha or invite them.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Artha uses your camera to scan friend QR codes for quick connections.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Artha uses your photo library so you can upload group icons and banner images.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Artha uses Face ID to let you unlock the app quickly and securely.</string>
 	<key>UIApplicationSceneManifest</key>

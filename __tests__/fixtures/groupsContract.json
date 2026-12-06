@@ -1,0 +1,837 @@
+{
+  "viewers": {
+    "asha": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+    "bilal": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+    "chitra": "7edf4f85-e50a-4c87-a6d3-ecc9620db297"
+  },
+  "getGroup": {
+    "group": {
+      "id": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+      "name": "Goa",
+      "description": null,
+      "category": "TRIP",
+      "imageUrl": null,
+      "currency": "INR",
+      "simplifyDebts": false,
+      "allowMemberInvites": true,
+      "allowMemberExpenseEdit": true,
+      "isArchived": false,
+      "archivedAt": null,
+      "deletedAt": null,
+      "version": 1,
+      "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+      "createdAt": "2026-12-06T08:12:54.972Z",
+      "updatedAt": "2026-12-06T08:12:54.972Z",
+      "members": [
+        {
+          "id": "e07a99d4-7503-4740-98be-d1cfd56822f1",
+          "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+          "userId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "role": "OWNER",
+          "status": "ACTIVE",
+          "leftAt": null,
+          "removedById": null,
+          "createdAt": "2026-12-06T08:12:54.972Z",
+          "updatedAt": "2026-12-06T08:12:54.972Z",
+          "user": {
+            "id": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "username": null,
+            "displayName": "Asha",
+            "avatarUrl": null
+          }
+        },
+        {
+          "id": "5fb1e044-a84e-4054-b0df-9b2d23eca02f",
+          "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+          "userId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "role": "MEMBER",
+          "status": "ACTIVE",
+          "leftAt": null,
+          "removedById": null,
+          "createdAt": "2026-12-06T08:12:54.985Z",
+          "updatedAt": "2026-12-06T08:12:54.985Z",
+          "user": {
+            "id": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "username": null,
+            "displayName": "Bilal",
+            "avatarUrl": null
+          }
+        },
+        {
+          "id": "ea64d639-517d-4261-8368-aecdf4f45af8",
+          "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+          "userId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+          "role": "MEMBER",
+          "status": "ACTIVE",
+          "leftAt": null,
+          "removedById": null,
+          "createdAt": "2026-12-06T08:12:54.994Z",
+          "updatedAt": "2026-12-06T08:12:54.994Z",
+          "user": {
+            "id": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "username": null,
+            "displayName": "Chitra",
+            "avatarUrl": null
+          }
+        }
+      ],
+      "guests": [
+        {
+          "id": "1b3b1ece-fce2-47a3-b340-063aaa88b6d4",
+          "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+          "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "displayName": "Guest Gita",
+          "email": null,
+          "normalizedEmail": null,
+          "phoneNumber": null,
+          "claimedByUserId": null,
+          "claimedAt": null,
+          "createdAt": "2026-12-06T08:12:54.998Z",
+          "updatedAt": "2026-12-06T08:12:54.998Z"
+        }
+      ],
+      "myRole": "OWNER",
+      "memberCount": 4,
+      "myNetBalanceMinor": "60000",
+      "balanceDirection": "YOU_ARE_OWED",
+      "balancesByCurrency": [
+        {
+          "currency": "INR",
+          "netMinor": "60000",
+          "direction": "YOU_ARE_OWED"
+        }
+      ],
+      "hasOtherCurrencyBalances": false,
+      "totalSpendingMinor": "90000",
+      "spendingByCurrency": [
+        {
+          "currency": "INR",
+          "totalMinor": "90000"
+        }
+      ]
+    }
+  },
+  "groupBalancesAsBilal": {
+    "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+    "groupCurrency": "INR",
+    "simplifyDebts": false,
+    "memberNetBalances": [
+      {
+        "memberId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "participantKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "userId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "guestIdentityId": null,
+        "displayName": "Bilal",
+        "username": null,
+        "avatarUrl": null,
+        "isGuest": false,
+        "isCurrentUser": true,
+        "balancesByCurrency": [
+          {
+            "currency": "INR",
+            "netMinor": "-30000",
+            "direction": "YOU_OWE"
+          }
+        ]
+      },
+      {
+        "memberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "participantKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "userId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "guestIdentityId": null,
+        "displayName": "Asha",
+        "username": null,
+        "avatarUrl": null,
+        "isGuest": false,
+        "isCurrentUser": false,
+        "balancesByCurrency": [
+          {
+            "currency": "INR",
+            "netMinor": "60000",
+            "direction": "YOU_ARE_OWED"
+          }
+        ]
+      },
+      {
+        "memberId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "participantKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "userId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "guestIdentityId": null,
+        "displayName": "Chitra",
+        "username": null,
+        "avatarUrl": null,
+        "isGuest": false,
+        "isCurrentUser": false,
+        "balancesByCurrency": [
+          {
+            "currency": "INR",
+            "netMinor": "-30000",
+            "direction": "YOU_OWE"
+          }
+        ]
+      },
+      {
+        "memberId": "1b3b1ece-fce2-47a3-b340-063aaa88b6d4",
+        "participantKey": "g:1b3b1ece-fce2-47a3-b340-063aaa88b6d4",
+        "userId": null,
+        "guestIdentityId": "1b3b1ece-fce2-47a3-b340-063aaa88b6d4",
+        "displayName": "Guest Gita",
+        "username": null,
+        "avatarUrl": null,
+        "isGuest": true,
+        "isCurrentUser": false,
+        "balancesByCurrency": [
+          {
+            "currency": "INR",
+            "netMinor": "0",
+            "direction": "SETTLED"
+          }
+        ]
+      }
+    ],
+    "rawBalances": [
+      {
+        "fromMemberId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromGuestId": null,
+        "fromDisplayName": "Bilal",
+        "toMemberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toGuestId": null,
+        "toDisplayName": "Asha",
+        "toUpiId": null,
+        "amountMinor": "30000",
+        "currency": "INR"
+      },
+      {
+        "fromMemberId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromUserId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromGuestId": null,
+        "fromDisplayName": "Chitra",
+        "toMemberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toGuestId": null,
+        "toDisplayName": "Asha",
+        "toUpiId": null,
+        "amountMinor": "30000",
+        "currency": "INR"
+      }
+    ],
+    "simplifiedBalances": [
+      {
+        "fromMemberId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromGuestId": null,
+        "fromDisplayName": "Bilal",
+        "toMemberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toGuestId": null,
+        "toDisplayName": "Asha",
+        "toUpiId": null,
+        "amountMinor": "30000",
+        "currency": "INR"
+      },
+      {
+        "fromMemberId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromUserId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromGuestId": null,
+        "fromDisplayName": "Chitra",
+        "toMemberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toGuestId": null,
+        "toDisplayName": "Asha",
+        "toUpiId": null,
+        "amountMinor": "30000",
+        "currency": "INR"
+      }
+    ],
+    "suggestedRepayments": [
+      {
+        "fromMemberId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "fromGuestId": null,
+        "fromDisplayName": "Bilal",
+        "toMemberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toGuestId": null,
+        "toDisplayName": "Asha",
+        "toUpiId": null,
+        "amountMinor": "30000",
+        "currency": "INR"
+      },
+      {
+        "fromMemberId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromUserId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "fromGuestId": null,
+        "fromDisplayName": "Chitra",
+        "toMemberId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "toGuestId": null,
+        "toDisplayName": "Asha",
+        "toUpiId": null,
+        "amountMinor": "30000",
+        "currency": "INR"
+      }
+    ],
+    "stats": [
+      {
+        "currency": "INR",
+        "rawPaymentCount": 2,
+        "simplifiedPaymentCount": 2,
+        "optimality": "OPTIMAL"
+      }
+    ],
+    "simplifyDebtsEnabled": false,
+    "currencies": [
+      {
+        "currency": "INR",
+        "memberBalances": [
+          {
+            "participantKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "userId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "guestIdentityId": null,
+            "displayName": "Bilal",
+            "username": null,
+            "netBalanceMinor": "-30000"
+          },
+          {
+            "participantKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "userId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "guestIdentityId": null,
+            "displayName": "Asha",
+            "username": null,
+            "netBalanceMinor": "60000"
+          },
+          {
+            "participantKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "userId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "guestIdentityId": null,
+            "displayName": "Chitra",
+            "username": null,
+            "netBalanceMinor": "-30000"
+          }
+        ],
+        "simplifiedRepayments": [
+          {
+            "fromKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "fromUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "fromGuestId": null,
+            "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "toGuestId": null,
+            "amountMinor": "30000"
+          },
+          {
+            "fromKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "fromUserId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "fromGuestId": null,
+            "toKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "toUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "toGuestId": null,
+            "amountMinor": "30000"
+          }
+        ]
+      }
+    ]
+  },
+  "peopleAsAsha": {
+    "people": [
+      {
+        "counterpartyKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "userId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "guestIdentityId": null,
+        "isGuest": false,
+        "displayName": "Bilal",
+        "username": null,
+        "avatarUrl": null,
+        "upiId": "bilal@okaxis",
+        "balancesByCurrency": [
+          {
+            "currency": "INR",
+            "netMinor": "-20000",
+            "direction": "YOU_OWE"
+          }
+        ],
+        "breakdown": [
+          {
+            "contextKey": "direct:3f1f9547-7a66-4df0-93cb-4c445dcd9724:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "contextType": "DIRECT",
+            "groupId": null,
+            "groupName": null,
+            "isArchived": false,
+            "currency": "INR",
+            "netMinor": "-50000",
+            "direction": "YOU_OWE"
+          },
+          {
+            "contextKey": "group:ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+            "contextType": "GROUP",
+            "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+            "groupName": "Goa",
+            "isArchived": false,
+            "currency": "INR",
+            "netMinor": "30000",
+            "direction": "YOU_ARE_OWED"
+          }
+        ],
+        "offsetsAvailable": true
+      },
+      {
+        "counterpartyKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "userId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "guestIdentityId": null,
+        "isGuest": false,
+        "displayName": "Chitra",
+        "username": null,
+        "avatarUrl": null,
+        "upiId": null,
+        "balancesByCurrency": [
+          {
+            "currency": "INR",
+            "netMinor": "30000",
+            "direction": "YOU_ARE_OWED"
+          }
+        ],
+        "breakdown": [
+          {
+            "contextKey": "group:ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+            "contextType": "GROUP",
+            "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+            "groupName": "Goa",
+            "isArchived": false,
+            "currency": "INR",
+            "netMinor": "30000",
+            "direction": "YOU_ARE_OWED"
+          }
+        ],
+        "offsetsAvailable": false
+      }
+    ],
+    "totalsByCurrency": [
+      {
+        "currency": "INR",
+        "youOweMinor": "20000",
+        "youAreOwedMinor": "30000",
+        "netMinor": "10000"
+      }
+    ]
+  },
+  "settleFull": {
+    "direction": "YOU_PAID",
+    "cashAmountMinor": "10000",
+    "currency": "INR",
+    "isFullSettle": true,
+    "offsetAmountMinor": "30000",
+    "settlements": [
+      {
+        "settlement": {
+          "id": "847a5eba-01f7-4dae-bc12-e96d97c8b0d8",
+          "context": "DIRECT",
+          "groupId": null,
+          "directPairKey": "3f1f9547-7a66-4df0-93cb-4c445dcd9724:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "payerUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "payerGuestId": null,
+          "payerKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "recipientUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "recipientGuestId": null,
+          "recipientKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "amountMinor": "10000",
+          "currency": "INR",
+          "settledAt": "2026-12-06T08:12:55.119Z",
+          "paymentMethod": "CASH",
+          "notes": null,
+          "status": "COMPLETED",
+          "reversedAt": null,
+          "reversedById": null,
+          "reversalReason": null,
+          "version": 1,
+          "createdAt": "2026-12-06T08:12:55.120Z",
+          "updatedAt": "2026-12-06T08:12:55.120Z"
+        },
+        "contextKey": "direct:3f1f9547-7a66-4df0-93cb-4c445dcd9724:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupName": null,
+        "isOffset": false
+      },
+      {
+        "settlement": {
+          "id": "c45fb194-72b2-481c-b055-68285436415e",
+          "context": "DIRECT",
+          "groupId": null,
+          "directPairKey": "3f1f9547-7a66-4df0-93cb-4c445dcd9724:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "payerUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "payerGuestId": null,
+          "payerKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "recipientUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "recipientGuestId": null,
+          "recipientKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "amountMinor": "30000",
+          "currency": "INR",
+          "settledAt": "2026-12-06T08:12:55.119Z",
+          "paymentMethod": "OTHER",
+          "notes": "Offset against balances in other groups (no cash moved)",
+          "status": "COMPLETED",
+          "reversedAt": null,
+          "reversedById": null,
+          "reversalReason": null,
+          "version": 1,
+          "createdAt": "2026-12-06T08:12:55.122Z",
+          "updatedAt": "2026-12-06T08:12:55.122Z"
+        },
+        "contextKey": "direct:3f1f9547-7a66-4df0-93cb-4c445dcd9724:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupName": null,
+        "isOffset": true
+      },
+      {
+        "settlement": {
+          "id": "4a6e46a4-d640-405e-8e33-3473172ae755",
+          "context": "GROUP",
+          "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+          "directPairKey": null,
+          "payerUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "payerGuestId": null,
+          "payerKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+          "recipientUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "recipientGuestId": null,
+          "recipientKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+          "amountMinor": "30000",
+          "currency": "INR",
+          "settledAt": "2026-12-06T08:12:55.119Z",
+          "paymentMethod": "OTHER",
+          "notes": "Offset against balances in other groups (no cash moved)",
+          "status": "COMPLETED",
+          "reversedAt": null,
+          "reversedById": null,
+          "reversalReason": null,
+          "version": 1,
+          "createdAt": "2026-12-06T08:12:55.124Z",
+          "updatedAt": "2026-12-06T08:12:55.124Z"
+        },
+        "contextKey": "group:ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "groupName": "Goa",
+        "isOffset": true
+      }
+    ],
+    "replayed": false
+  },
+  "groupSettlements": {
+    "items": [
+      {
+        "id": "4a6e46a4-d640-405e-8e33-3473172ae755",
+        "context": "GROUP",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "directPairKey": null,
+        "payerUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "payerGuestId": null,
+        "payerKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "recipientUserId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "recipientGuestId": null,
+        "recipientKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "amountMinor": "30000",
+        "currency": "INR",
+        "settledAt": "2026-12-06T08:12:55.119Z",
+        "paymentMethod": "OTHER",
+        "notes": "Offset against balances in other groups (no cash moved)",
+        "status": "COMPLETED",
+        "reversedAt": null,
+        "reversedById": null,
+        "reversalReason": null,
+        "version": 1,
+        "createdAt": "2026-12-06T08:12:55.124Z",
+        "updatedAt": "2026-12-06T08:12:55.124Z",
+        "payerDisplayName": "Bilal",
+        "recipientDisplayName": "Asha",
+        "groupName": "Goa"
+      }
+    ],
+    "nextCursor": null,
+    "hasMore": false
+  },
+  "groupActivity": {
+    "items": [
+      {
+        "id": "3946a5a7-2292-4fca-b891-a25f16b895b5",
+        "eventType": "SETTLEMENT_CREATED",
+        "actorId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "expenseId": null,
+        "settlementId": "4a6e46a4-d640-405e-8e33-3473172ae755",
+        "targetUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "summary": "Offset 30000 INR across groups",
+        "metadata": {
+          "currency": "INR",
+          "amountMinor": "30000"
+        },
+        "createdAt": "2026-12-06T08:12:55.126Z",
+        "actorDisplayName": "Asha",
+        "groupName": "Goa"
+      },
+      {
+        "id": "ed6f36e4-0544-4d77-9409-077745da730c",
+        "eventType": "EXPENSE_CREATED",
+        "actorId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "expenseId": "c0e9951d-6d9a-47d1-bbd9-7234b3043ad8",
+        "settlementId": null,
+        "targetUserId": null,
+        "summary": "Added expense \"Dinner\"",
+        "metadata": null,
+        "createdAt": "2026-12-06T08:12:55.030Z",
+        "actorDisplayName": "Asha",
+        "groupName": "Goa"
+      },
+      {
+        "id": "81397883-e3cf-41b5-89ae-eabd6cadc2a5",
+        "eventType": "MEMBER_ADDED",
+        "actorId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "expenseId": null,
+        "settlementId": null,
+        "targetUserId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "summary": "Added Chitra to Goa",
+        "metadata": null,
+        "createdAt": "2026-12-06T08:12:54.995Z",
+        "actorDisplayName": "Asha",
+        "groupName": "Goa"
+      },
+      {
+        "id": "da0817d1-7dd7-4505-96d6-1321ee43f70d",
+        "eventType": "MEMBER_ADDED",
+        "actorId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "expenseId": null,
+        "settlementId": null,
+        "targetUserId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "summary": "Added Bilal to Goa",
+        "metadata": null,
+        "createdAt": "2026-12-06T08:12:54.986Z",
+        "actorDisplayName": "Asha",
+        "groupName": "Goa"
+      },
+      {
+        "id": "4f6b0af7-0de1-45a3-a0a5-6906138c8f18",
+        "eventType": "GROUP_CREATED",
+        "actorId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "expenseId": null,
+        "settlementId": null,
+        "targetUserId": null,
+        "summary": "Created group \"Goa\"",
+        "metadata": null,
+        "createdAt": "2026-12-06T08:12:54.978Z",
+        "actorDisplayName": "Asha",
+        "groupName": "Goa"
+      }
+    ],
+    "nextCursor": null,
+    "hasMore": false
+  },
+  "groupExpenses": {
+    "items": [
+      {
+        "id": "c0e9951d-6d9a-47d1-bbd9-7234b3043ad8",
+        "context": "GROUP",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "directPairKey": null,
+        "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "title": "Dinner",
+        "description": null,
+        "notes": null,
+        "totalAmountMinor": "90000",
+        "currency": "INR",
+        "expenseDate": "2026-12-06T08:12:55.015Z",
+        "categoryKey": null,
+        "splitMethod": "EQUAL",
+        "additionalChargeAllocation": "PROPORTIONAL",
+        "taxMinor": "0",
+        "tipMinor": "0",
+        "serviceChargeMinor": "0",
+        "discountMinor": "0",
+        "recurringExpenseId": null,
+        "version": 1,
+        "isDeleted": false,
+        "deletedAt": null,
+        "createdAt": "2026-12-06T08:12:55.016Z",
+        "updatedAt": "2026-12-06T08:12:55.016Z",
+        "payers": [
+          {
+            "id": "dca20124-6f4d-4e0d-b719-4ae3739d82d2",
+            "userId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "guestIdentityId": null,
+            "participantKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "paidAmountMinor": "90000",
+            "displayName": "Asha"
+          }
+        ],
+        "splits": [
+          {
+            "id": "706e70cf-ab84-4c7c-b823-c14d0be1834d",
+            "userId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "guestIdentityId": null,
+            "participantKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+            "owedAmountMinor": "30000",
+            "exactAmountMinor": null,
+            "percentageScaled": null,
+            "shares": null,
+            "adjustmentMinor": null,
+            "displayName": "Asha"
+          },
+          {
+            "id": "ce70aa1b-5657-4d88-9464-722a048bcbbd",
+            "userId": "3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "guestIdentityId": null,
+            "participantKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+            "owedAmountMinor": "30000",
+            "exactAmountMinor": null,
+            "percentageScaled": null,
+            "shares": null,
+            "adjustmentMinor": null,
+            "displayName": "Bilal"
+          },
+          {
+            "id": "32b214a7-5ef6-4598-946e-a72bdb42d712",
+            "userId": "7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "guestIdentityId": null,
+            "participantKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+            "owedAmountMinor": "30000",
+            "exactAmountMinor": null,
+            "percentageScaled": null,
+            "shares": null,
+            "adjustmentMinor": null,
+            "displayName": "Chitra"
+          }
+        ],
+        "items": [],
+        "groupName": "Goa",
+        "createdByName": "Asha",
+        "commentCount": 0
+      }
+    ],
+    "nextCursor": null,
+    "hasMore": false
+  },
+  "reportSummary": {
+    "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+    "currency": "INR",
+    "expenseCount": 1,
+    "settlementCount": 1,
+    "totalGroupSpendingMinor": "90000",
+    "totalSettlementVolumeMinor": "30000",
+    "byCategory": [
+      {
+        "categoryKey": "uncategorized",
+        "totalMinor": "90000"
+      }
+    ],
+    "byMember": [
+      {
+        "participantKey": "u:7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "totalPaidMinor": "90000",
+        "totalShareMinor": "30000",
+        "netContributionMinor": "60000"
+      },
+      {
+        "participantKey": "u:3f1f9547-7a66-4df0-93cb-4c445dcd9724",
+        "totalPaidMinor": "0",
+        "totalShareMinor": "30000",
+        "netContributionMinor": "-30000"
+      },
+      {
+        "participantKey": "u:7edf4f85-e50a-4c87-a6d3-ecc9620db297",
+        "totalPaidMinor": "0",
+        "totalShareMinor": "30000",
+        "netContributionMinor": "-30000"
+      }
+    ]
+  },
+  "duplicateCheck": {
+    "duplicates": [
+      {
+        "id": "c0e9951d-6d9a-47d1-bbd9-7234b3043ad8",
+        "title": "Dinner",
+        "totalAmountMinor": "90000",
+        "currency": "INR",
+        "expenseDate": "2026-12-06T08:12:55.015Z",
+        "createdAt": "2026-12-06T08:12:55.016Z",
+        "createdById": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "createdByName": "Asha"
+      }
+    ]
+  },
+  "invitationsAsDev": {
+    "items": [
+      {
+        "id": "ca11c3e7-c089-46c9-a38d-407c84daae40",
+        "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "group": {
+          "id": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+          "name": "Goa",
+          "currency": "INR",
+          "category": "TRIP"
+        },
+        "groupName": "Goa",
+        "groupCategory": "TRIP",
+        "inviterId": "7e8ecd2f-a390-4679-92b0-69d7deb16129",
+        "inviterName": "Asha",
+        "inviterUsername": null,
+        "inviteeEmail": null,
+        "channel": "IN_APP",
+        "role": "MEMBER",
+        "status": "PENDING",
+        "expiresAt": "2026-12-13T08:12:55.179Z",
+        "createdAt": "2026-12-06T08:12:55.180Z"
+      }
+    ]
+  },
+  "inviteLink": {
+    "invitation": {
+      "id": "a91159fc-c4b8-4645-addb-2bd3fdc3b6fe",
+      "groupId": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+      "channel": "LINK",
+      "role": "MEMBER",
+      "status": "PENDING",
+      "maxUses": 1,
+      "useCount": 0,
+      "expiresAt": "2026-12-13T08:12:55.188Z",
+      "inviteeUserId": null,
+      "guestIdentityId": null,
+      "inviteeEmail": null,
+      "inviteePhone": null,
+      "createdAt": "2026-12-06T08:12:55.189Z"
+    },
+    "inviteToken": "FcsUPfkJIQEUsOSCIrtnewgoyvvLfiFJ",
+    "inviteUrl": "https://artha.app/invite/FcsUPfkJIQEUsOSCIrtnewgoyvvLfiFJ"
+  },
+  "invitePreview": {
+    "preview": {
+      "state": "VALID",
+      "group": {
+        "id": "ae8943f9-db0e-49e6-8de1-8b53b464d9bb",
+        "name": "Goa",
+        "category": "TRIP",
+        "currency": "INR",
+        "imageUrl": null,
+        "memberCount": 3
+      },
+      "inviterName": "Asha",
+      "alreadyMember": false,
+      "claimsGuest": null,
+      "expiresAt": "2026-12-13T08:12:55.188Z"
+    }
+  }
+}

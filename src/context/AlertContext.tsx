@@ -4,7 +4,6 @@ import React, {
   useState,
   useEffect,
   useMemo,
-  useCallback,
 } from 'react';
 import { AppIconName } from '../components/icons/AppIcon';
 

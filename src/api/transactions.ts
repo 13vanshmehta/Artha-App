@@ -96,6 +96,29 @@ export function normalizeTransaction(raw: any): Transaction {
       : null,
     refundedMinor: raw.refundedMinor != null ? String(raw.refundedMinor) : null,
     refundableMinor: raw.refundableMinor != null ? String(raw.refundableMinor) : null,
+    sourceType: raw.sourceType || raw.collaborativeMeta?.sourceType || 'PERSONAL',
+    collaborativeMeta: raw.collaborativeMeta
+      ? {
+          sourceType: raw.collaborativeMeta.sourceType || raw.sourceType || 'GROUP_EXPENSE',
+          groupId: raw.collaborativeMeta.groupId ?? null,
+          groupName: raw.collaborativeMeta.groupName ?? null,
+          sharedExpenseId: raw.collaborativeMeta.sharedExpenseId ?? null,
+          settlementId: raw.collaborativeMeta.settlementId ?? null,
+          smartSettlePlanId: raw.collaborativeMeta.smartSettlePlanId ?? null,
+          friendUserId: raw.collaborativeMeta.friendUserId ?? null,
+          friendDisplayName: raw.collaborativeMeta.friendDisplayName ?? null,
+          allocatedShareMinor:
+            raw.collaborativeMeta.allocatedShareMinor != null
+              ? String(raw.collaborativeMeta.allocatedShareMinor)
+              : null,
+          totalPaidMinor:
+            raw.collaborativeMeta.totalPaidMinor != null
+              ? String(raw.collaborativeMeta.totalPaidMinor)
+              : null,
+          settlementStatus: raw.collaborativeMeta.settlementStatus ?? null,
+          isUnassignedAccount: Boolean(raw.collaborativeMeta.isUnassignedAccount),
+        }
+      : null,
     incurredAt: raw.occurredAt || raw.incurredAt || raw.createdAt || new Date().toISOString(),
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt,
@@ -176,6 +199,7 @@ export const transactionsApi = {
       limit: filters.limit,
       search: filters.search,
       type: filters.type,
+      sourceType: filters.sourceType,
       sourceAccountId: filters.accountId,
       paymentMethod: filters.paymentMethod,
       from: filters.startDate,

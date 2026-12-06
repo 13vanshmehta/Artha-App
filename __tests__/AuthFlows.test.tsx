@@ -24,7 +24,11 @@ import {
   requestGoogleIdToken,
 } from '../src/services/socialAuth';
 import { APP_CONFIG } from '../src/config/env';
-import { AuthProvider, useAuth, AuthContextValue } from '../src/context/AuthContext';
+import {
+  AuthProvider,
+  useAuth,
+  AuthContextValue,
+} from '../src/context/AuthContext';
 import {
   DEFAULT_TOAST_DURATIONS,
   MAX_VISIBLE_TOASTS,
@@ -290,7 +294,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       ).toBeDefined();
 
       // 6. The reset field takes a 6-digit numeric code (BE-10 / FE-03)
-      const codeInput = renderer.root.findByProps({ testID: 'reset-token-input' });
+      const codeInput = renderer.root.findByProps({
+        testID: 'reset-token-input',
+      });
       expect(codeInput.props.maxLength).toBe(6);
       expect(codeInput.props.keyboardType).toBe('number-pad');
       await act(async () => {
@@ -345,7 +351,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       await act(async () => {
         nameInput.props.onChangeText('Vansh Mehta');
         emailInput.props.onChangeText('vansh@artha.app');
-        passwordInput.props.onChangeText(['Artha', 'Strong', '#', '2026'].join(''));
+        passwordInput.props.onChangeText(
+          ['Artha', 'Strong', '#', '2026'].join(''),
+        );
       });
 
       await act(async () => {
@@ -389,7 +397,7 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       // BE-02: the password typed at sign-up is carried into verification (the
       // backend sets it then), and the step did not need to ask for it again.
       const confirmCall = (globalThis.fetch as jest.Mock).mock.calls.find(
-        (call) => String(call[0]).includes('/auth/email/verification/confirm'),
+        call => String(call[0]).includes('/auth/email/verification/confirm'),
       );
       expect(JSON.parse(confirmCall![1].body)).toMatchObject({
         email: 'vansh@artha.app',
@@ -418,7 +426,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       ).toBeGreaterThan(0);
 
       const otpInput = renderer.root.findByProps({ testID: 'otp-code-input' });
-      const confirmBtn = renderer.root.findByProps({ testID: 'otp-confirm-btn' });
+      const confirmBtn = renderer.root.findByProps({
+        testID: 'otp-confirm-btn',
+      });
       await act(async () => {
         otpInput.props.onChangeText('654321');
       });
@@ -431,7 +441,7 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
         'enter your password to finish verifying',
       );
       expect(
-        (globalThis.fetch as jest.Mock).mock.calls.some((call) =>
+        (globalThis.fetch as jest.Mock).mock.calls.some(call =>
           String(call[0]).includes('/auth/email/verification/confirm'),
         ),
       ).toBe(false);
@@ -488,7 +498,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
       // Now login with valid credentials
       await act(async () => {
-        passwordInput.props.onChangeText(['Artha', 'Strong', '#', '2026'].join(''));
+        passwordInput.props.onChangeText(
+          ['Artha', 'Strong', '#', '2026'].join(''),
+        );
       });
       await act(async () => {
         await loginBtn.props.onPress();
@@ -613,12 +625,13 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
     it.each([429, 500, 503])(
       'keeps stored credentials when token refresh fails with transient HTTP %i (FE-02)',
-      async (status) => {
+      async status => {
         await apiClient.persistSessionFromApi(sampleApiPayload);
 
         (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
           createJsonResponse(status, {
-            errorCode: status === 429 ? 'RATE_LIMIT_EXCEEDED' : 'DATABASE_UNAVAILABLE',
+            errorCode:
+              status === 429 ? 'RATE_LIMIT_EXCEEDED' : 'DATABASE_UNAVAILABLE',
             message: 'Temporarily unavailable.',
           }),
         );
@@ -722,7 +735,7 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
       // Verify /auth/token/refresh was only invoked once
       const refreshCalls = (globalThis.fetch as jest.Mock).mock.calls.filter(
-        (call) => String(call[0]).includes('/auth/token/refresh'),
+        call => String(call[0]).includes('/auth/token/refresh'),
       );
       expect(refreshCalls).toHaveLength(1);
     });
@@ -971,7 +984,7 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
       (GoogleSignin.signIn as jest.Mock).mockImplementationOnce(
         () =>
-          new Promise((resolve) =>
+          new Promise(resolve =>
             setTimeout(
               () =>
                 resolve({
@@ -1173,9 +1186,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
         closeBtn.props.onPress();
       });
 
-      expect(
-        toast.getSnapshot().visible.map((item) => item.id),
-      ).toEqual([customId]);
+      expect(toast.getSnapshot().visible.map(item => item.id)).toEqual([
+        customId,
+      ]);
 
       // Advance 3500ms -> custom 5000ms toast should still be visible
       await act(async () => {
@@ -1224,12 +1237,12 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
       const snap1 = toast.getSnapshot();
       expect(snap1.visible).toHaveLength(MAX_VISIBLE_TOASTS);
-      expect(snap1.visible.map((t) => t.message)).toEqual([
+      expect(snap1.visible.map(t => t.message)).toEqual([
         'Toast 1',
         'Toast 2',
         'Toast 3',
       ]);
-      expect(snap1.queue.map((t) => t.title || t.message)).toEqual([
+      expect(snap1.queue.map(t => t.title || t.message)).toEqual([
         'Warning',
         'Toast 5',
       ]);
@@ -1240,12 +1253,12 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       });
 
       const snap2 = toast.getSnapshot();
-      expect(snap2.visible.map((t) => t.message)).toEqual([
+      expect(snap2.visible.map(t => t.message)).toEqual([
         'Toast 2',
         'Toast 3',
         'Toast 4',
       ]);
-      expect(snap2.queue.map((t) => t.title)).toEqual(['Toast 5']);
+      expect(snap2.queue.map(t => t.title)).toEqual(['Toast 5']);
     });
 
     it('shows the Coming Soon warning toast when Continue with Apple is pressed on both Android and iOS without calling native Apple auth or backend', async () => {
@@ -1354,40 +1367,50 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
         user: sampleUser,
       });
 
-      (globalThis.fetch as jest.Mock)
+      // Responses in call order; the profile/privacy fetch fired on mount is
+      // answered by URL because its timing relative to /auth/me varies.
+      const queuedResponses = [
         // Initial /auth/me on mount
-        .mockResolvedValueOnce(
-          createJsonResponse(200, {
-            user: sampleUser,
-            currentSessionId: 'session-1',
-          }),
-        )
+        createJsonResponse(200, {
+          user: sampleUser,
+          currentSessionId: 'session-1',
+        }),
         // PATCH /auth/me when saving profile name
-        .mockResolvedValueOnce(
-          createJsonResponse(200, {
-            message: 'Profile updated successfully.',
-            user: {
-              ...sampleUser,
-              displayName: 'Vansh M.',
-            },
-          }),
-        )
+        createJsonResponse(200, {
+          message: 'Profile updated successfully.',
+          user: {
+            ...sampleUser,
+            displayName: 'Vansh M.',
+          },
+        }),
         // GET /auth/security/preferences when opening Account Security (credentials mode)
-        .mockResolvedValueOnce(
-          createJsonResponse(200, {
-            preferences: sampleUser.securityPreferences,
-            hasPassword: true,
-            emailVerified: true,
-            emailVerifiedAt: sampleUser.emailVerifiedAt,
-            linkedIdentities: [],
-          }),
-        )
+        createJsonResponse(200, {
+          preferences: sampleUser.securityPreferences,
+          hasPassword: true,
+          emailVerified: true,
+          emailVerifiedAt: sampleUser.emailVerifiedAt,
+          linkedIdentities: [],
+        }),
         // POST /auth/account/delete when confirming account deletion
-        .mockResolvedValueOnce(
-          createJsonResponse(200, {
-            message: 'Your Artha account has been permanently deleted.',
-          }),
-        );
+        createJsonResponse(200, {
+          message: 'Your Artha account has been permanently deleted.',
+        }),
+      ];
+      (globalThis.fetch as jest.Mock).mockImplementation((url: string) =>
+        Promise.resolve(
+          String(url).includes('/users/me/privacy')
+            ? createJsonResponse(200, {
+                profile: {
+                  id: sampleUser.id,
+                  username: null,
+                  displayName: sampleUser.displayName,
+                  shareUrl: '',
+                  qrPayload: '',
+                },
+              })
+            : queuedResponses.shift() ?? createJsonResponse(200, {}),
+        ),
+      );
 
       const renderer = await mountWithAct(
         <ToastProvider>
@@ -1402,7 +1425,7 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       const getRenderedText = () =>
         renderer.root
           .findAllByType(Text)
-          .map((node) =>
+          .map(node =>
             Array.isArray(node.props.children)
               ? node.props.children.join('')
               : String(node.props.children ?? ''),
@@ -1584,10 +1607,18 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       );
 
       // Perform register and submit valid OTP
-      const nameInput = renderer.root.findByProps({ testID: 'register-name-input' });
-      const emailInput = renderer.root.findByProps({ testID: 'register-email-input' });
-      const passInput = renderer.root.findByProps({ testID: 'register-password-input' });
-      const regSubmit = renderer.root.findByProps({ testID: 'register-submit-btn' });
+      const nameInput = renderer.root.findByProps({
+        testID: 'register-name-input',
+      });
+      const emailInput = renderer.root.findByProps({
+        testID: 'register-email-input',
+      });
+      const passInput = renderer.root.findByProps({
+        testID: 'register-password-input',
+      });
+      const regSubmit = renderer.root.findByProps({
+        testID: 'register-submit-btn',
+      });
 
       await act(async () => {
         nameInput.props.onChangeText('Priya Sharma');
@@ -1599,7 +1630,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       });
 
       const otpInput = renderer.root.findByProps({ testID: 'otp-code-input' });
-      const otpConfirm = renderer.root.findByProps({ testID: 'otp-confirm-btn' });
+      const otpConfirm = renderer.root.findByProps({
+        testID: 'otp-confirm-btn',
+      });
       await act(async () => {
         otpInput.props.onChangeText('123456');
       });
@@ -1739,7 +1772,10 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
     it('4. Returning users who already skipped or enabled biometrics bypass onboarding on login', async () => {
       // Mark decision as skipped for returning user
-      await secureStorage.setBiometricOnboardingStatus(newUserSummary.id, 'skipped');
+      await secureStorage.setBiometricOnboardingStatus(
+        newUserSummary.id,
+        'skipped',
+      );
 
       (globalThis.fetch as jest.Mock).mockResolvedValueOnce(
         createJsonResponse(200, newAuthPayload),
@@ -1758,9 +1794,15 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
         </AuthProvider>,
       );
 
-      const emailInput = renderer.root.findByProps({ testID: 'login-email-input' });
-      const passInput = renderer.root.findByProps({ testID: 'login-password-input' });
-      const submitBtn = renderer.root.findByProps({ testID: 'login-submit-btn' });
+      const emailInput = renderer.root.findByProps({
+        testID: 'login-email-input',
+      });
+      const passInput = renderer.root.findByProps({
+        testID: 'login-password-input',
+      });
+      const submitBtn = renderer.root.findByProps({
+        testID: 'login-submit-btn',
+      });
 
       await act(async () => {
         emailInput.props.onChangeText('priya@artha.app');
@@ -1821,7 +1863,9 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
 
       const enrollSpy = jest
         .spyOn(secureStorage, 'enrollBiometricUnlock')
-        .mockRejectedValueOnce(new Error('User cancelled biometric verification.'));
+        .mockRejectedValueOnce(
+          new Error('User cancelled biometric verification.'),
+        );
 
       try {
         const authRef: { current: AuthContextValue | null } = { current: null };
@@ -1859,11 +1903,13 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
           testID: 'biometric-error-banner',
         });
         expect(
-          errorBanner.findAllByType(Text).some((t) =>
-            String(t.props.children).includes(
-              'User cancelled biometric verification.',
+          errorBanner
+            .findAllByType(Text)
+            .some(t =>
+              String(t.props.children).includes(
+                'User cancelled biometric verification.',
+              ),
             ),
-          ),
         ).toBe(true);
 
         // User is NOT trapped: can tap Maybe Later to proceed
@@ -1888,11 +1934,15 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       await secureStorage.setBiometricOnboardingStatus(userAId, 'skipped');
 
       // User B has not been asked yet
-      const statusUserB = await secureStorage.getBiometricOnboardingStatus(userBId);
+      const statusUserB = await secureStorage.getBiometricOnboardingStatus(
+        userBId,
+      );
       expect(statusUserB).toBe('not_asked');
 
       // User A's status remains skipped
-      const statusUserA = await secureStorage.getBiometricOnboardingStatus(userAId);
+      const statusUserA = await secureStorage.getBiometricOnboardingStatus(
+        userAId,
+      );
       expect(statusUserA).toBe('skipped');
     });
 

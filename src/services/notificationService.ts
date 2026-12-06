@@ -2,6 +2,79 @@ import { Platform, NativeModules, PermissionsAndroid } from 'react-native';
 import { buildTransactionLink } from '../navigation/deepLinks';
 import type { MMKV } from 'react-native-mmkv';
 import { AppIconName } from '../components/icons/AppIcon';
+import { apiClient } from './apiClient';
+
+interface BackendNotificationRow {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  data?: Record<string, unknown> | null;
+  actorId?: string | null;
+  groupId?: string | null;
+  expenseId?: string | null;
+  settlementId?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function visualForNotificationType(type: string): {
+  iconName: AppIconName;
+  iconColor: string;
+  iconBg: string;
+} {
+  switch (type) {
+    case 'CONNECTION_REQUEST':
+      return { iconName: 'UserPlus', iconColor: '#F59E0B', iconBg: 'rgba(245, 158, 11, 0.14)' };
+    case 'CONNECTION_ACCEPTED':
+      return { iconName: 'UserCheck', iconColor: '#10B981', iconBg: 'rgba(16, 185, 129, 0.14)' };
+    case 'GROUP_INVITATION':
+      return { iconName: 'Mail', iconColor: '#6366F1', iconBg: 'rgba(99, 102, 241, 0.14)' };
+    case 'GROUP_MEMBER_ADDED':
+      return { iconName: 'Users', iconColor: '#3B82F6', iconBg: 'rgba(59, 130, 246, 0.14)' };
+    case 'EXPENSE_DELETED':
+      return { iconName: 'Trash2', iconColor: '#EF4444', iconBg: 'rgba(239, 68, 68, 0.14)' };
+    case 'EXPENSE_CREATED':
+    case 'EXPENSE_UPDATED':
+    case 'RECURRING_EXPENSE_CREATED':
+      return { iconName: 'Receipt', iconColor: '#F97316', iconBg: 'rgba(249, 115, 22, 0.14)' };
+    case 'SETTLEMENT_CREATED':
+    case 'SETTLEMENT_REVERSED':
+      return { iconName: 'CheckCircle2', iconColor: '#10B981', iconBg: 'rgba(16, 185, 129, 0.14)' };
+    case 'EXPENSE_COMMENT':
+      return { iconName: 'MessageSquare', iconColor: '#8B5CF6', iconBg: 'rgba(139, 92, 246, 0.14)' };
+    case 'PAYMENT_REMINDER':
+    default:
+      return { iconName: 'Bell', iconColor: '#F59E0B', iconBg: 'rgba(245, 158, 11, 0.14)' };
+  }
+}
+
+function mapBackendNotification(row: BackendNotificationRow): NotificationItem {
+  const createdMs = new Date(row.createdAt).getTime() || Date.now();
+  const visual = visualForNotificationType(row.type);
+  return {
+    id: row.id,
+    title: row.title,
+    message: row.body,
+    timestamp: formatNotificationTime(createdMs),
+    createdAt: createdMs,
+    dateGroup: computeDateGroup(createdMs),
+    read: Boolean(row.isRead),
+    iconName: visual.iconName,
+    iconColor: visual.iconColor,
+    iconBg: visual.iconBg,
+    payload: {
+      ...(row.data ?? {}),
+      notificationType: row.type,
+      groupId: row.groupId ?? undefined,
+      expenseId: row.expenseId ?? undefined,
+      settlementId: row.settlementId ?? undefined,
+      actorId: row.actorId ?? undefined,
+    },
+  };
+}
 
 export interface NotificationItem {
   id: string;
@@ -251,6 +324,32 @@ export const notificationService = {
   },
 
   /**
+   * Fetch in-app notifications from the backend (invitations, friend requests,
+   * reminders, shared expenses, settlements) and merge with local notifications.
+   */
+  async syncFromBackend(): Promise<NotificationItem[]> {
+    try {
+      const res = await apiClient.request<{ items?: BackendNotificationRow[] }>(
+        '/notifications?limit=50',
+        { method: 'GET' },
+      );
+      const serverItems = (res?.items ?? []).map(mapBackendNotification);
+      const serverIds = new Set(serverItems.map((n) => n.id));
+      const localOnly = loadFromStorage().filter(
+        (n) => !serverIds.has(n.id) && !UUID_RE.test(n.id),
+      );
+      const merged = [...serverItems, ...localOnly]
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, MAX_NOTIFICATIONS);
+      persistToStorage(merged);
+      notifySubscribers();
+      return merged;
+    } catch {
+      return loadFromStorage();
+    }
+  },
+
+  /**
    * Mark a specific notification as read.
    */
   markAsRead(id: string): void {
@@ -258,6 +357,14 @@ export const notificationService = {
     const updated = current.map((n) => (n.id === id ? { ...n, read: true } : n));
     persistToStorage(updated);
     notifySubscribers();
+    if (UUID_RE.test(id)) {
+      apiClient
+        .request(`/notifications/${encodeURIComponent(id)}/read`, {
+          method: 'POST',
+          body: {},
+        })
+        .catch(() => {});
+    }
   },
 
   /**
@@ -268,6 +375,9 @@ export const notificationService = {
     const updated = current.map((n) => ({ ...n, read: true }));
     persistToStorage(updated);
     notifySubscribers();
+    apiClient
+      .request('/notifications/read-all', { method: 'POST', body: {} })
+      .catch(() => {});
   },
 
   /**

@@ -16,7 +16,7 @@ import { describeApiError } from '../utils/apiErrors';
 import { transactionMetaLine } from '../utils/refunds';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
-import { HistorySkeleton } from '../components/common/Skeleton';
+import { HistorySkeleton, LoadMoreSkeleton } from '../components/common/Skeleton';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -27,6 +27,7 @@ import {
   Account,
   Transaction,
   TransactionFilters,
+  TransactionSourceType,
   TransactionType,
 } from '../api/types';
 import { transactionsApi } from '../api/transactions';
@@ -48,6 +49,7 @@ interface HistoryScreenProps {
   onEditTransaction?: (transaction: Transaction) => void;
   onDuplicateTransaction?: (transaction: Transaction) => void;
   onDeleteTransaction?: (id: string, merchant?: string) => Promise<void> | void;
+  onOpenCollaborativeSource?: (transaction: Transaction) => void;
 }
 
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({
@@ -57,6 +59,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   onEditTransaction,
   onDuplicateTransaction,
   onDeleteTransaction,
+  onOpenCollaborativeSource,
 }) => {
   const { isDark, colors: themeColors } = useTheme();
   const { user } = useAuth();
@@ -123,6 +126,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState<TransactionType | undefined>(undefined);
+  const [selectedSourceType, setSelectedSourceType] = useState<TransactionSourceType | undefined>(undefined);
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string | undefined>(undefined);
   const [selectedSort, setSelectedSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
@@ -172,6 +176,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           endDate: dateKey,
           search: debouncedSearch || undefined,
           type: selectedType,
+          sourceType: selectedSourceType,
           accountId: selectedAccountId,
           paymentMethod: selectedPaymentMethod,
           sort: selectedSort,
@@ -188,7 +193,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         setIsRefreshing(false);
       }
     },
-    [dateKey, debouncedSearch, selectedType, selectedAccountId, selectedPaymentMethod, selectedSort],
+    [dateKey, debouncedSearch, selectedType, selectedSourceType, selectedAccountId, selectedPaymentMethod, selectedSort],
   );
 
   // Reset & re-fetch when filters change
@@ -412,6 +417,35 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 ))}
               </View>
 
+              <Text style={styles.drawerSectionTitle}>Source</Text>
+              <View style={styles.drawerChipsRow}>
+                {(
+                  [
+                    [undefined, 'All Sources'],
+                    ['PERSONAL', 'Personal'],
+                    ['GROUP_EXPENSE', 'Group Expenses'],
+                    ['DIRECT_EXPENSE', 'Direct Shared'],
+                    ['SETTLEMENT', 'Settlements'],
+                    ['REIMBURSEMENT', 'Reimbursements'],
+                  ] as Array<[TransactionSourceType | undefined, string]>
+                ).map(([src, label]) => (
+                  <TouchableOpacity
+                    key={src || 'ALL_SRC'}
+                    style={[styles.drawerChip, selectedSourceType === src && styles.drawerChipActive]}
+                    onPress={() => setSelectedSourceType(src)}
+                  >
+                    <Text
+                      style={[
+                        styles.drawerChipText,
+                        selectedSourceType === src && styles.drawerChipTextActive,
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               <Text style={styles.drawerSectionTitle}>Sort Order</Text>
               <View style={styles.drawerChipsRow}>
                 {[
@@ -548,17 +582,17 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
 
               {/* Cursor Load More Trigger */}
               {hasMore && (
-                <TouchableOpacity
-                  style={styles.loadMoreBtn}
-                  onPress={handleLoadMore}
-                  disabled={isLoadingMore}
-                >
-                  {isLoadingMore ? (
-                    <ActivityIndicator size="small" color={colors.bluePrimary} />
-                  ) : (
+                isLoadingMore ? (
+                  <LoadMoreSkeleton count={2} />
+                ) : (
+                  <TouchableOpacity
+                    style={styles.loadMoreBtn}
+                    onPress={handleLoadMore}
+                    disabled={isLoadingMore}
+                  >
                     <Text style={styles.loadMoreBtnText}>Load More Transactions</Text>
-                  )}
-                </TouchableOpacity>
+                  </TouchableOpacity>
+                )
               )}
 
               <View style={{ height: 100 }} />
@@ -653,6 +687,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         onEdit={onEditTransaction}
         onDuplicate={onDuplicateTransaction}
         onDelete={handleDelete}
+        onOpenCollaborativeSource={onOpenCollaborativeSource}
       />
     </View>
   );

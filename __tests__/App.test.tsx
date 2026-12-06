@@ -2,7 +2,7 @@ import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Text } from 'react-native';
 import App from '../App';
-import { SplashScreen, BrandSplashLockup } from '../src/components/splash/SplashScreen';
+import { BrandSplashLockup } from '../src/components/splash/SplashScreen';
 import { secureStorage } from '../src/services/secureStorage';
 import { apiClient } from '../src/services/apiClient';
 

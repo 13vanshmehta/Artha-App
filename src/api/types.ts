@@ -84,6 +84,32 @@ export interface CreateCategoryDto {
   type: 'EXPENSE' | 'INCOME';
 }
 
+export type TransactionSourceType =
+  | 'PERSONAL'
+  | 'GROUP_EXPENSE'
+  | 'DIRECT_EXPENSE'
+  | 'SETTLEMENT'
+  | 'REIMBURSEMENT'
+  | 'SMART_SETTLE_ADJUSTMENT';
+
+export interface CollaborativeTransactionMeta {
+  sourceType: TransactionSourceType;
+  groupId?: string | null;
+  groupName?: string | null;
+  sharedExpenseId?: string | null;
+  settlementId?: string | null;
+  smartSettlePlanId?: string | null;
+  friendUserId?: string | null;
+  friendDisplayName?: string | null;
+  /** User's personal consumption share in minor units */
+  allocatedShareMinor?: string | null;
+  /** Actual cash paid by user in minor units */
+  totalPaidMinor?: string | null;
+  settlementStatus?: string | null;
+  /** True when paid/received externally without a linked PET account yet */
+  isUnassignedAccount?: boolean;
+}
+
 export interface Transaction {
   id: string;
   clientTransactionId?: string;
@@ -106,6 +132,9 @@ export interface Transaction {
   /** EXPENSE only: paise refunded so far and paise still refundable. */
   refundedMinor?: string | null;
   refundableMinor?: string | null;
+  /** Unified Release 2 collaborative source projection */
+  sourceType?: TransactionSourceType;
+  collaborativeMeta?: CollaborativeTransactionMeta | null;
   incurredAt: string;
   createdAt: string;
   updatedAt?: string;
@@ -144,6 +173,7 @@ export interface TransactionFilters {
   cursor?: string;
   limit?: number;
   type?: TransactionType;
+  sourceType?: TransactionSourceType;
   categoryId?: string;
   accountId?: string;
   paymentMethod?: string;

@@ -14,6 +14,7 @@ import {
 import { TRANSACTION_TYPE_LABELS, transactionTypeLabel } from '../../utils/transactionLabels';
 import { describeApiError } from '../../utils/apiErrors';
 import { Modal } from '../common/Modal';
+import { CompactListSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import { getCategoryIconConfig } from '../icons/categoryIcons';
 import { useTheme } from '../../context/ThemeContext';
@@ -26,7 +27,6 @@ import {
   AdjustmentDirection,
   Category,
   CreateTransactionDto,
-  PaymentMethod,
   Transaction,
   TransactionType,
   UpdateTransactionDto,
@@ -98,25 +98,6 @@ const DEFAULT_INCOME_CATEGORIES = [
 ];
 
 
-const DEFAULT_FALLBACK_ACCOUNTS: Account[] = [
-  {
-    id: 'acc-cash',
-    name: 'Cash',
-    type: AccountType.CASH,
-    balance: 0,
-    currency: 'INR',
-    isDefault: true,
-  },
-  {
-    id: 'acc-bank',
-    name: 'Primary Bank Account',
-    type: AccountType.BANK,
-    balance: 0,
-    currency: 'INR',
-    isDefault: false,
-  },
-];
-
 export const getAccountEmoji = (type: AccountType | string) => {
   switch (type) {
     case AccountType.CASH:
@@ -161,7 +142,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [originalTransactionId, setOriginalTransactionId] = useState('');
 
   // Accounts & Categories list
-  const [accounts, setAccounts] = useState<Account[]>(DEFAULT_FALLBACK_ACCOUNTS);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
   // New Category inline creation & long-press delete state
@@ -185,6 +166,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     } else if (paymentMethod === 'CASH' || paymentMethod === 'WALLET') {
       setPaymentMethod('UPI');
     }
+    // Only an account change should coerce the method; the user's own pick of
+    // a bank method must not re-trigger this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAccount?.id, selectedAccount?.type]);
 
   // Add Account Modal State
@@ -239,8 +223,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           return defaultAcc.id;
         });
       } else {
-        setAccounts(DEFAULT_FALLBACK_ACCOUNTS);
-        setAccountId((curr) => curr || DEFAULT_FALLBACK_ACCOUNTS[0].id);
+        setAccounts([]);
       }
 
       if (fetchedCategories.status === 'fulfilled' && fetchedCategories.value.length > 0) {
@@ -354,6 +337,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setDeletingCategoryId(null);
     setIsAddingAccount(false);
     setNewAccountName('');
+    // Resets the form when it opens or its target changes. Accounts/categories
+    // are deliberately not deps: a background reload must not wipe user input.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialData, defaultType, defaultDate, visible]);
 
   const handleTypeSelect = (selected: TransactionType) => {
@@ -1406,7 +1392,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       </View>
 
                       {refundDayLoading ? (
-                        <ActivityIndicator style={{ paddingVertical: 14 }} color="#0D9488" />
+                        <CompactListSkeleton count={2} />
                       ) : refundDayError ? (
                         <Text style={styles.refundEmptyText}>{refundDayError}</Text>
                       ) : refundDayExpenses.length === 0 ? (

@@ -9,7 +9,6 @@ import {
   RefreshControl,
   NativeSyntheticEvent,
   NativeScrollEvent,
-  ActivityIndicator,
 } from 'react-native';
 import { transactionMetaLine } from '../utils/refunds';
 import { Modal } from '../components/common/Modal';
@@ -40,6 +39,7 @@ interface TrackerScreenProps {
   onEditTransaction?: (item: Transaction) => void;
   onDuplicateTransaction?: (item: Transaction) => void;
   onDeleteTransaction?: (id: string, merchant?: string) => Promise<void> | void;
+  onOpenCollaborativeSource?: (item: Transaction) => void;
   /** Jump to this day (e.g. opened from a notification). A new `key` re-applies it. */
   focusRequest?: { date: Date; key: number } | null;
 }
@@ -50,6 +50,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
   onEditTransaction,
   onDuplicateTransaction,
   onDeleteTransaction,
+  onOpenCollaborativeSource,
   focusRequest,
 }) => {
   const { isDark, colors: themeColors } = useTheme();
@@ -433,7 +434,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
         ) : (
           <View style={styles.transactionsContainer}>
             {filteredDayGroups.map((group) => {
-              const previewTransactions = group.transactions.slice(0, 6);
+              const previewTransactions = group.transactions.slice(0, 5);
               return (
               <View key={group.date || group.dateLabel} style={styles.daySection}>
                 {/* Daily Header Summary */}
@@ -448,7 +449,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                   </Text>
                 </View>
 
-                {/* Day's Transactions Card (capped at 6) */}
+                {/* Day's Transactions Card (capped at 5) */}
                 <View style={styles.dayCard}>
                   {previewTransactions.map((tx, idx) => {
                     const catConfig = getCategoryIconConfig(tx.category, isDark);
@@ -519,19 +520,19 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
               );
             })}
 
-            {/* View All Expenses Link */}
-            <TouchableOpacity
-              style={styles.viewAllRow}
-              activeOpacity={0.75}
-              onPress={() => setHistoryModalVisible(true)}
-            >
-              <Text style={styles.viewAllText}>
-                {filteredTotalCount > 6
-                  ? `View All Expenses (${filteredTotalCount})`
-                  : 'View All Expenses'}
-              </Text>
-              <AppIcon name="ArrowRight" size={16} color={colors.bluePrimary} />
-            </TouchableOpacity>
+            {/* View All Transactions Link (shown only when > 5 transactions) */}
+            {filteredTotalCount > 5 && (
+              <TouchableOpacity
+                style={styles.viewAllRow}
+                activeOpacity={0.75}
+                onPress={() => setHistoryModalVisible(true)}
+              >
+                <Text style={styles.viewAllText}>
+                  {`View All Transactions (${filteredTotalCount})`}
+                </Text>
+                <AppIcon name="ArrowRight" size={16} color={colors.bluePrimary} />
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -559,6 +560,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             ? (tx) => onDeleteTransaction(tx.id, tx.merchant || undefined)
             : undefined
         }
+        onOpenCollaborativeSource={onOpenCollaborativeSource}
       />
 
       {/* Dedicated All Expenses Full Modal */}
@@ -580,6 +582,10 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             onDuplicateTransaction?.(tx);
           }}
           onDeleteTransaction={onDeleteTransaction}
+          onOpenCollaborativeSource={(tx) => {
+            setHistoryModalVisible(false);
+            onOpenCollaborativeSource?.(tx);
+          }}
         />
       </Modal>
     </View>

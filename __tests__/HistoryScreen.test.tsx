@@ -7,6 +7,13 @@ import { analyticsApi } from '../src/api/analytics';
 import { accountsApi } from '../src/api/accounts';
 import { TransactionType } from '../src/api/types';
 
+// The screen reads the signed-in user (for the user-scoped cache); no full auth flow needed here.
+jest.mock('../src/context/AuthContext', () => {
+  const auth = { user: { id: 'usr_test', displayName: 'Test User' } };
+  return { ...jest.requireActual('../src/context/AuthContext'), useAuth: () => auth };
+});
+
+
 describe('HistoryScreen Component', () => {
   const mockTransactionsResponse = {
     items: [
@@ -58,7 +65,7 @@ describe('HistoryScreen Component', () => {
     jest.restoreAllMocks();
   });
 
-  it('renders historical transactions and cursor pagination load more button', async () => {
+  it('renders the All Expenses list with a cursor Load More button', async () => {
     let renderer!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = ReactTestRenderer.create(<HistoryScreen />);
@@ -67,38 +74,50 @@ describe('HistoryScreen Component', () => {
     const textNodes = renderer.root.findAllByType(Text);
     const allText = textNodes.map((n) => n.props.children).flat().join(' ');
 
-    expect(allText).toContain('History & Insights');
+    expect(allText).toContain('All Expenses');
     expect(allText).toContain('Dominos Pizza');
     expect(allText).toContain('Load More Transactions');
   });
 
-  it('switches to Insights tab and displays summary and charts', async () => {
+  it('loads the next page with the cursor when Load More is pressed', async () => {
     let renderer!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = ReactTestRenderer.create(<HistoryScreen />);
     });
 
-    const buttons = renderer.root.findAllByType(TouchableOpacity);
-    const insightsTabBtn = buttons.find((b) => {
-      const texts = b.findAllByType(Text);
-      return texts.some((t) => t.props.children === 'Insights');
+    (transactionsApi.getTransactions as jest.Mock).mockResolvedValueOnce({
+      items: [
+        {
+          ...mockTransactionsResponse.items[0],
+          id: 'tx-hist-2',
+          merchant: 'Blue Tokai',
+          amount: 350,
+        },
+      ],
+      nextCursor: null,
+      hasMore: false,
     });
 
-    expect(insightsTabBtn).toBeDefined();
-
+    const loadMore = renderer.root
+      .findAllByType(TouchableOpacity)
+      .find((b) =>
+        b.findAllByType(Text).some((t) => t.props.children === 'Load More Transactions'),
+      );
+    expect(loadMore).toBeDefined();
     await act(async () => {
-      insightsTabBtn!.props.onPress();
+      loadMore!.props.onPress();
     });
 
-    const textNodes = renderer.root.findAllByType(Text);
-    const allText = textNodes.map((n) => n.props.children).flat().join(' ');
-
-    expect(allText).toContain('November 2026');
-    expect(allText).toContain('Total Income');
-    expect(allText).toContain('70,000');
-    expect(allText).toContain('Total Expenses');
-    expect(allText).toContain('20,000');
-    expect(allText).toContain('Category Spending');
-    expect(allText).toContain('Food & Dining');
+    expect(transactionsApi.getTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: 'cursor-page-2' }),
+    );
+    const allText = renderer.root
+      .findAllByType(Text)
+      .map((n) => n.props.children)
+      .flat()
+      .join(' ');
+    expect(allText).toContain('Dominos Pizza');
+    expect(allText).toContain('Blue Tokai');
+    expect(allText).not.toContain('Load More Transactions');
   });
 });

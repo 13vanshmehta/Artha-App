@@ -41,6 +41,8 @@ export interface StoredUserSummary {
   displayName: string;
   email: string;
   phoneNumber?: string | null;
+  /** UPI ID (VPA) shown to people who owe you, so they can pay in one tap. */
+  upiId?: string | null;
   avatarUrl?: string | null;
   provider?: string;
   emailVerified: boolean;

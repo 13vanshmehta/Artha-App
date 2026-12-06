@@ -1,0 +1,299 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  DimensionValue,
+  KeyboardAvoidingView,
+  PanResponder,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { Modal } from './Modal';
+import { useTheme } from '../../context/ThemeContext';
+
+interface BottomSheetModalProps {
+  visible: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  /** Default '88%'. Use '82%' or '90%' for taller/shorter sheets. */
+  maxHeight?: DimensionValue;
+  /** Optional fixed height (e.g. '80%') for FlatList-heavy sheets. */
+  height?: DimensionValue;
+  /** Wrap sheet in KeyboardAvoidingView (default true). */
+  avoidKeyboard?: boolean;
+}
+
+const DISMISS_DRAG_THRESHOLD = 95;
+
+function computeSmoothDragTranslation(dy: number): number {
+  if (dy < 0) {
+    return -Math.min(Math.pow(Math.abs(dy), 0.7) * 2.0, 32);
+  }
+  if (dy <= DISMISS_DRAG_THRESHOLD) {
+    return dy * 0.85;
+  }
+  const heldPart = DISMISS_DRAG_THRESHOLD * 0.85;
+  return heldPart + (dy - DISMISS_DRAG_THRESHOLD) * 1.02;
+}
+
+/**
+ * Shared bottom-to-top sheet container matching AccountPageSheetModal's
+ * spring entrance, backdrop fade, and swipe-down-to-dismiss gesture.
+ */
+export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
+  visible,
+  onClose,
+  children,
+  maxHeight = '88%',
+  height,
+  avoidKeyboard = true,
+}) => {
+  const { colors: c, isDark } = useTheme();
+  const { height: screenHeight } = useWindowDimensions();
+  const isJest = typeof jest !== 'undefined';
+
+  const [internalVisible, setInternalVisible] = useState(isJest ? visible : false);
+  const openProgress = useRef(new Animated.Value(0)).current;
+  const sheetTranslateY = useRef(new Animated.Value(screenHeight)).current;
+
+  const dismissWithSpring = useCallback(
+    (velocityY = 1.2) => {
+      if (isJest) {
+        setInternalVisible(false);
+        onClose();
+        return;
+      }
+      Animated.parallel([
+        Animated.timing(openProgress, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+        Animated.spring(sheetTranslateY, {
+          toValue: screenHeight,
+          velocity: Math.max(velocityY * 480, 520),
+          damping: 26,
+          stiffness: 230,
+          mass: 0.85,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) {
+          setInternalVisible(false);
+          onClose();
+        }
+      });
+    },
+    [isJest, onClose, openProgress, screenHeight, sheetTranslateY],
+  );
+
+  const snapBackWithSpring = useCallback(() => {
+    Animated.parallel([
+      Animated.spring(openProgress, {
+        toValue: 1,
+        damping: 18,
+        stiffness: 240,
+        mass: 0.75,
+        useNativeDriver: true,
+      }),
+      Animated.spring(sheetTranslateY, {
+        toValue: 0,
+        damping: 15,
+        stiffness: 265,
+        mass: 0.72,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [openProgress, sheetTranslateY]);
+
+  const handleDragMove = useCallback(
+    (dy: number) => {
+      const translated = computeSmoothDragTranslation(dy);
+      sheetTranslateY.setValue(translated);
+      if (dy > 0) {
+        const nextBackdrop = Math.max(0.1, 1 - translated / (screenHeight * 0.55));
+        openProgress.setValue(nextBackdrop);
+      } else {
+        openProgress.setValue(1);
+      }
+    },
+    [openProgress, screenHeight, sheetTranslateY],
+  );
+
+  const handleDragEnd = useCallback(
+    (dy: number, vy: number) => {
+      const shouldDismiss = dy > DISMISS_DRAG_THRESHOLD || (dy > 36 && vy > 0.65);
+      if (shouldDismiss) {
+        dismissWithSpring(vy);
+      } else {
+        snapBackWithSpring();
+      }
+    },
+    [dismissWithSpring, snapBackWithSpring],
+  );
+
+  const grabberPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onStartShouldSetPanResponderCapture: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponderCapture: () => true,
+        onPanResponderMove: (_, gestureState) => {
+          handleDragMove(gestureState.dy);
+        },
+        onPanResponderRelease: (_, gestureState) => {
+          handleDragEnd(gestureState.dy, gestureState.vy);
+        },
+        onPanResponderTerminate: () => {
+          snapBackWithSpring();
+        },
+        onPanResponderTerminationRequest: () => false,
+      }),
+    [handleDragEnd, handleDragMove, snapBackWithSpring],
+  );
+
+  const isClosingRef = useRef(false);
+
+  useEffect(() => {
+    if (isJest) {
+      setInternalVisible(visible);
+      openProgress.setValue(visible ? 1 : 0);
+      sheetTranslateY.setValue(visible ? 0 : screenHeight);
+      return;
+    }
+
+    if (visible) {
+      isClosingRef.current = false;
+      setInternalVisible(true);
+      openProgress.setValue(0);
+      sheetTranslateY.setValue(screenHeight);
+      const raf = requestAnimationFrame(() => {
+        Animated.parallel([
+          Animated.timing(openProgress, {
+            toValue: 1,
+            duration: 200,
+            useNativeDriver: true,
+          }),
+          Animated.spring(sheetTranslateY, {
+            toValue: 0,
+            damping: 22,
+            stiffness: 260,
+            mass: 0.75,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      });
+      return () => cancelAnimationFrame(raf);
+    } else if (internalVisible && !isClosingRef.current) {
+      isClosingRef.current = true;
+      Animated.parallel([
+        Animated.timing(openProgress, {
+          toValue: 0,
+          duration: 165,
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetTranslateY, {
+          toValue: screenHeight,
+          duration: 185,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        isClosingRef.current = false;
+        if (finished) {
+          setInternalVisible(false);
+        }
+      });
+    }
+  }, [visible, internalVisible, isJest, openProgress, screenHeight, sheetTranslateY]);
+
+  const backdropOpacity = openProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 0.55],
+  });
+
+  const body = (
+    <View style={styles.overlay}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: '#000000', opacity: backdropOpacity },
+        ]}
+      />
+      <Pressable style={styles.backdrop} onPress={() => dismissWithSpring(1.2)} />
+      <Animated.View
+        style={[
+          styles.sheetContainer,
+          {
+            backgroundColor: isDark ? c.midnight : c.surface,
+            borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : c.border,
+            maxHeight,
+            ...(height !== undefined ? { height } : null),
+            transform: [{ translateY: sheetTranslateY }],
+          },
+        ]}
+      >
+        <View {...grabberPanResponder.panHandlers} style={styles.grabberHitArea}>
+          <View
+            style={[
+              styles.handleBar,
+              { backgroundColor: isDark ? '#3F3F46' : '#CBD5E1' },
+            ]}
+          />
+        </View>
+        {children}
+      </Animated.View>
+    </View>
+  );
+
+  return (
+    <Modal
+      visible={internalVisible}
+      animationType="none"
+      transparent
+      onRequestClose={() => dismissWithSpring(1.2)}
+    >
+      {avoidKeyboard ? (
+        <KeyboardAvoidingView behavior="padding" style={styles.flexOne}>
+          {body}
+        </KeyboardAvoidingView>
+      ) : (
+        body
+      )}
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  flexOne: {
+    flex: 1,
+  },
+  overlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    flex: 1,
+  },
+  sheetContainer: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    overflow: 'hidden',
+    paddingBottom: Platform.OS === 'ios' ? 16 : 8,
+  },
+  grabberHitArea: {
+    paddingTop: 10,
+    paddingBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  handleBar: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+  },
+});

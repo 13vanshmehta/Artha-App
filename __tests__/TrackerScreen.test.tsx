@@ -3,174 +3,119 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Text, TextInput } from 'react-native';
 import { TrackerScreen } from '../src/screens/TrackerScreen';
 import { transactionsApi } from '../src/api/transactions';
+import { analyticsApi } from '../src/api/analytics';
 import { TransactionType } from '../src/api/types';
 
+// The screen reads the signed-in user (join date bounds the calendar). The
+// object must be stable across renders, as it is in the real AuthProvider.
+jest.mock('../src/context/AuthContext', () => {
+  const auth = { user: { id: 'usr_test', displayName: 'Test User' } };
+  return { ...jest.requireActual('../src/context/AuthContext'), useAuth: () => auth };
+});
+
+/** The PE Tracker shows one selected day (today by default) plus month totals. */
 describe('TrackerScreen Component', () => {
-  const mockRecentResponse = {
-    days: [
-      {
-        date: '2026-11-15',
-        dateLabel: 'Today',
-        spentTotal: 1240,
-        incomeTotal: 0,
-        transactionCount: 2,
-        transactions: [
-          {
-            id: 'tx-1',
-            clientTransactionId: 'client-1',
-            type: TransactionType.EXPENSE,
-            amount: 450,
-            category: 'Food & Dining',
-            merchant: 'Starbucks Coffee',
-            accountId: 'acc-1',
-            accountName: 'HDFC Savings',
-            paymentMethod: 'UPI',
-            notes: 'Cold Brew',
-            incurredAt: '2026-11-15T10:00:00.000Z',
-            createdAt: '2026-11-15T10:00:00.000Z',
-          },
-          {
-            id: 'tx-2',
-            clientTransactionId: 'client-2',
-            type: TransactionType.EXPENSE,
-            amount: 790,
-            category: 'Food & Dining',
-            merchant: 'Swiggy',
-            accountId: 'acc-1',
-            accountName: 'HDFC Savings',
-            paymentMethod: 'UPI',
-            notes: 'Lunch',
-            incurredAt: '2026-11-15T13:30:00.000Z',
-            createdAt: '2026-11-15T13:30:00.000Z',
-          },
-        ],
-      },
-      {
-        date: '2026-11-14',
-        dateLabel: 'Yesterday',
-        spentTotal: 320,
-        incomeTotal: 0,
-        transactionCount: 1,
-        transactions: [
-          {
-            id: 'tx-3',
-            clientTransactionId: 'client-3',
-            type: TransactionType.EXPENSE,
-            amount: 320,
-            category: 'Transport',
-            merchant: 'Uber Trip',
-            accountId: 'acc-1',
-            accountName: 'HDFC Savings',
-            paymentMethod: 'UPI',
-            incurredAt: '2026-11-14T09:00:00.000Z',
-            createdAt: '2026-11-14T09:00:00.000Z',
-          },
-        ],
-      },
-      {
-        date: '2026-11-13',
-        dateLabel: '2 Days Ago',
-        spentTotal: 0,
-        incomeTotal: 50000,
-        transactionCount: 1,
-        transactions: [
-          {
-            id: 'tx-4',
-            clientTransactionId: 'client-4',
-            type: TransactionType.INCOME,
-            amount: 50000,
-            category: 'Salary',
-            merchant: 'Acme Corp Payout',
-            accountId: 'acc-1',
-            accountName: 'HDFC Savings',
-            paymentMethod: 'Net Banking',
-            incurredAt: '2026-11-13T09:00:00.000Z',
-            createdAt: '2026-11-13T09:00:00.000Z',
-          },
-        ],
-      },
-    ],
+  const today = new Date();
+  const at = (h: number, m = 0) => {
+    const d = new Date(today);
+    d.setHours(h, m, 0, 0);
+    return d.toISOString();
+  };
+  const tx = (id: string, merchant: string, amount: number, type = TransactionType.EXPENSE, category = 'Food & Dining') => ({
+    id,
+    clientTransactionId: `client-${id}`,
+    type,
+    amount,
+    category,
+    merchant,
+    accountId: 'acc-1',
+    accountName: 'HDFC Savings',
+    paymentMethod: 'UPI',
+    incurredAt: at(10),
+    createdAt: at(10),
+  });
+
+  const textOf = (r: ReactTestRenderer.ReactTestRenderer) =>
+    r.root
+      .findAllByType(Text)
+      .map((n) => n.props.children)
+      .flat()
+      .join(' ');
+
+  const render = async () => {
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = ReactTestRenderer.create(<TrackerScreen />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    return renderer;
   };
 
+  let getTransactions: jest.SpyInstance;
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.spyOn(transactionsApi, 'getRecentTransactions').mockResolvedValue(mockRecentResponse);
+    getTransactions = jest.spyOn(transactionsApi, 'getTransactions').mockResolvedValue({
+      items: [
+        tx('tx-1', 'Starbucks Coffee', 450),
+        tx('tx-2', 'Swiggy', 790),
+        tx('tx-3', 'Uber Trip', 320, TransactionType.EXPENSE, 'Transport'),
+      ],
+      nextCursor: null,
+    } as any);
+    jest.spyOn(analyticsApi, 'getSummary').mockResolvedValue({ netSpending: 12500, income: 50000 } as any);
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
-  it('renders dynamic date in header without hardcoded month', async () => {
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = ReactTestRenderer.create(<TrackerScreen />);
-    });
-
-    const textNodes = renderer.root.findAllByType(Text);
-    const allText = textNodes.map((n) => n.props.children).flat().join(' ');
-
+  it('renders the selected day in the header without a hardcoded month', async () => {
+    const renderer = await render();
+    const allText = textOf(renderer);
     expect(allText).toContain('PE Tracker');
-    // Date pill should render dynamic date (contains current year e.g. 2026)
-    expect(allText).toMatch(/\b202\d\b/);
+    expect(allText).toMatch(/\b20\d\d\b/);
   });
 
-  it('renders real 3-day grouped transactions with daily summaries', async () => {
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = ReactTestRenderer.create(<TrackerScreen />);
-    });
+  it("loads today's transactions with the day total and the month's totals", async () => {
+    const renderer = await render();
+    const allText = textOf(renderer);
 
-    const textNodes = renderer.root.findAllByType(Text);
-    const allText = textNodes.map((n) => n.props.children).flat().join(' ');
-
-    expect(allText).toContain('Today');
-    expect(allText).toContain('1,240 spent');
+    expect(getTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ startDate: expect.any(String), endDate: expect.any(String) }),
+    );
     expect(allText).toContain('Starbucks Coffee');
-    expect(allText).toContain('Yesterday');
-    expect(allText).toContain('320 spent');
-    expect(allText).toContain('2 Days Ago');
-    expect(allText).toContain('50,000 income');
-
-    // Make sure no fake fallback totals appear
-    expect(allText).not.toContain('₹120,000');
-    expect(allText).not.toContain('₹35,500');
+    expect(allText).toContain('Uber Trip');
+    expect(allText).toContain('1,560 spent'); // 450 + 790 + 320
+    expect(allText).toContain('12,500'); // month spending from analytics
+    expect(allText).toContain('50,000'); // month income
   });
 
-  it('filters recent 3-day transactions by local search query', async () => {
+  it("filters the day's transactions by the search box", async () => {
     jest.useFakeTimers();
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = ReactTestRenderer.create(<TrackerScreen />);
-    });
+    const renderer = await render();
 
     const searchInput = renderer.root.findByType(TextInput);
     await act(async () => {
       searchInput.props.onChangeText('Starbucks');
     });
-
     await act(async () => {
-      jest.advanceTimersByTime(300);
+      jest.advanceTimersByTime(400);
     });
 
-    const textNodes = renderer.root.findAllByType(Text);
-    const allText = textNodes.map((n) => n.props.children).flat().join(' ');
-
+    const allText = textOf(renderer);
     expect(allText).toContain('Starbucks Coffee');
     expect(allText).not.toContain('Uber Trip');
     jest.useRealTimers();
   });
 
-  it('provides View All link to open the dedicated History & Insights screen', async () => {
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => {
-      renderer = ReactTestRenderer.create(<TrackerScreen />);
-    });
-
-    const textNodes = renderer.root.findAllByType(Text);
-    const viewAllNode = textNodes.find((n) =>
-      String(n.props.children).includes('View All History & Insights'),
-    );
-    expect(viewAllNode).toBeDefined();
+  it('offers "View All Transactions" when the day has more than five', async () => {
+    getTransactions.mockResolvedValue({
+      items: Array.from({ length: 7 }, (_, i) => tx(`tx-${i}`, `Shop ${i}`, 100)),
+      nextCursor: null,
+    } as any);
+    const renderer = await render();
+    expect(textOf(renderer)).toContain('View All Transactions (7)');
   });
 });

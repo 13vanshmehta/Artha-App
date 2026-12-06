@@ -9,12 +9,12 @@ import {
   Animated,
   Dimensions,
 } from 'react-native';
-import { Modal } from '../components/common/Modal';
+import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Palette } from '../theme/colors';
 import { useThemedStyles } from '../theme/useThemedStyles';
 import { useTheme } from '../context/ThemeContext';
-import { AppIcon, AppIconName } from '../components/icons/AppIcon';
+import { AppIcon } from '../components/icons/AppIcon';
 import { toast } from '../context/ToastContext';
 import { NotificationItem } from '../services/notificationService';
 
@@ -171,17 +171,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={onClose}
-    >
+    <BottomSheetModal visible={visible} onClose={onClose} height="84%" maxHeight="90%">
       <View
         style={[
           styles.container,
           {
-            paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20),
             paddingBottom: insets.bottom,
           },
         ]}
@@ -349,7 +343,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           </ScrollView>
         )}
       </View>
-    </Modal>
+    </BottomSheetModal>
   );
 };
 

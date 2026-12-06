@@ -2,7 +2,6 @@ import React, { useContext, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
-  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -13,7 +12,6 @@ import {
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AuthBrandHeader } from '../../components/auth/AuthBrandHeader';
-import { Logo } from '../../components/common/Logo';
 import { SplashScreen } from '../../components/splash/SplashScreen';
 import {
   AuthPrimaryButton,
@@ -22,7 +20,6 @@ import {
 } from '../../components/auth/AuthButtons';
 import { AuthFormInput } from '../../components/auth/AuthFormInput';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
 import { useThemedStyles } from '../../theme/useThemedStyles';
 import { Palette } from '../../theme/colors';
 import { toast } from '../../context/ToastContext';
@@ -95,7 +92,6 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
   // the time the Welcome screen appears, the Get Started / Log in actions
   // should already be in place — no second wait here.
   const isSplashActive = isSplashActiveProp ?? false;
-  const { isDark } = useTheme();
   const styles = useThemedStyles(makeStyles);
 
   const insets = useContext(SafeAreaInsetsContext) ?? {
@@ -581,7 +577,8 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Google sign-in failed.';
-      toast.error(msg, 'Google Sign-In Failed');
+      // Don't repeat the title as the body ("Google Sign-In Failed / Google Sign-In Failed").
+      toast.error(msg === 'Google Sign-In Failed' ? '' : msg, 'Google Sign-In Failed');
     } finally {
       setIsGoogleSubmitting(false);
     }

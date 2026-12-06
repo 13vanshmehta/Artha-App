@@ -30,7 +30,6 @@ export function useQuery<T>(
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
-  const initialEntry = queryClient.getEntry<T>(key);
   const [, setTick] = useState(0);
 
   const refetch = useCallback(
@@ -67,7 +66,8 @@ export function useQuery<T>(
     });
 
     const entry = queryClient.getEntry<T>(key);
-    if (entry.isStale || entry.status === 'idle') {
+    // A screen opening (or reopening) retries a previously failed query once.
+    if (entry.isStale || entry.status === 'idle' || entry.status === 'error') {
       refetch(false);
     }
 
@@ -84,6 +84,8 @@ export function useQuery<T>(
   const isError = currentEntry.status === 'error';
   const isSuccess = currentEntry.status === 'success' || data !== undefined;
 
+  const refetchNow = useCallback(() => refetch(true), [refetch]);
+
   return {
     data,
     isLoading,
@@ -91,6 +93,6 @@ export function useQuery<T>(
     isError,
     error: currentEntry.error,
     isSuccess,
-    refetch: () => refetch(true),
+    refetch: refetchNow,
   };
 }

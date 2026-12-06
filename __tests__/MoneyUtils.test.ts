@@ -2,7 +2,6 @@ import {
   decimalInputToPaiseMinor,
   paiseMinorToDecimal,
   formatPaise,
-  formatDecimalCurrency,
   comparePaise,
   addPaise,
   subPaise,

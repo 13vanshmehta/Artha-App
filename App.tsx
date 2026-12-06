@@ -17,8 +17,13 @@ import {
 import { BottomTabBar, TabKey } from './src/components/navigation/BottomTabBar';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { TrackerScreen } from './src/screens/TrackerScreen';
-import { GroupsScreen } from './src/screens/GroupsScreen';
+import { GroupsScreen, GroupsDeepLinkRequest } from './src/screens/GroupsScreen';
 import { AccountScreen } from './src/screens/AccountScreen';
+import {
+  AccountTabSkeleton,
+  GroupsTabSkeleton,
+  TrackerTabSkeleton,
+} from './src/components/common/Skeleton';
 import { ToastHost } from './src/components/common/ToastHost';
 import { AlertHost } from './src/components/common/AlertHost';
 import { ToastProvider, toast } from './src/context/ToastContext';
@@ -70,6 +75,17 @@ function AppContent() {
   // Ref mirror of currentTab to avoid stale closures
   const currentTabRef = useRef<TabKey>('Home');
 
+  // Lazy-mount tabs only when visited so startup doesn't load all 4 screens at once
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabKey>>(() => new Set(['Home']));
+  const markTabVisited = useCallback((tab: TabKey) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, []);
+
   // Tracks if scroll was triggered programmatically (via bottom tab tap)
   const isProgrammaticScrollRef = useRef(false);
 
@@ -92,6 +108,7 @@ function AppContent() {
       }
       setCurrentTab('Home');
       currentTabRef.current = 'Home';
+      setVisitedTabs(new Set(['Home']));
       isProgrammaticScrollRef.current = false;
       scrollX.setValue(0);
       scrollProgress.setValue(0);
@@ -126,10 +143,11 @@ function AppContent() {
         if (targetTab && targetTab !== currentTabRef.current) {
           currentTabRef.current = targetTab;
           setCurrentTab(targetTab);
+          markTabVisited(targetTab);
         }
       }
     },
-    [windowWidth, scrollProgress],
+    [windowWidth, scrollProgress, markTabVisited],
   );
 
   // Live scroll listener for buttery-smooth 60/120 FPS swipe sync
@@ -152,6 +170,7 @@ function AppContent() {
       setIsScrolling(false);
       setCurrentTab(tab);
       currentTabRef.current = tab;
+      markTabVisited(tab);
       const targetIndex = TAB_ORDER.indexOf(tab);
       if (targetIndex !== -1) {
         isProgrammaticScrollRef.current = true;
@@ -161,7 +180,7 @@ function AppContent() {
         });
       }
     },
-    [windowWidth],
+    [windowWidth, markTabVisited],
   );
 
   // Transaction Modal State
@@ -187,6 +206,7 @@ function AppContent() {
   // ---- Opening an activity from a notification (system tray, in-app or shortcut)
   // PE Tracker jumps to this day when `key` changes.
   const [trackerFocus, setTrackerFocus] = useState<{ date: Date; key: number } | null>(null);
+  const [groupsDeepLink, setGroupsDeepLink] = useState<GroupsDeepLinkRequest | null>(null);
   const [pendingLink, setPendingLink] = useState<ArthaLink | null>(null);
   const appReady = !showSplash && status === 'authenticated';
 
@@ -194,6 +214,25 @@ function AppContent() {
     (link: ArthaLink) => {
       if (link.kind === 'newExpense') {
         handleOpenAdd(TransactionType.EXPENSE);
+        return;
+      }
+      if (
+        link.kind === 'group' ||
+        link.kind === 'userProfile' ||
+        link.kind === 'groupInvite' ||
+        link.kind === 'sharedExpense'
+      ) {
+        const id =
+          link.kind === 'group'
+            ? link.groupId
+            : link.kind === 'userProfile'
+            ? link.username
+            : link.kind === 'groupInvite'
+            ? link.token
+            : link.expenseId;
+        setModalVisible(false);
+        setGroupsDeepLink({ key: Date.now(), kind: link.kind, id });
+        handleSelectTab('Groups');
         return;
       }
       if (link.notificationId) notificationService.markAsRead(link.notificationId);
@@ -210,6 +249,43 @@ function AppContent() {
   /** In-app notification tap: same destination as the system notification. */
   const handleOpenNotificationActivity = useCallback(
     (payload: Record<string, unknown> | undefined) => {
+      const notifType = typeof payload?.notificationType === 'string' ? payload.notificationType : '';
+      if (notifType === 'CONNECTION_REQUEST' || notifType === 'CONNECTION_ACCEPTED') {
+        setGroupsDeepLink({ key: Date.now(), kind: 'friendRequests', id: '' });
+        handleSelectTab('Groups');
+        return true;
+      }
+      if (notifType === 'GROUP_INVITATION') {
+        setGroupsDeepLink({ key: Date.now(), kind: 'invitations', id: '' });
+        handleSelectTab('Groups');
+        return true;
+      }
+      const expenseId = typeof payload?.expenseId === 'string' ? payload.expenseId : '';
+      if (
+        expenseId &&
+        (notifType === 'EXPENSE_CREATED' ||
+          notifType === 'EXPENSE_UPDATED' ||
+          notifType === 'EXPENSE_COMMENT' ||
+          notifType === 'RECURRING_EXPENSE_CREATED')
+      ) {
+        setGroupsDeepLink({ key: Date.now(), kind: 'sharedExpense', id: expenseId });
+        handleSelectTab('Groups');
+        return true;
+      }
+      const groupId = typeof payload?.groupId === 'string' ? payload.groupId : '';
+      if (
+        groupId &&
+        (notifType === 'GROUP_MEMBER_ADDED' ||
+          notifType === 'SETTLEMENT_CREATED' ||
+          notifType === 'SETTLEMENT_REVERSED' ||
+          notifType === 'PAYMENT_REMINDER' ||
+          notifType === 'EXPENSE_DELETED')
+      ) {
+        setGroupsDeepLink({ key: Date.now(), kind: 'group', id: groupId });
+        handleSelectTab('Groups');
+        return true;
+      }
+
       const transactionId = payload?.transactionId;
       if (typeof transactionId !== 'string' || !transactionId) return false;
       const occurredAt = typeof payload?.occurredAt === 'string' ? payload.occurredAt : undefined;
@@ -221,7 +297,7 @@ function AppContent() {
       openLink({ kind: 'transaction', transactionId, date, notificationId: null });
       return true;
     },
-    [openLink],
+    [openLink, handleSelectTab],
   );
 
   // Links that open the app (cold start) or arrive while it runs.
@@ -249,6 +325,20 @@ function AppContent() {
     }, 350);
     return () => clearTimeout(timer);
   }, [pendingLink, appReady, openLink]);
+
+  const handleOpenCollaborativeSource = useCallback(
+    (tx: Transaction) => {
+      const meta = tx.collaborativeMeta;
+      if (!meta) return;
+      if (meta.sharedExpenseId) {
+        setGroupsDeepLink({ key: Date.now(), kind: 'sharedExpense', id: meta.sharedExpenseId });
+      } else if (meta.groupId) {
+        setGroupsDeepLink({ key: Date.now(), kind: 'group', id: meta.groupId });
+      }
+      handleSelectTab('Groups');
+    },
+    [handleSelectTab],
+  );
 
   const handleDuplicateTransaction = (item: Transaction) => {
     // Pre-fill fields but strip ID and idempotency key so it records as a brand new transaction
@@ -475,6 +565,7 @@ function AppContent() {
             if (targetTab) {
               currentTabRef.current = targetTab;
               setCurrentTab(targetTab);
+              markTabVisited(targetTab);
             }
           }
           const targetIndex = TAB_ORDER.indexOf(currentTabRef.current);
@@ -496,29 +587,47 @@ function AppContent() {
             onOpenAddTransaction={handleOpenAdd}
             onEditTransaction={handleOpenEdit}
             onOpenNotificationActivity={handleOpenNotificationActivity}
+            onOpenCollaborativeSource={handleOpenCollaborativeSource}
           />
         </View>
 
-        {/* 2. PE Tracker */}
+        {/* 2. PE Tracker (Lazy-mounted on first visit) */}
         <View style={{ width: windowWidth, height: '100%' }}>
-          <TrackerScreen
-            focusRequest={trackerFocus}
-            onScrollingChange={setIsScrolling}
-            onOpenAddTransaction={handleOpenAdd}
-            onEditTransaction={handleOpenEdit}
-            onDuplicateTransaction={handleDuplicateTransaction}
-            onDeleteTransaction={handleDeleteTransaction}
-          />
+          {visitedTabs.has('PE Tracker') ? (
+            <TrackerScreen
+              focusRequest={trackerFocus}
+              onScrollingChange={setIsScrolling}
+              onOpenAddTransaction={handleOpenAdd}
+              onEditTransaction={handleOpenEdit}
+              onDuplicateTransaction={handleDuplicateTransaction}
+              onDeleteTransaction={handleDeleteTransaction}
+              onOpenCollaborativeSource={handleOpenCollaborativeSource}
+            />
+          ) : (
+            <TrackerTabSkeleton />
+          )}
         </View>
 
-        {/* 3. Groups (Bill Splitting) */}
+        {/* 3. Groups (Bill Splitting, Lazy-mounted on first visit) */}
         <View style={{ width: windowWidth, height: '100%' }}>
-          <GroupsScreen onScrollingChange={setIsScrolling} />
+          {visitedTabs.has('Groups') ? (
+            <GroupsScreen
+              onScrollingChange={setIsScrolling}
+              onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
+              deepLinkRequest={groupsDeepLink}
+            />
+          ) : (
+            <GroupsTabSkeleton />
+          )}
         </View>
 
-        {/* 4. Account Screen */}
+        {/* 4. Account Screen (Lazy-mounted on first visit) */}
         <View style={{ width: windowWidth, height: '100%' }}>
-          <AccountScreen onScrollingChange={setIsScrolling} />
+          {visitedTabs.has('Account') ? (
+            <AccountScreen onScrollingChange={setIsScrolling} />
+          ) : (
+            <AccountTabSkeleton />
+          )}
         </View>
       </Animated.ScrollView>
 

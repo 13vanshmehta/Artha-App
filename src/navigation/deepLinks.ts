@@ -1,3 +1,5 @@
+import { Linking } from 'react-native';
+
 /**
  * artha:// links: opened by system notifications, home-screen shortcuts and
  * in-app notification taps, so all three land on the same place.
@@ -14,7 +16,11 @@ export type ArthaLink =
       date: string | null;
       notificationId: string | null;
     }
-  | { kind: 'newExpense' };
+  | { kind: 'newExpense' }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'userProfile'; username: string }
+  | { kind: 'groupInvite'; token: string }
+  | { kind: 'sharedExpense'; expenseId: string };
 
 const SCHEME = 'artha://';
 
@@ -77,6 +83,18 @@ export function parseArthaLink(url: string | null | undefined): ArthaLink | null
   if (segments[0] === 'expense' && segments[1] === 'new') {
     return { kind: 'newExpense' };
   }
+  if (segments[0] === 'groups' && segments[1]) {
+    return { kind: 'group', groupId: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === 'u' && segments[1]) {
+    return { kind: 'userProfile', username: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === 'invite' && segments[1]) {
+    return { kind: 'groupInvite', token: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === 'shared-expense' && segments[1]) {
+    return { kind: 'sharedExpense', expenseId: decodeURIComponent(segments[1]) };
+  }
   return null;
 }
 
@@ -86,4 +104,27 @@ export function dateFromKey(key: string): Date | null {
   if (!y || !m || !d) return null;
   const date = new Date(y, m - 1, d);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Opens an Artha profile link (`artha://u/...`).
+ * If the Artha app is not installed on the target device, reports
+ * "Suitable app not found" (Play Store redirect will be added once deployed).
+ */
+export async function openArthaProfileLink(
+  url: string,
+  onMissingApp?: (message: string) => void,
+): Promise<boolean> {
+  try {
+    const supported = await Linking.canOpenURL(url);
+    if (!supported) {
+      onMissingApp?.('Suitable app not found');
+      return false;
+    }
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    onMissingApp?.('Suitable app not found');
+    return false;
+  }
 }

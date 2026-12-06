@@ -67,22 +67,36 @@ describe('TransactionModal Component', () => {
     return renderer;
   };
 
-  it('renders correctly for new EXPENSE transaction and shows amount, Paid From, and Payment Method', async () => {
+  it('renders a new EXPENSE with amount and Paid From; Payment Method only for bank/card accounts', async () => {
     const renderer = await renderModal({ defaultType: TransactionType.EXPENSE });
+    const textOf = () =>
+      renderer.root
+        .findAllByType(Text)
+        .map((n) => n.props.children)
+        .flat()
+        .join(' ');
 
-    const textNodes = renderer.root.findAllByType(Text);
-    const allText = textNodes.map((n) => n.props.children).flat().join(' ');
+    let allText = textOf();
     expect(allText).toContain('Record Transaction');
     expect(allText).toContain('AMOUNT');
     expect(allText).toContain('Paid From');
+    // Default account is Cash: the method is implied, so no picker.
+    expect(allText).not.toContain('Payment Method');
+
+    const hdfc = renderer.root
+      .findAllByType(TouchableOpacity)
+      .find((t) => t.findAllByType(Text).some((x) => String(x.props.children).includes('HDFC Savings')));
+    expect(hdfc).toBeDefined();
+    await act(async () => {
+      hdfc!.props.onPress();
+      await Promise.resolve();
+    });
+
+    allText = textOf();
     expect(allText).toContain('Payment Method');
-    expect(allText).toContain('UPI');
-    expect(allText).toContain('Cash');
-    expect(allText).toContain('Debit Card');
-    expect(allText).toContain('Credit Card');
-    expect(allText).toContain('Bank Transfer');
-    expect(allText).toContain('Wallet');
-    expect(allText).toContain('Other');
+    for (const label of ['UPI', 'Debit Card', 'Credit Card', 'Bank Transfer', 'Other']) {
+      expect(allText).toContain(label);
+    }
 
     await act(async () => {
       renderer.unmount();
@@ -118,12 +132,13 @@ describe('TransactionModal Component', () => {
     });
   });
 
-  it('validates INCOME: shows Received Into and does NOT show Payment Method, sends destinationAccountId without paymentMethod', async () => {
+  it('validates INCOME: shows Received Into, requires a source, and sends destinationAccountId with the account-implied method', async () => {
     const renderer = await renderModal({ defaultType: TransactionType.INCOME });
 
     const textNodes = renderer.root.findAllByType(Text);
     const allText = textNodes.map((n) => n.props.children).flat().join(' ');
     expect(allText).toContain('Received Into');
+    // Default receiving account is Cash, so there is no method picker.
     expect(allText).not.toContain('Payment Method');
 
     // Enter valid amount
@@ -131,6 +146,15 @@ describe('TransactionModal Component', () => {
     const amountInput = inputs.find((i) => i.props.keyboardType === 'numeric');
     await act(async () => {
       amountInput!.props.onChangeText('50000');
+      await Promise.resolve();
+    });
+
+    // Income requires a source
+    const sourceInput = renderer.root
+      .findAllByType(TextInput)
+      .find((i) => String(i.props.placeholder || '').includes('Employer'));
+    await act(async () => {
+      sourceInput!.props.onChangeText('Acme Corp');
       await Promise.resolve();
     });
 
@@ -150,8 +174,9 @@ describe('TransactionModal Component', () => {
       expect.objectContaining({
         type: TransactionType.INCOME,
         amount: 50000,
+        merchant: 'Acme Corp',
         amountMinor: '5000000',
-        paymentMethod: undefined,
+        paymentMethod: 'CASH',
         destinationAccountId: expect.any(String),
       }),
       undefined,
@@ -205,13 +230,14 @@ describe('TransactionModal Component', () => {
     });
   });
 
-  it('validates REFUND: shows Received Into, does NOT show Payment Method', async () => {
+  it('validates REFUND: shows Received Into, no Payment Method, and requires the original expense', async () => {
+    const errorToastSpy = jest.spyOn(toast, 'error');
     const renderer = await renderModal({ defaultType: TransactionType.REFUND });
 
     const textNodes = renderer.root.findAllByType(Text);
     const allText = textNodes.map((n) => n.props.children).flat().join(' ');
     expect(allText).toContain('Received Into');
-    expect(allText).toContain('Original Transaction (Optional)');
+    expect(allText).toContain('Refund/Cashback For');
     expect(allText).not.toContain('Payment Method');
 
     const inputs = renderer.root.findAllByType(TextInput);
@@ -221,26 +247,20 @@ describe('TransactionModal Component', () => {
       await Promise.resolve();
     });
 
-    const buttons = renderer.root.findAllByType(TouchableOpacity);
-    const saveButton = buttons.find((b) => {
-      const texts = b.findAllByType(Text);
-      return texts.some((t) => String(t.props.children).includes('Save'));
-    });
-
+    const saveButton = renderer.root
+      .findAllByType(TouchableOpacity)
+      .find((b) => b.findAllByType(Text).some((t) => String(t.props.children).includes('Save')));
     await act(async () => {
       saveButton!.props.onPress();
       await Promise.resolve();
     });
 
-    expect(mockOnSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: TransactionType.REFUND,
-        amount: 800,
-        paymentMethod: undefined,
-        destinationAccountId: expect.any(String),
-      }),
-      undefined,
+    expect(errorToastSpy).toHaveBeenCalledWith(
+      'Choose the expense this refund/cashback is for.',
+      'Expense Required',
     );
+    expect(mockOnSave).not.toHaveBeenCalled();
+    errorToastSpy.mockRestore();
 
     await act(async () => {
       renderer.unmount();
@@ -386,7 +406,7 @@ describe('TransactionModal Component', () => {
     });
   });
 
-  it('correctly populates and edits an existing transaction without showing Payment Method for Income', async () => {
+  it('correctly populates and edits an existing income, offering "Received Via" for a bank account', async () => {
     const existingIncome: Transaction = {
       id: 'tx-existing-income',
       type: TransactionType.INCOME,
@@ -407,6 +427,7 @@ describe('TransactionModal Component', () => {
     const allText = textNodes.map((n) => n.props.children).flat().join(' ');
     expect(allText).toContain('Edit Transaction');
     expect(allText).toContain('Received Into');
+    expect(allText).toContain('Received Via');
     expect(allText).not.toContain('Payment Method');
 
     const buttons = renderer.root.findAllByType(TouchableOpacity);
@@ -426,7 +447,8 @@ describe('TransactionModal Component', () => {
         type: TransactionType.INCOME,
         amount: 75000,
         destinationAccountId: 'acc-hdfc-savings',
-        paymentMethod: undefined,
+        // No method was recorded, so the bank default (UPI) is used.
+        paymentMethod: 'UPI',
       }),
       'tx-existing-income',
     );

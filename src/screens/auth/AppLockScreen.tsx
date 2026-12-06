@@ -61,7 +61,7 @@ export const AppLockScreen: React.FC = () => {
     }).start();
   };
 
-  const triggerShake = () => {
+  const triggerShake = useCallback(() => {
     if (isJest) return;
     shakeAnim.setValue(0);
     Animated.sequence([
@@ -72,7 +72,7 @@ export const AppLockScreen: React.FC = () => {
       Animated.timing(shakeAnim, { toValue: -4, duration: 35, useNativeDriver: true }),
       Animated.timing(shakeAnim, { toValue: 0, duration: 35, useNativeDriver: true }),
     ]).start();
-  };
+  }, [isJest, shakeAnim]);
 
   // Biometric unlock handler
   const handleBiometricAuth = useCallback(async () => {
@@ -91,7 +91,7 @@ export const AppLockScreen: React.FC = () => {
     } finally {
       setIsBusy(false);
     }
-  }, [isBusy, unlockWithBiometrics]);
+  }, [isBusy, unlockWithBiometrics, triggerShake]);
 
   // Biometric is priority: automatically prompt once on mount if enabled
   useEffect(() => {

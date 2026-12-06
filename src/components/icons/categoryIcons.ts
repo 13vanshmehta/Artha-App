@@ -142,10 +142,10 @@ export const CATEGORY_ICON_REGISTRY: Record<string, CategoryIconConfig> = {
 };
 
 export function getCategoryIconConfig(
-  categoryName: string,
+  categoryName?: string | null,
   isDark: boolean = false,
 ): CategoryIconConfig {
-  const normalized = categoryName.trim();
+  const normalized = (categoryName ?? '').trim();
   let base: CategoryIconConfig | undefined = CATEGORY_ICON_REGISTRY[normalized];
 
   if (!base) {
@@ -157,24 +157,22 @@ export function getCategoryIconConfig(
     }
   }
 
-  if (!base) {
-    base = {
-      iconName: 'Tag',
-      iconColor: '#64748B',
-      backgroundColor: '#F1F5F9',
-      darkBackgroundColor: 'rgba(148, 163, 184, 0.16)',
-      darkIconColor: '#CBD5E1',
-      label: categoryName,
-    };
-  }
+  const resolvedBase: CategoryIconConfig = base ?? {
+    iconName: 'Tag',
+    iconColor: '#64748B',
+    backgroundColor: '#F1F5F9',
+    darkBackgroundColor: 'rgba(148, 163, 184, 0.16)',
+    darkIconColor: '#CBD5E1',
+    label: normalized || 'Other',
+  };
 
   if (isDark) {
     return {
-      ...base,
-      backgroundColor: base.darkBackgroundColor || 'rgba(255, 255, 255, 0.08)',
-      iconColor: base.darkIconColor || base.iconColor,
+      ...resolvedBase,
+      backgroundColor: resolvedBase.darkBackgroundColor || 'rgba(255, 255, 255, 0.08)',
+      iconColor: resolvedBase.darkIconColor || resolvedBase.iconColor,
     };
   }
 
-  return base;
+  return resolvedBase;
 }

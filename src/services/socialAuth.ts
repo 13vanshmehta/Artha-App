@@ -39,6 +39,8 @@ function logSocialAuthDebug(reason: string, details?: unknown): void {
   }
 }
 
+const GOOGLE_SIGN_IN_FAILED = 'Google Sign-In Failed';
+
 function ensureGoogleConfigured(): { ok: boolean; errorMessage?: string } {
   const webClientId = (APP_CONFIG.GOOGLE_WEB_CLIENT_ID || '').trim();
   const iosClientId = (APP_CONFIG.GOOGLE_IOS_CLIENT_ID || '').trim();
@@ -49,7 +51,7 @@ function ensureGoogleConfigured(): { ok: boolean; errorMessage?: string } {
     );
     return {
       ok: false,
-      errorMessage: 'Google Sign-In Failed',
+      errorMessage: GOOGLE_SIGN_IN_FAILED,
     };
   }
 
@@ -59,7 +61,7 @@ function ensureGoogleConfigured(): { ok: boolean; errorMessage?: string } {
     );
     return {
       ok: false,
-      errorMessage: 'Google Sign-In Failed',
+      errorMessage: GOOGLE_SIGN_IN_FAILED,
     };
   }
 
@@ -90,7 +92,7 @@ function ensureGoogleConfigured(): { ok: boolean; errorMessage?: string } {
     );
     return {
       ok: false,
-      errorMessage: 'Google Sign-In Failed',
+      errorMessage: GOOGLE_SIGN_IN_FAILED,
     };
   }
 }
@@ -138,7 +140,7 @@ async function executeGoogleSignIn(): Promise<SocialTokenResult> {
         );
         return {
           cancelled: false,
-          errorMessage: 'Google Sign-In Failed',
+          errorMessage: GOOGLE_SIGN_IN_FAILED,
         };
       }
       return {
@@ -168,7 +170,7 @@ async function executeGoogleSignIn(): Promise<SocialTokenResult> {
       );
       return {
         cancelled: false,
-        errorMessage: 'Google Sign-In Failed',
+        errorMessage: GOOGLE_SIGN_IN_FAILED,
       };
     }
 
@@ -194,14 +196,16 @@ async function executeGoogleSignIn(): Promise<SocialTokenResult> {
         );
         return {
           cancelled: false,
-          errorMessage: 'Google Sign-In Failed',
+          errorMessage: GOOGLE_SIGN_IN_FAILED,
         };
       }
     }
     logSocialAuthDebug('Google Sign-In exception.', err);
+    // The reason (SDK code / message) is in the debug log above; users only
+    // ever see the generic title, never configuration or SDK internals.
     return {
       cancelled: false,
-      errorMessage: 'Google Sign-In Failed',
+      errorMessage: GOOGLE_SIGN_IN_FAILED,
     };
   }
 }
@@ -211,6 +215,87 @@ export async function signOutGoogleSilently(): Promise<void> {
     await GoogleSignin.signOut();
   } catch {
     // Ignore if user was not signed in via Google
+  }
+}
+
+export interface GooglePhoneFetchResult {
+  phoneNumber: string | null;
+  error?: string;
+}
+
+/**
+ * Attempts to read the user's primary phone number from their Google account
+ * via the Google People API (if signed in with Google and permission is granted).
+ * Returns { phoneNumber, error } so callers can surface the exact reason on failure.
+ */
+export async function fetchGoogleAccountPhoneNumber(
+  promptForScope = false,
+): Promise<GooglePhoneFetchResult> {
+  try {
+    const configCheck = ensureGoogleConfigured();
+    if (!configCheck.ok) {
+      return { phoneNumber: null, error: configCheck.errorMessage || 'Google Sign-In is not configured.' };
+    }
+
+    let currentUser = GoogleSignin.getCurrentUser();
+    if (!currentUser) {
+      if (!promptForScope) {
+        return { phoneNumber: null };
+      }
+      await GoogleSignin.signInSilently().catch(() => null);
+      currentUser = GoogleSignin.getCurrentUser();
+    }
+
+    if (promptForScope) {
+      await GoogleSignin.addScopes({
+        scopes: ['https://www.googleapis.com/auth/user.phonenumbers.read'],
+      });
+    }
+
+    const tokens = await GoogleSignin.getTokens();
+    if (!tokens?.accessToken) {
+      return { phoneNumber: null, error: 'No Google access token available.' };
+    }
+
+    const res = await fetch(
+      'https://people.googleapis.com/v1/people/me?personFields=phoneNumbers',
+      {
+        headers: {
+          Authorization: `Bearer ${tokens.accessToken}`,
+        },
+      },
+    );
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      return {
+        phoneNumber: null,
+        error: `Google People API error (${res.status}): ${bodyText || res.statusText || 'Request failed'}`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      phoneNumbers?: Array<{
+        value?: string;
+        canonicalForm?: string;
+        metadata?: { primary?: boolean };
+      }>;
+    };
+    const list = data?.phoneNumbers ?? [];
+    const primary = list.find((p) => p.metadata?.primary) ?? list[0];
+    const value = primary?.canonicalForm || primary?.value || null;
+    if (!value) {
+      return {
+        phoneNumber: null,
+        error: 'Google returned no phone number on this account.',
+      };
+    }
+    return { phoneNumber: value.trim() };
+  } catch (err: any) {
+    logSocialAuthDebug('Google phone number fetch failed.', err);
+    const msg =
+      err?.message ||
+      (typeof err === 'string' ? err : 'Failed to fetch phone number from Google.');
+    return { phoneNumber: null, error: msg };
   }
 }
 

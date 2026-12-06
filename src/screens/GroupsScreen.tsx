@@ -1,55 +1,408 @@
-import React, { useState, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  TextInput,
   RefreshControl,
   NativeSyntheticEvent,
   NativeScrollEvent,
+  BackHandler,
+  Image,
 } from 'react-native';
-import { Modal } from '../components/common/Modal';
 import { AppIcon } from '../components/icons/AppIcon';
-import { colors } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { Palette } from '../theme/colors';
+import { formatPaise } from '../utils/money';
+import { getCurrencySymbol } from '../utils/splitCalculator';
 import {
-  mockGroups,
-  mockPendingSettlements,
-  mockGroupsSummary,
-  MockGroupItem,
-} from '../mock';
+  GroupDetailView,
+  GroupSummaryView,
+  SettlementView,
+  SharedExpenseView,
+} from '../api/groupsTypes';
+import { BottomSheetModal } from '../components/common/BottomSheetModal';
+import {
+  invalidateAllGroupsFinancialViews,
+  prefetchGroupDetail,
+  useConnectionRequests,
+  useGroupsList,
+  useInvitations,
+  useOverallBalances,
+  usePeopleBalances,
+} from '../hooks/useGroupsQueries';
+import {
+  Avatar,
+  BalanceSummaryText,
+  GroupCategoryBadge,
+  GROUP_CATEGORY_META,
+  GroupsEmptyState,
+  GroupsErrorState,
+  GroupsSkeletonList,
+} from '../components/groups/GroupsSharedUI';
+import {
+  ConnectionRequestsModal,
+  DiscoverPeopleModal,
+  FriendsAndConnectionsModal,
+  PrivacyAndSocialSettingsModal,
+  QrScannerModal,
+  UserProfileModal,
+} from '../components/groups/SocialScreens';
+import {
+  AddMembersModal,
+  ArchivedGroupsModal,
+  CreateGroupModal,
+  EditGroupModal,
+  GroupMembersModal,
+  GroupSettingsModal,
+  InvitationsModal,
+} from '../components/groups/GroupManagementModals';
+import { SharedExpenseModal } from '../components/groups/SharedExpenseModal';
+import { ExpenseDetailModal } from '../components/groups/ExpenseDetailModal';
+import {
+  GroupBalancesModal,
+  OverallBalancesModal,
+  SettlementDetailModal,
+  SettleUpModal,
+  SettleUpPrefill,
+} from '../components/groups/BalancesAndSettleModals';
+import { FriendDetailModal } from '../components/groups/FriendDetailModal';
+import { PeopleBalancesSection } from '../components/groups/PeopleBalances';
+import {
+  GroupInsightsModal,
+  GroupsActivityModal,
+} from '../components/groups/ActivityAndInsightsModals';
+import { GroupDetailModal } from '../components/groups/GroupDetailView';
+import { socialApi } from '../api/social';
+import { groupsApi } from '../api/groups';
 import { toast } from '../context/ToastContext';
 import { alert } from '../context/AlertContext';
+import { describeApiError } from '../utils/apiErrors';
+
+export interface GroupsDeepLinkRequest {
+  key: number;
+  kind: 'group' | 'userProfile' | 'groupInvite' | 'sharedExpense' | 'invitations' | 'friendRequests';
+  id: string;
+}
 
 interface GroupsScreenProps {
   onScrollingChange?: (isScrolling: boolean) => void;
+  onHorizontalScrollLock?: (locked: boolean) => void;
+  deepLinkRequest?: GroupsDeepLinkRequest | null;
 }
 
-export const GroupsScreen: React.FC<GroupsScreenProps> = ({
+interface GroupCardItemProps {
+  grp: GroupSummaryView;
+  c: Palette;
+  isDark: boolean;
+  cardStyle: any;
+  onPress: (groupId: string) => void;
+  onLongPress: (grp: GroupSummaryView) => void;
+}
+
+const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
+  ({ grp, c, isDark, cardStyle, onPress, onLongPress }) => (
+    <TouchableOpacity
+      onPressIn={() => prefetchGroupDetail(grp.id)}
+      onPress={() => onPress(grp.id)}
+      onLongPress={() => onLongPress(grp)}
+      delayLongPress={320}
+      activeOpacity={0.88}
+      style={cardStyle}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+        {grp.imageUrl ? (
+          <Image
+            source={{ uri: grp.imageUrl }}
+            style={{ width: 42, height: 42, borderRadius: 12 }}
+            resizeMode="cover"
+          />
+        ) : (
+          <View
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 12,
+              backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
+              borderWidth: 1,
+              borderColor: c.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <AppIcon
+              name={GROUP_CATEGORY_META[grp.category]?.icon ?? 'Users'}
+              size={18}
+              color={c.accent}
+            />
+          </View>
+        )}
+        <View style={{ flex: 1, gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text
+              style={{ fontSize: 16, fontWeight: '700', color: c.textPrimary, flexShrink: 1 }}
+              numberOfLines={1}
+            >
+              {grp.name}
+            </Text>
+            <GroupCategoryBadge category={grp.category} />
+          </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row' }}>
+              {grp.membersPreview.slice(0, 4).map((m, idx) => (
+                <View
+                  key={m.id}
+                  style={{
+                    marginLeft: idx === 0 ? 0 : -8,
+                    borderRadius: 14,
+                    borderWidth: 2,
+                    borderColor: isDark ? c.midnightCard : c.surface,
+                  }}
+                >
+                  <Avatar
+                    name={m.displayName}
+                    avatarUrl={m.avatarUrl}
+                    isGuest={m.isGuest}
+                    size={22}
+                  />
+                </View>
+              ))}
+            </View>
+            <Text style={{ fontSize: 12, color: c.textMuted }}>
+              {grp.memberCount} {grp.memberCount === 1 ? 'member' : 'members'}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      <View style={{ alignItems: 'flex-end', gap: 2 }}>
+        <BalanceSummaryText
+          amountMinor={grp.myNetBalanceMinor}
+          currency={grp.currency}
+          direction={grp.balanceDirection}
+        />
+        {grp.hasOtherCurrencyBalances ? (
+          <Text style={{ fontSize: 11, color: c.textMuted }}>
+            +{' '}
+            {(grp.balancesByCurrency ?? [])
+              .filter((b) => b.currency !== grp.currency && b.netMinor !== '0')
+              .map((b) => b.currency)
+              .join(', ')}{' '}
+            balance
+          </Text>
+        ) : null}
+      </View>
+    </TouchableOpacity>
+  ),
+);
+
+export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   onScrollingChange,
+  onHorizontalScrollLock,
+  deepLinkRequest,
 }) => {
-  const { isDark, colors: themeColors } = useTheme();
-  const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
+  const { isDark, colors: c } = useTheme();
+  const { user } = useAuth();
+  const styles = useMemo(() => createStyles(c, isDark), [c, isDark]);
+
+  // Real backend queries
+  const {
+    data: groupsData,
+    isLoading: groupsLoading,
+    isError: groupsError,
+    error: groupsErrObj,
+    refetch: refetchGroups,
+  } = useGroupsList(false);
+  const { data: overallData, refetch: refetchOverall } = useOverallBalances();
+  const { data: peopleData, refetch: refetchPeople } = usePeopleBalances();
+  const { data: requestsData, refetch: refetchRequests } = useConnectionRequests();
+  const { data: invitesData, refetch: refetchInvites } = useInvitations();
+
   const [refreshing, setRefreshing] = useState(false);
-  const [groups, setGroups] = useState<MockGroupItem[]>(mockGroups);
-  const [selectedGroup, setSelectedGroup] = useState<MockGroupItem | null>(null);
-  const [pendingSettlements, setPendingSettlements] = useState(mockPendingSettlements);
-  const [groupDetailsTab, setGroupDetailsTab] = useState<'expenses' | 'members' | 'balances'>('expenses');
 
-  // Create Group Modal
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
+  // Navigation / Modal stack state
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [actionMenuGroup, setActionMenuGroup] = useState<GroupSummaryView | null>(null);
+  const [groupActionBusy, setGroupActionBusy] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<GroupDetailView | null>(null);
+  const [settingsGroup, setSettingsGroup] = useState<GroupDetailView | null>(null);
+  const [membersGroup, setMembersGroup] = useState<GroupDetailView | null>(null);
+  const [addMembersGroupId, setAddMembersGroupId] = useState<string | null>(null);
+  const [balancesGroup, setBalancesGroup] = useState<GroupDetailView | null>(null);
+  const [insightsGroup, setInsightsGroup] = useState<GroupDetailView | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [invitationsOpen, setInvitationsOpen] = useState(false);
 
-  // Add Group Expense Modal
-  const [addExpenseModalVisible, setAddExpenseModalVisible] = useState(false);
-  const [groupExpenseDesc, setGroupExpenseDesc] = useState('');
-  const [groupExpenseAmount, setGroupExpenseAmount] = useState('');
+  // Social modals
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [profileUserId, setProfileUserId] = useState<string | null>(null);
+  const [friendDetailUserId, setFriendDetailUserId] = useState<string | null>(null);
 
+  // Expense & Settlement modals
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseDefaultGroup, setExpenseDefaultGroup] = useState<GroupDetailView | null>(null);
+  const [expenseDefaultFriend, setExpenseDefaultFriend] = useState<{
+    userId: string;
+    displayName: string;
+  } | null>(null);
+  const [editingExpense, setEditingExpense] = useState<SharedExpenseView | null>(null);
+  const [isDuplicateExpense, setIsDuplicateExpense] = useState(false);
+  const [detailExpenseId, setDetailExpenseId] = useState<string | null>(null);
+
+  const [overallBalancesOpen, setOverallBalancesOpen] = useState(false);
+  const [settleModalOpen, setSettleModalOpen] = useState(false);
+  const [settlePrefill, setSettlePrefill] = useState<SettleUpPrefill | null>(null);
+  const [detailSettlement, setDetailSettlement] = useState<SettlementView | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
+
+  /**
+   * Invite links never join silently: show who invited you, the group and any
+   * guest balances you would take over, then join only after you confirm.
+   */
+  const handleInviteLink = useCallback(async (token: string) => {
+    try {
+      const preview = await groupsApi.previewInviteToken(token);
+      if (preview.group && preview.alreadyMember) {
+        toast.info(`You're already in "${preview.group.name}".`, 'Already a member');
+        setSelectedGroupId(preview.group.id);
+        return;
+      }
+      if (preview.state !== 'VALID' || !preview.group) {
+        const reason: Record<string, string> = {
+          EXPIRED: 'This invite link has expired. Ask for a new one.',
+          USED_UP: 'This invite link has been used the maximum number of times.',
+          NOT_PENDING: 'This invite is no longer active.',
+          NOT_FOR_YOU: 'This invite was sent to someone else.',
+        };
+        toast.error(reason[preview.state] ?? 'This invite link is not valid.', 'Invite unavailable');
+        return;
+      }
+      const g = preview.group;
+      const lines = [
+        `${preview.inviterName ?? 'Someone'} invited you to "${g.name}" (${g.memberCount} ${
+          g.memberCount === 1 ? 'member' : 'members'
+        }, ${g.currency}).`,
+      ];
+      if (preview.claimsGuest) {
+        const owed = preview.claimsGuest.balances
+          .filter((b) => b.netMinor !== '0')
+          .map((b) => {
+            const n = BigInt(b.netMinor);
+            const amt = formatPaise((n < 0n ? -n : n).toString(), {
+              currencySymbol: getCurrencySymbol(b.currency),
+            });
+            return n < 0n ? `you owe ${amt}` : `you are owed ${amt}`;
+          });
+        lines.push(
+          `You'll take over the guest "${preview.claimsGuest.displayName}"${
+            owed.length ? ` and their balance (${owed.join(', ')})` : ''
+          }.`,
+        );
+      }
+      const ok = await alert.confirm({
+        title: `Join ${g.name}?`,
+        message: lines.join('\n\n'),
+        confirmText: 'Join group',
+        cancelText: 'Not now',
+      });
+      if (!ok) return;
+      const { groupId } = await groupsApi.redeemInviteToken(token);
+      invalidateAllGroupsFinancialViews(groupId);
+      toast.success(`Joined "${g.name}"!`, 'Welcome');
+      setSelectedGroupId(groupId);
+    } catch (err: any) {
+      const { title, message } = describeApiError(err, 'open group invite');
+      toast.error(message, title);
+    }
+  }, []);
+
+  // Handle incoming deep links
+  useEffect(() => {
+    if (!deepLinkRequest) return;
+    if (deepLinkRequest.kind === 'group') {
+      setSelectedGroupId(deepLinkRequest.id);
+    } else if (deepLinkRequest.kind === 'sharedExpense') {
+      setDetailExpenseId(deepLinkRequest.id);
+    } else if (deepLinkRequest.kind === 'userProfile') {
+      socialApi
+        .getUserByUsername(deepLinkRequest.id)
+        .then((u) => setProfileUserId(u.id))
+        .catch(() => {});
+    } else if (deepLinkRequest.kind === 'groupInvite') {
+      handleInviteLink(deepLinkRequest.id);
+    } else if (deepLinkRequest.kind === 'invitations') {
+      setInvitationsOpen(true);
+    } else if (deepLinkRequest.kind === 'friendRequests') {
+      setRequestsOpen(true);
+    }
+  }, [deepLinkRequest, handleInviteLink]);
+
+  // Android BackHandler support for top-most nested modal
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (detailSettlement) { setDetailSettlement(null); return true; }
+      if (settleModalOpen) { setSettleModalOpen(false); return true; }
+      if (expenseModalOpen) { setExpenseModalOpen(false); return true; }
+      if (detailExpenseId) { setDetailExpenseId(null); return true; }
+      if (addMembersGroupId) { setAddMembersGroupId(null); return true; }
+      if (membersGroup) { setMembersGroup(null); return true; }
+      if (settingsGroup) { setSettingsGroup(null); return true; }
+      if (editingGroup) { setEditingGroup(null); return true; }
+      if (balancesGroup) { setBalancesGroup(null); return true; }
+      if (insightsGroup) { setInsightsGroup(null); return true; }
+      if (profileUserId) { setProfileUserId(null); return true; }
+      if (friendDetailUserId) { setFriendDetailUserId(null); return true; }
+      if (privacyOpen) { setPrivacyOpen(false); return true; }
+      if (requestsOpen) { setRequestsOpen(false); return true; }
+      if (qrScannerOpen) { setQrScannerOpen(false); return true; }
+      if (discoverOpen) { setDiscoverOpen(false); return true; }
+      if (friendsOpen) { setFriendsOpen(false); return true; }
+      if (invitationsOpen) { setInvitationsOpen(false); return true; }
+      if (archivedOpen) { setArchivedOpen(false); return true; }
+      if (overallBalancesOpen) { setOverallBalancesOpen(false); return true; }
+      if (activityOpen) { setActivityOpen(false); return true; }
+      if (createGroupOpen) { setCreateGroupOpen(false); return true; }
+      if (selectedGroupId) { setSelectedGroupId(null); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    detailSettlement,
+    settleModalOpen,
+    expenseModalOpen,
+    detailExpenseId,
+    addMembersGroupId,
+    membersGroup,
+    settingsGroup,
+    editingGroup,
+    balancesGroup,
+    insightsGroup,
+    profileUserId,
+    friendDetailUserId,
+    privacyOpen,
+    requestsOpen,
+    qrScannerOpen,
+    discoverOpen,
+    friendsOpen,
+    invitationsOpen,
+    archivedOpen,
+    overallBalancesOpen,
+    activityOpen,
+    createGroupOpen,
+    selectedGroupId,
+  ]);
+
+  // Scroll-hide bottom nav behavior matching other tabs
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastOffsetY = useRef(0);
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showBottomNav = useCallback(() => {
     if (scrollIdleTimer.current) clearTimeout(scrollIdleTimer.current);
@@ -59,112 +412,83 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     showBottomNav();
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    refreshTimerRef.current = setTimeout(() => {
-      setRefreshing(false);
-      toast.info('Groups updated with latest mock data.', 'Refreshed');
-    }, 450);
-  }, [showBottomNav]);
+    await Promise.all([
+      refetchGroups(),
+      refetchOverall(),
+      refetchPeople(),
+      refetchRequests(),
+      refetchInvites(),
+    ]);
+    setRefreshing(false);
+  }, [
+    showBottomNav,
+    refetchGroups,
+    refetchOverall,
+    refetchPeople,
+    refetchRequests,
+    refetchInvites,
+  ]);
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset } = event.nativeEvent;
     const currentY = contentOffset.y;
     const diff = currentY - lastOffsetY.current;
-
     if (currentY <= 20) {
       showBottomNav();
       lastOffsetY.current = currentY;
       return;
     }
-
     if (diff < -6) {
       showBottomNav();
     } else if (diff > 8 && currentY > 50) {
       onScrollingChange?.(true);
       if (scrollIdleTimer.current) clearTimeout(scrollIdleTimer.current);
-      scrollIdleTimer.current = setTimeout(() => {
-        onScrollingChange?.(false);
-      }, 350);
+      scrollIdleTimer.current = setTimeout(() => onScrollingChange?.(false), 350);
     }
-
     lastOffsetY.current = currentY;
   };
 
-  const handleCreateGroup = () => {
-    const trimmed = newGroupName.trim();
-    if (!trimmed) {
-      toast.error('Please enter a group name.', 'Missing Name');
-      return;
-    }
+  const groups = groupsData?.groups ?? [];
+  const overall = overallData ?? groupsData?.overallSummary;
+  // Per-person totals: "you need to pay" is what you owe people after netting
+  // each person's groups and direct balance, matching the People list.
+  const currencySummaries =
+    peopleData && (peopleData.totalsByCurrency.length > 0 || (overall?.byCurrency ?? []).length === 0)
+      ? peopleData.totalsByCurrency
+      : (overall?.byCurrency ?? []);
+  const pendingRequestsCount = requestsData?.incoming?.length ?? 0;
+  const pendingInvitesCount = invitesData?.incoming?.length ?? 0;
 
-    const newGroup: MockGroupItem = {
-      id: `grp_${Date.now()}`,
-      name: trimmed,
-      currency: 'INR',
-      membersCount: 1,
-      totalSpent: 0,
-      userBalance: { status: 'settled', amount: 0 },
-      members: [
-        { id: 'm1', name: 'Vansh Mehta (You)', email: 'vansh@example.com', isCurrentUser: true },
-      ],
-      expenses: [],
-      balances: [],
-      settlements: [],
-    };
+  const handleSelectGroup = useCallback((groupId: string) => {
+    setSelectedGroupId(groupId);
+  }, []);
 
-    setGroups((prev) => [newGroup, ...prev]);
-    setCreateModalVisible(false);
-    setNewGroupName('');
-    toast.success(`Group "${trimmed}" created!`, 'Group Created');
+  const handleLongPressGroup = useCallback((grp: GroupSummaryView) => {
+    setActionMenuGroup(grp);
+  }, []);
+
+  const handleCloseGroupDetail = useCallback(() => {
+    setSelectedGroupId(null);
+  }, []);
+
+  const handleOpenFriend = useCallback((id: string) => {
+    setFriendDetailUserId(id);
+  }, []);
+
+  const openAddExpense = (
+    group?: GroupDetailView | null,
+    friend?: { userId: string; displayName: string } | null,
+  ) => {
+    setEditingExpense(null);
+    setIsDuplicateExpense(false);
+    setExpenseDefaultGroup(group ?? null);
+    setExpenseDefaultFriend(friend ?? null);
+    setExpenseModalOpen(true);
   };
 
-  const handleAddGroupExpense = () => {
-    const amt = parseFloat(groupExpenseAmount);
-    if (isNaN(amt) || amt <= 0 || !groupExpenseDesc.trim()) {
-      toast.error('Please enter a valid description and amount.', 'Invalid Expense');
-      return;
-    }
-
-    if (selectedGroup) {
-      const newExp = {
-        id: `ge_${Date.now()}`,
-        title: groupExpenseDesc.trim(),
-        amount: amt,
-        paidBy: 'You',
-        dateStr: 'Today',
-      };
-      const updated: MockGroupItem = {
-        ...selectedGroup,
-        totalSpent: selectedGroup.totalSpent + amt,
-        expenses: [newExp, ...selectedGroup.expenses],
-      };
-      setSelectedGroup(updated);
-      setGroups((prev) =>
-        prev.map((g) => (g.id === updated.id ? updated : g)),
-      );
-    }
-
-    toast.success(
-      `Added ₹${amt} for ${groupExpenseDesc}. Split equally among members.`,
-      'Expense Logged',
-    );
-    setAddExpenseModalVisible(false);
-    setGroupExpenseDesc('');
-    setGroupExpenseAmount('');
-  };
-
-  const handleSettleUp = async (personName: string, amt: number) => {
-    const confirmed = await alert.confirm({
-      title: 'Settle Balance',
-      message: `Record a payment of ₹${amt} to ${personName} and mark this balance as settled?`,
-      confirmText: 'Settle Balance',
-      cancelText: 'Cancel',
-      type: 'info',
-      icon: 'Check',
-    });
-    if (!confirmed) return;
-    setPendingSettlements((prev) => prev.filter((p) => p.personName !== personName));
-    toast.success(`Settled ₹${amt} with ${personName}!`, 'Settled Up');
+  const openSettleUp = (prefill?: SettleUpPrefill | null) => {
+    setSettlePrefill(prefill ?? null);
+    setSettleModalOpen(true);
   };
 
   return (
@@ -174,1070 +498,860 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
         contentContainerStyle={styles.scrollContent}
         onScroll={handleScroll}
         scrollEventThrottle={16}
-        nestedScrollEnabled={true}
+        keyboardShouldPersistTaps="handled"
+        removeClippedSubviews={true}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            colors={[colors.heroGradientStart, colors.bluePrimary]}
-            tintColor={colors.bluePrimary}
+            colors={[c.heroGradientStart, c.accent]}
+            tintColor={c.accent}
           />
         }
       >
-        {/* ======================================================== */}
-        {/* 1. TOP HEADER & NEW GROUP ACTION                         */}
-        {/* ======================================================== */}
+        {/* 1. Header */}
         <View style={styles.header}>
           <View>
-            <Text style={styles.headerCaption}>SHARED EXPENSES</Text>
+            <Text style={styles.headerCaption}>COLLABORATIVE</Text>
             <Text style={styles.headerTitle}>Groups</Text>
           </View>
-
           <TouchableOpacity
             style={styles.newGroupBtn}
             activeOpacity={0.85}
-            onPress={() => setCreateModalVisible(true)}
+            onPress={() => setCreateGroupOpen(true)}
           >
-            <AppIcon name="Plus" size={16} color="#FFFFFF" strokeWidth={2.5} />
+            <AppIcon name="Plus" size={16} color={c.onAccent} />
             <Text style={styles.newGroupBtnText}>New Group</Text>
           </TouchableOpacity>
         </View>
 
-        {/* ======================================================== */}
-        {/* 2. OVERALL BALANCE SUMMARY (YOU OWE / YOU ARE OWED)      */}
-        {/* ======================================================== */}
-        <View style={styles.balanceSummaryCard}>
-          <View style={styles.balanceCol}>
-            <Text style={styles.balanceLabel}>You are owed</Text>
-            <Text style={[styles.balanceValue, { color: '#16A34A' }]}>
-              +₹{mockGroupsSummary.youAreOwed.toLocaleString('en-IN')}
-            </Text>
-            <Text style={styles.balanceSub}>Across 2 groups</Text>
+        {/* 2. Overall Balance Hero Card */}
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={() => setOverallBalancesOpen(true)}
+          style={styles.heroCard}
+        >
+          <View style={styles.accentCircleOuter}>
+            <View style={styles.accentCircleInner} />
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={styles.heroLabel}>Overall Balance</Text>
+            <TouchableOpacity
+              onPress={() => setOverallBalancesOpen(true)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="View all balances"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 3,
+                backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                borderWidth: 1,
+                borderColor: 'rgba(255, 255, 255, 0.14)',
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 12,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '600', color: '#FFFFFF' }}>
+                View all
+              </Text>
+              <AppIcon name="ChevronRight" size={13} color="rgba(255, 255, 255, 0.85)" />
+            </TouchableOpacity>
           </View>
 
-          <View style={styles.balanceDivider} />
-
-          <View style={styles.balanceCol}>
-            <Text style={styles.balanceLabel}>You owe</Text>
-            <Text style={[styles.balanceValue, { color: '#EA580C' }]}>
-              -₹{mockGroupsSummary.youOwe.toLocaleString('en-IN')}
-            </Text>
-            <Text style={styles.balanceSub}>
-              {pendingSettlements.length > 0
-                ? `${pendingSettlements.length} pending settlement`
-                : 'All clear'}
-            </Text>
-          </View>
-        </View>
-
-        {/* ======================================================== */}
-        {/* 3. SETTLEMENT SUGGESTIONS CARDS                          */}
-        {/* ======================================================== */}
-        {pendingSettlements.length > 0 && (
-          <View style={styles.settlementSection}>
-            <Text style={styles.sectionTitle}>
-              Pending Settlements ({pendingSettlements.length})
-            </Text>
-
-            {pendingSettlements.map((item) => {
-              const isIncoming = item.type === 'incoming';
+          {currencySummaries.length === 0 ? (
+            <View style={{ marginTop: 8 }}>
+              <Text style={styles.heroAmount}>{formatPaise('0', { currencySymbol: '₹' })}</Text>
+              <Text style={styles.heroSubtext}>You are all settled up across groups & friends</Text>
+            </View>
+          ) : (
+            (() => {
+              const cur =
+                currencySummaries.find((x) => x.currency === 'INR') ?? currencySummaries[0];
+              const otherCurrenciesCount = currencySummaries.filter(
+                (x) => x.currency !== cur.currency,
+              ).length;
+              const sym = getCurrencySymbol(cur.currency);
+              const isZero = cur.netMinor === '0';
+              const isNegative = cur.netMinor.startsWith('-');
+              const statusLabel = isZero
+                ? 'All settled up'
+                : isNegative
+                  ? 'Overall, you need to pay'
+                  : "Overall, you'll get back";
               return (
-                <View key={item.id} style={styles.settlementCard}>
-                  <View
-                    style={[
-                      styles.settlementIconCircle,
-                      !isIncoming && { backgroundColor: '#FFEDD5' },
-                    ]}
-                  >
-                    <AppIcon
-                      name={isIncoming ? 'ArrowDownLeft' : 'ArrowUpRight'}
-                      size={16}
-                      color={isIncoming ? '#16A34A' : '#EA580C'}
-                    />
+                <View style={{ gap: 10, marginTop: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                    <Text style={styles.heroAmount}>
+                      {formatPaise(cur.netMinor, { currencySymbol: sym, showSign: true })}
+                    </Text>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: c.textLightMuted }}>
+                      {statusLabel}
+                    </Text>
                   </View>
-                  <View style={styles.settlementMain}>
-                    <Text style={styles.settlementTitle}>{item.title}</Text>
-                    <Text style={styles.settlementSub}>{item.subtitle}</Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View
+                      style={{
+                        flex: 1,
+                        backgroundColor: 'rgba(255, 255, 255, 0.09)',
+                        borderRadius: 12,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        gap: 2,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: c.textLightMuted }}>
+                        You'll get back
+                      </Text>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#4ADE80' }}>
+                        {formatPaise(cur.youAreOwedMinor, { currencySymbol: sym })}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flex: 1,
+                        backgroundColor: 'rgba(255, 255, 255, 0.09)',
+                        borderRadius: 12,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        gap: 2,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: c.textLightMuted }}>
+                        You need to pay
+                      </Text>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#FB7185' }}>
+                        {formatPaise(cur.youOweMinor, { currencySymbol: sym })}
+                      </Text>
+                    </View>
                   </View>
-                  {isIncoming ? (
-                    <TouchableOpacity
-                      style={styles.remindBtn}
-                      activeOpacity={0.8}
-                      onPress={() =>
-                        toast.info(
-                          `WhatsApp settlement reminder sent to ${item.personName}.`,
-                          'Reminder Sent',
-                        )
-                      }
-                    >
-                      <Text style={styles.remindBtnText}>Remind</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={styles.payBtn}
-                      activeOpacity={0.8}
-                      onPress={() => handleSettleUp(item.personName, item.amount)}
-                    >
-                      <Text style={styles.payBtnText}>Settle</Text>
-                    </TouchableOpacity>
-                  )}
+                  {otherCurrenciesCount > 0 ? (
+                    <Text style={{ fontSize: 11, color: c.textLightMuted }}>
+                      +{otherCurrenciesCount} other {otherCurrenciesCount === 1 ? 'currency' : 'currencies'} in View all
+                    </Text>
+                  ) : null}
                 </View>
               );
-            })}
-          </View>
-        )}
+            })()
+          )}
+        </TouchableOpacity>
 
-        {/* ======================================================== */}
-        {/* 4. ACTIVE GROUPS LIST                                    */}
-        {/* ======================================================== */}
-        <View style={styles.groupsSection}>
-          <Text style={styles.sectionTitle}>Your Groups ({groups.length})</Text>
-
-          {groups.map((group) => {
-            const memberCount = group.members?.length || group.membersCount || 1;
-            const expenseCount = group.expenses?.length || 0;
-            const isOwed = group.userBalance.status === 'owed';
-            const isOwes = group.userBalance.status === 'owes';
-
-            return (
-              <TouchableOpacity
-                key={group.id}
-                style={styles.groupCard}
-                activeOpacity={0.85}
-                onPress={() => {
-                  setSelectedGroup(group);
-                  setGroupDetailsTab('expenses');
-                }}
-              >
-                <View style={styles.groupCardTop}>
-                  <View style={styles.groupAvatarCircle}>
-                    <AppIcon name="Users" size={20} color={isDark ? '#F58A07' : colors.navyPrimary} />
-                  </View>
-
-                  <View style={styles.groupMain}>
-                    <Text style={styles.groupName}>{group.name}</Text>
-                    <Text style={styles.groupMeta}>
-                      {memberCount} members · {expenseCount} expenses
-                    </Text>
-                  </View>
-
-                  <AppIcon name="ChevronRight" size={18} color={isDark ? '#71717A' : '#94A3B8'} />
-                </View>
-
-                <View style={styles.groupCardDivider} />
-
-                <View style={styles.groupCardBottom}>
-                  <Text
-                    style={[
-                      styles.groupStatusText,
-                      isOwed && { color: '#16A34A' },
-                      isOwes && { color: '#EA580C' },
-                    ]}
-                  >
-                    {isOwed
-                      ? `You are owed ₹${group.userBalance.amount.toLocaleString('en-IN')}`
-                      : isOwes
-                        ? `You owe ₹${group.userBalance.amount.toLocaleString('en-IN')}`
-                        : 'All balances settled'}
+        {/* 3. Quick Actions Row */}
+        <ScrollView
+          horizontal
+          nestedScrollEnabled={true}
+          directionalLockEnabled={true}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
+          onTouchStart={() => onHorizontalScrollLock?.(true)}
+          onTouchEnd={() => onHorizontalScrollLock?.(false)}
+          onTouchCancel={() => onHorizontalScrollLock?.(false)}
+          onScrollBeginDrag={() => onHorizontalScrollLock?.(true)}
+          onScrollEndDrag={() => onHorizontalScrollLock?.(false)}
+          onMomentumScrollEnd={() => onHorizontalScrollLock?.(false)}
+        >
+          {[
+            {
+              label: 'Friends',
+              icon: 'Users' as const,
+              badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
+              onPress: () => setFriendsOpen(true),
+            },
+            {
+              label: 'Split Expense',
+              icon: 'Plus' as const,
+              onPress: () => openAddExpense(),
+            },
+            {
+              label: 'Archived',
+              icon: 'Archive' as const,
+              onPress: () => setArchivedOpen(true),
+            },
+          ].map((act) => (
+            <TouchableOpacity
+              key={act.label}
+              onPress={act.onPress}
+              activeOpacity={0.85}
+              style={styles.quickActionChip}
+            >
+              <AppIcon name={act.icon} size={15} color={c.accent} />
+              <Text style={styles.quickActionText}>{act.label}</Text>
+              {act.badge ? (
+                <View
+                  style={{
+                    minWidth: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    backgroundColor: c.accent,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    paddingHorizontal: 5,
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: c.onAccent }}>
+                    {act.badge > 9 ? '9+' : act.badge}
                   </Text>
-                  <Text style={styles.groupActionText}>View Details →</Text>
                 </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+              ) : null}
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
 
-        <View style={styles.bottomSpacer} />
+        {/* 4. Pending Group Invitations Banner */}
+        {pendingInvitesCount > 0 ? (
+          <TouchableOpacity
+            onPress={() => setInvitationsOpen(true)}
+            style={styles.bannerCard}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <AppIcon name="Mail" size={18} color={c.accent} />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>
+                {pendingInvitesCount} pending group{' '}
+                {pendingInvitesCount === 1 ? 'invitation' : 'invitations'}
+              </Text>
+            </View>
+            <AppIcon name="ChevronRight" size={18} color={c.textMuted} />
+          </TouchableOpacity>
+        ) : null}
+
+        {/* 5. People: one net balance per person across all groups */}
+        <PeopleBalancesSection
+          onOpenFriend={handleOpenFriend}
+          onHorizontalScrollLock={onHorizontalScrollLock}
+        />
+
+        {/* 6. Active Groups List */}
+        <View style={{ gap: 10 }}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Your Groups</Text>
+            <Text style={{ fontSize: 12, color: c.textMuted }}>{groups.length} active</Text>
+          </View>
+
+          {groupsLoading && groups.length === 0 ? (
+            <GroupsSkeletonList count={3} />
+          ) : groupsError ? (
+            <GroupsErrorState
+              message={groupsErrObj?.message || 'Could not load groups.'}
+              onRetry={() => refetchGroups()}
+            />
+          ) : groups.length === 0 ? (
+            <GroupsEmptyState
+              icon="Users"
+              title="No expense groups yet"
+              description="Create a group for trips, flatmates, couples, or events to split expenses effortlessly."
+              actionLabel="Create Your First Group"
+              onAction={() => setCreateGroupOpen(true)}
+            />
+          ) : (
+            groups.map((grp) => (
+              <GroupCardItem
+                key={grp.id}
+                grp={grp}
+                c={c}
+                isDark={isDark}
+                cardStyle={styles.groupCard}
+                onPress={handleSelectGroup}
+                onLongPress={handleLongPressGroup}
+              />
+            ))
+          )}
+        </View>
       </ScrollView>
 
-      {/* ======================================================== */}
-      {/* MODAL 1: CREATE NEW GROUP                                */}
-      {/* ======================================================== */}
-      <Modal
-        visible={createModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setCreateModalVisible(false)}
+      {/* ==================== NESTED NAVIGATION MODALS (Lazy-Mounted) ==================== */}
+
+      {/* Keep GroupDetailModal mounted so BottomSheetModal plays its closing animation smoothly */}
+      <GroupDetailModal
+        visible={
+          Boolean(selectedGroupId) &&
+          !expenseModalOpen &&
+          !detailExpenseId &&
+          !settingsGroup &&
+          !editingGroup &&
+          !membersGroup &&
+          !addMembersGroupId &&
+          !balancesGroup &&
+          !insightsGroup &&
+          !settleModalOpen
+        }
+        groupId={selectedGroupId}
+        onClose={handleCloseGroupDetail}
+        onAddExpense={(grp) => openAddExpense(grp, null)}
+        onOpenExpense={(expId) => setDetailExpenseId(expId)}
+        onOpenBalances={(grp) => setBalancesGroup(grp)}
+        onSettleUp={(prefill) => openSettleUp(prefill)}
+        onOpenMembers={(grp) => setMembersGroup(grp)}
+        onOpenSettings={(grp) => setSettingsGroup(grp)}
+        onOpenInsights={(grp) => setInsightsGroup(grp)}
+      />
+
+      {createGroupOpen ? (
+        <CreateGroupModal
+          visible={true}
+          onClose={() => setCreateGroupOpen(false)}
+          onCreated={(grp) => setSelectedGroupId(grp.id)}
+        />
+      ) : null}
+
+      {editingGroup ? (
+        <EditGroupModal
+          visible={true}
+          group={editingGroup}
+          onClose={() => setEditingGroup(null)}
+        />
+      ) : null}
+
+      {settingsGroup ? (
+        <GroupSettingsModal
+          visible={true}
+          group={settingsGroup}
+          onClose={() => setSettingsGroup(null)}
+          onEditGroup={() => setEditingGroup(settingsGroup)}
+          onOpenMembers={() => setMembersGroup(settingsGroup)}
+          onGroupExited={() => setSelectedGroupId(null)}
+        />
+      ) : null}
+
+      {membersGroup ? (
+        <GroupMembersModal
+          visible={true}
+          group={membersGroup}
+          currentUserId={user?.id ?? ''}
+          onClose={() => setMembersGroup(null)}
+          onOpenAddMembers={() => {
+            if (membersGroup) setAddMembersGroupId(membersGroup.id);
+          }}
+        />
+      ) : null}
+
+      {addMembersGroupId ? (
+        <AddMembersModal
+          visible={true}
+          groupId={addMembersGroupId}
+          existingUserIds={
+            membersGroup?.members.map((m) => m.userId).filter((x): x is string => Boolean(x)) ?? []
+          }
+          onClose={() => setAddMembersGroupId(null)}
+        />
+      ) : null}
+
+      {invitationsOpen ? (
+        <InvitationsModal
+          visible={true}
+          onClose={() => setInvitationsOpen(false)}
+          onAcceptedGroup={(gid) => setSelectedGroupId(gid)}
+        />
+      ) : null}
+
+      {archivedOpen ? (
+        <ArchivedGroupsModal
+          visible={true}
+          onClose={() => setArchivedOpen(false)}
+          onSelectGroup={(gid) => setSelectedGroupId(gid)}
+        />
+      ) : null}
+
+      {friendsOpen ? (
+        <FriendsAndConnectionsModal
+          visible={!friendDetailUserId && !discoverOpen && !qrScannerOpen && !requestsOpen && !profileUserId}
+          onClose={() => setFriendsOpen(false)}
+          onOpenDiscover={() => setDiscoverOpen(true)}
+          onOpenQrScanner={() => setQrScannerOpen(true)}
+          onOpenRequests={() => setRequestsOpen(true)}
+          onSelectFriend={(uid) => setFriendDetailUserId(uid)}
+        />
+      ) : null}
+
+      {discoverOpen ? (
+        <DiscoverPeopleModal
+          visible={!profileUserId}
+          onClose={() => setDiscoverOpen(false)}
+          onOpenUserProfile={(uid) => setProfileUserId(uid)}
+        />
+      ) : null}
+
+      {qrScannerOpen ? (
+        <QrScannerModal
+          visible={!profileUserId}
+          onClose={() => setQrScannerOpen(false)}
+          onOpenUserProfile={(uid) => setProfileUserId(uid)}
+        />
+      ) : null}
+
+      {requestsOpen ? (
+        <ConnectionRequestsModal
+          visible={!profileUserId}
+          onClose={() => setRequestsOpen(false)}
+          onOpenUserProfile={(uid) => setProfileUserId(uid)}
+        />
+      ) : null}
+
+      {profileUserId ? (
+        <UserProfileModal
+          visible={true}
+          userId={profileUserId}
+          onClose={() => setProfileUserId(null)}
+          onOpenFriendDetail={(uid) => {
+            setProfileUserId(null);
+            setFriendDetailUserId(uid);
+          }}
+        />
+      ) : null}
+
+      {privacyOpen ? (
+        <PrivacyAndSocialSettingsModal
+          visible={true}
+          onClose={() => setPrivacyOpen(false)}
+        />
+      ) : null}
+
+      {friendDetailUserId ? (
+        <FriendDetailModal
+          visible={
+            !profileUserId &&
+            !expenseModalOpen &&
+            !settleModalOpen &&
+            !detailExpenseId &&
+            !detailSettlement &&
+            !selectedGroupId
+          }
+          userId={friendDetailUserId}
+          onClose={() => setFriendDetailUserId(null)}
+          onAddDirectExpense={(friend) => openAddExpense(null, friend)}
+          onSettleUp={(prefill) => openSettleUp(prefill)}
+          onOpenExpense={(expId) => setDetailExpenseId(expId)}
+          onOpenGroup={(gid) => setSelectedGroupId(gid)}
+          onOpenSettlement={(st) => setDetailSettlement(st)}
+          onOpenProfile={(uid) => setProfileUserId(uid)}
+        />
+      ) : null}
+
+      {expenseModalOpen ? (
+        <SharedExpenseModal
+          visible={true}
+          onClose={() => setExpenseModalOpen(false)}
+          defaultGroup={expenseDefaultGroup}
+          defaultDirectFriend={expenseDefaultFriend}
+          editingExpense={editingExpense}
+          isDuplicate={isDuplicateExpense}
+        />
+      ) : null}
+
+      {detailExpenseId ? (
+        <ExpenseDetailModal
+          visible={true}
+          expenseId={detailExpenseId}
+          onClose={() => setDetailExpenseId(null)}
+          onEdit={(exp) => {
+            setEditingExpense(exp);
+            setIsDuplicateExpense(false);
+            setExpenseModalOpen(true);
+          }}
+          onDuplicate={(exp) => {
+            setEditingExpense(exp);
+            setIsDuplicateExpense(true);
+            setExpenseModalOpen(true);
+          }}
+        />
+      ) : null}
+
+      {overallBalancesOpen ? (
+        <OverallBalancesModal
+          visible={true}
+          onClose={() => setOverallBalancesOpen(false)}
+          onSelectFriend={(uid) => setFriendDetailUserId(uid)}
+          onSettleUp={(prefill) =>
+            openSettleUp({
+              toUserId: prefill?.friendUserId,
+              amountMinor: prefill?.amountMinor,
+              currency: prefill?.currency,
+            })
+          }
+        />
+      ) : null}
+
+      {balancesGroup ? (
+        <GroupBalancesModal
+          visible={true}
+          group={balancesGroup}
+          onClose={() => setBalancesGroup(null)}
+          onSettleDebt={(params) =>
+            openSettleUp({
+              groupId: balancesGroup?.id,
+              ...params,
+            })
+          }
+        />
+      ) : null}
+
+      {settleModalOpen ? (
+        <SettleUpModal
+          visible={true}
+          onClose={() => setSettleModalOpen(false)}
+          prefill={settlePrefill}
+        />
+      ) : null}
+
+      {detailSettlement ? (
+        <SettlementDetailModal
+          visible={true}
+          settlement={detailSettlement}
+          onClose={() => setDetailSettlement(null)}
+        />
+      ) : null}
+
+      {activityOpen ? (
+        <GroupsActivityModal
+          visible={true}
+          onClose={() => setActivityOpen(false)}
+          onOpenGroup={(gid) => setSelectedGroupId(gid)}
+          onOpenExpense={(expId) => setDetailExpenseId(expId)}
+          onOpenRequests={() => setRequestsOpen(true)}
+        />
+      ) : null}
+
+      {insightsGroup ? (
+        <GroupInsightsModal
+          visible={true}
+          groupId={insightsGroup.id}
+          groupName={insightsGroup.name}
+          currency={insightsGroup.currency}
+          onClose={() => setInsightsGroup(null)}
+        />
+      ) : null}
+
+      <BottomSheetModal
+        visible={Boolean(actionMenuGroup)}
+        onClose={() => {
+          if (!groupActionBusy) setActionMenuGroup(null);
+        }}
+        height="auto"
+        maxHeight="55%"
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Create New Group</Text>
-              <TouchableOpacity onPress={() => setCreateModalVisible(false)}>
-                <AppIcon name="X" size={20} color={isDark ? '#A1A1AA' : '#64748B'} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.modalBody}>
-              <Text style={styles.inputLabel}>Group Name</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. Manali Roadtrip 🏔️, Flat 402 🏠"
-                placeholderTextColor="#94A3B8"
-                value={newGroupName}
-                onChangeText={setNewGroupName}
-                autoFocus
-              />
-
-              <TouchableOpacity
-                style={styles.modalActionBtn}
-                activeOpacity={0.85}
-                onPress={handleCreateGroup}
-              >
-                <Text style={styles.modalActionBtnText}>Create Group</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ======================================================== */}
-      {/* MODAL 2: GROUP DETAILS & SPLITS                          */}
-      {/* ======================================================== */}
-      {selectedGroup && (
-        <Modal
-          visible={Boolean(selectedGroup)}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setSelectedGroup(null)}
-        >
-          <View style={styles.modalOverlay}>
-            <View style={[styles.modalSheet, { maxHeight: '88%' }]}>
-              <View style={styles.modalHeader}>
-                <View>
-                  <Text style={styles.modalTitle}>{selectedGroup.name}</Text>
-                  <Text style={styles.groupDetailsSub}>
-                    {selectedGroup.members.length} members · Collaborative split
-                  </Text>
+        {actionMenuGroup ? (
+          <View style={{ padding: 20, gap: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 6 }}>
+              {actionMenuGroup.imageUrl ? (
+                <Image
+                  source={{ uri: actionMenuGroup.imageUrl }}
+                  style={{ width: 42, height: 42, borderRadius: 12 }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <AppIcon
+                    name={GROUP_CATEGORY_META[actionMenuGroup.category]?.icon ?? 'Users'}
+                    size={18}
+                    color={c.accent}
+                  />
                 </View>
-                <TouchableOpacity onPress={() => setSelectedGroup(null)}>
-                  <AppIcon name="X" size={20} color={isDark ? '#A1A1AA' : '#64748B'} />
-                </TouchableOpacity>
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: c.textPrimary }} numberOfLines={1}>
+                  {actionMenuGroup.name}
+                </Text>
+                <Text style={{ fontSize: 12, color: c.textMuted }}>
+                  {actionMenuGroup.memberCount}{' '}
+                  {actionMenuGroup.memberCount === 1 ? 'member' : 'members'}
+                </Text>
               </View>
-
-              {/* Detail Tabs */}
-              <View style={styles.tabBarRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.tabBarBtn,
-                    groupDetailsTab === 'expenses' && styles.tabBarBtnActive,
-                  ]}
-                  onPress={() => setGroupDetailsTab('expenses')}
-                >
-                  <Text
-                    style={[
-                      styles.tabBarBtnText,
-                      groupDetailsTab === 'expenses' && styles.tabBarBtnTextActive,
-                    ]}
-                  >
-                    Expenses ({selectedGroup.expenses.length})
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.tabBarBtn,
-                    groupDetailsTab === 'balances' && styles.tabBarBtnActive,
-                  ]}
-                  onPress={() => setGroupDetailsTab('balances')}
-                >
-                  <Text
-                    style={[
-                      styles.tabBarBtnText,
-                      groupDetailsTab === 'balances' && styles.tabBarBtnTextActive,
-                    ]}
-                  >
-                    Balances
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.tabBarBtn,
-                    groupDetailsTab === 'members' && styles.tabBarBtnActive,
-                  ]}
-                  onPress={() => setGroupDetailsTab('members')}
-                >
-                  <Text
-                    style={[
-                      styles.tabBarBtnText,
-                      groupDetailsTab === 'members' && styles.tabBarBtnTextActive,
-                    ]}
-                  >
-                    Members ({selectedGroup.members.length})
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView contentContainerStyle={styles.detailsScroll}>
-                {/* Group KPI Bar */}
-                <View style={styles.groupKpiBar}>
-                  <View style={styles.groupKpiItem}>
-                    <Text style={styles.groupKpiLabel}>Total Spent</Text>
-                    <Text style={styles.groupKpiValue}>
-                      ₹{selectedGroup.totalSpent.toLocaleString('en-IN')}
-                    </Text>
-                  </View>
-                  <View style={styles.groupKpiItem}>
-                    <Text style={styles.groupKpiLabel}>Your Share</Text>
-                    <Text style={styles.groupKpiValue}>
-                      ₹
-                      {Math.round(
-                        selectedGroup.totalSpent /
-                          Math.max(1, selectedGroup.members.length),
-                      ).toLocaleString('en-IN')}
-                    </Text>
-                  </View>
-                  <View style={styles.groupKpiItem}>
-                    <Text style={styles.groupKpiLabel}>Your Balance</Text>
-                    <Text
-                      style={[
-                        styles.groupKpiValue,
-                        selectedGroup.userBalance.status === 'owed' && {
-                          color: '#16A34A',
-                        },
-                        selectedGroup.userBalance.status === 'owes' && {
-                          color: '#EA580C',
-                        },
-                      ]}
-                    >
-                      {selectedGroup.userBalance.status === 'owed'
-                        ? `+₹${selectedGroup.userBalance.amount.toLocaleString('en-IN')}`
-                        : selectedGroup.userBalance.status === 'owes'
-                          ? `-₹${selectedGroup.userBalance.amount.toLocaleString('en-IN')}`
-                          : 'Settled'}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Settle Up Action Banner if applicable */}
-                {selectedGroup.settlements.length > 0 && (
-                  <View style={styles.actionBanner}>
-                    <Text style={styles.actionBannerText}>
-                      {selectedGroup.settlements[0].from} owes{' '}
-                      {selectedGroup.settlements[0].to} ₹
-                      {selectedGroup.settlements[0].amount}
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.bannerBtn}
-                      onPress={() =>
-                        toast.success(
-                          `Recorded payment of ₹${selectedGroup.settlements[0].amount} (Demo).`,
-                          'Settled',
-                        )
-                      }
-                    >
-                      <Text style={styles.bannerBtnText}>Mark Paid</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {/* TAB 1: EXPENSES */}
-                {groupDetailsTab === 'expenses' && (
-                  <View>
-                    <Text style={styles.sectionTitle}>
-                      Group Expenses ({selectedGroup.expenses.length})
-                    </Text>
-                    {selectedGroup.expenses.length === 0 ? (
-                      <View style={styles.emptyStateBox}>
-                        <Text style={styles.emptyStateText}>
-                          No expenses logged yet in this group.
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={styles.expenseFeed}>
-                        {selectedGroup.expenses.map((exp) => (
-                          <View key={exp.id} style={styles.expenseItemRow}>
-                            <View style={styles.expenseDot} />
-                            <View style={styles.expenseMain}>
-                              <Text style={styles.expenseItemTitle}>
-                                {exp.title}
-                              </Text>
-                              <Text style={styles.expenseItemPayer}>
-                                Paid by {exp.paidBy} · {exp.dateStr}
-                              </Text>
-                            </View>
-                            <Text style={styles.expenseItemAmount}>
-                              ₹{exp.amount.toLocaleString('en-IN')}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
-
-                    <TouchableOpacity
-                      style={styles.addGroupExpenseBtn}
-                      activeOpacity={0.85}
-                      onPress={() => setAddExpenseModalVisible(true)}
-                    >
-                      <AppIcon
-                        name="Plus"
-                        size={16}
-                        color="#FFFFFF"
-                        strokeWidth={2.5}
-                      />
-                      <Text style={styles.addGroupExpenseBtnText}>
-                        Add Group Expense
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {/* TAB 2: BALANCES & SETTLEMENTS */}
-                {groupDetailsTab === 'balances' && (
-                  <View>
-                    <Text style={styles.sectionTitle}>Member Balances</Text>
-                    <View style={styles.expenseFeed}>
-                      {selectedGroup.balances.map((b, idx) => (
-                        <View key={idx} style={styles.expenseItemRow}>
-                          <View
-                            style={[
-                              styles.expenseDot,
-                              b.type === 'owed' && { backgroundColor: '#16A34A' },
-                              b.type === 'owes' && { backgroundColor: '#EA580C' },
-                            ]}
-                          />
-                          <View style={styles.expenseMain}>
-                            <Text style={styles.expenseItemTitle}>
-                              {b.memberName}
-                            </Text>
-                            <Text style={styles.expenseItemPayer}>
-                              {b.type === 'owed'
-                                ? 'Gets back'
-                                : b.type === 'owes'
-                                  ? 'Owes group'
-                                  : 'All settled'}
-                            </Text>
-                          </View>
-                          <Text
-                            style={[
-                              styles.expenseItemAmount,
-                              b.type === 'owed' && { color: '#16A34A' },
-                              b.type === 'owes' && { color: '#EA580C' },
-                            ]}
-                          >
-                            {b.amount === 0
-                              ? '₹0'
-                              : `${b.type === 'owed' ? '+' : '-'}₹${b.amount.toLocaleString('en-IN')}`}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-
-                    <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
-                      Suggested Settlements
-                    </Text>
-                    {selectedGroup.settlements.length === 0 ? (
-                      <View style={styles.emptyStateBox}>
-                        <Text style={styles.emptyStateText}>
-                          No pending settlements in this group!
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={styles.expenseFeed}>
-                        {selectedGroup.settlements.map((s, idx) => (
-                          <View key={idx} style={styles.expenseItemRow}>
-                            <View style={styles.settlementIconSmall}>
-                              <AppIcon
-                                name="ArrowRight"
-                                size={14}
-                                color={colors.bluePrimary}
-                              />
-                            </View>
-                            <View style={styles.expenseMain}>
-                              <Text style={styles.expenseItemTitle}>
-                                {s.from} → {s.to}
-                              </Text>
-                              <Text style={styles.expenseItemPayer}>
-                                Direct balance settlement
-                              </Text>
-                            </View>
-                            <Text
-                              style={[
-                                styles.expenseItemAmount,
-                                { color: colors.navyPrimary },
-                              ]}
-                            >
-                              ₹{s.amount.toLocaleString('en-IN')}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                {/* TAB 3: MEMBERS */}
-                {groupDetailsTab === 'members' && (
-                  <View>
-                    <Text style={styles.sectionTitle}>
-                      Group Members ({selectedGroup.members.length})
-                    </Text>
-                    <View style={styles.expenseFeed}>
-                      {selectedGroup.members.map((m) => (
-                        <View key={m.id} style={styles.expenseItemRow}>
-                          <View style={styles.memberAvatarCircle}>
-                            <Text style={styles.memberAvatarInitial}>
-                              {m.name.charAt(0).toUpperCase()}
-                            </Text>
-                          </View>
-                          <View style={styles.expenseMain}>
-                            <Text style={styles.expenseItemTitle}>{m.name}</Text>
-                            <Text style={styles.expenseItemPayer}>{m.email}</Text>
-                          </View>
-                          {m.isCurrentUser && (
-                            <View style={styles.youBadge}>
-                              <Text style={styles.youBadgeText}>You</Text>
-                            </View>
-                          )}
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                )}
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
-      )}
-
-      {/* ======================================================== */}
-      {/* MODAL 3: ADD GROUP EXPENSE                               */}
-      {/* ======================================================== */}
-      <Modal
-        visible={addExpenseModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setAddExpenseModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Group Expense</Text>
-              <TouchableOpacity
-                onPress={() => setAddExpenseModalVisible(false)}
-              >
-                <AppIcon name="X" size={20} color={isDark ? '#A1A1AA' : '#64748B'} />
-              </TouchableOpacity>
             </View>
 
-            <View style={styles.modalBody}>
-              <Text style={styles.inputLabel}>Expense Description</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. Dinner, Fuel, Airbnb"
-                placeholderTextColor="#94A3B8"
-                value={groupExpenseDesc}
-                onChangeText={setGroupExpenseDesc}
-              />
-
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
-                Amount (₹)
+            <TouchableOpacity
+              disabled={groupActionBusy}
+              onPress={async () => {
+                const target = actionMenuGroup;
+                setGroupActionBusy(true);
+                try {
+                  if (target.isArchived) {
+                    await groupsApi.restoreGroup(target.id);
+                    toast.success(`"${target.name}" restored.`, 'Restored');
+                  } else {
+                    await groupsApi.archiveGroup(target.id);
+                    toast.success(`"${target.name}" archived.`, 'Archived');
+                  }
+                  invalidateAllGroupsFinancialViews(target.id);
+                  setActionMenuGroup(null);
+                } catch (err: any) {
+                  const { title, message } = describeApiError(err, 'update group');
+                  toast.error(message, title);
+                } finally {
+                  setGroupActionBusy(false);
+                }
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                paddingVertical: 13,
+                paddingHorizontal: 14,
+                borderRadius: 12,
+                backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
+              }}
+            >
+              <AppIcon name="Archive" size={18} color={c.textPrimary} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: c.textPrimary }}>
+                {actionMenuGroup.isArchived ? 'Restore Group' : 'Archive Group'}
               </Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="0"
-                placeholderTextColor="#94A3B8"
-                keyboardType="numeric"
-                value={groupExpenseAmount}
-                onChangeText={setGroupExpenseAmount}
-              />
+            </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.modalActionBtn}
-                activeOpacity={0.85}
-                onPress={handleAddGroupExpense}
-              >
-                <Text style={styles.modalActionBtnText}>Split Equally</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              disabled={groupActionBusy}
+              onPress={async () => {
+                const target = actionMenuGroup;
+                const ok = await alert.confirm({
+                  title: `Leave "${target.name}"?`,
+                  message:
+                    'You can only leave when your balance in this group is ₹0 and ownership is transferred if you are the Owner.',
+                  confirmText: 'Leave Group',
+                  cancelText: 'Cancel',
+                  type: 'danger',
+                });
+                if (!ok) return;
+                setGroupActionBusy(true);
+                try {
+                  await groupsApi.leaveGroup(target.id);
+                  invalidateAllGroupsFinancialViews(target.id);
+                  toast.info(`You left "${target.name}".`, 'Left Group');
+                  setActionMenuGroup(null);
+                } catch (err: any) {
+                  const { title, message } = describeApiError(err, 'leave group');
+                  toast.error(message, title);
+                } finally {
+                  setGroupActionBusy(false);
+                }
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                paddingVertical: 13,
+                paddingHorizontal: 14,
+                borderRadius: 12,
+                backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
+              }}
+            >
+              <AppIcon name="LogOut" size={18} color={c.negative} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: c.negative }}>
+                Leave Group
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              disabled={groupActionBusy}
+              onPress={async () => {
+                const target = actionMenuGroup;
+                const ok = await alert.confirm({
+                  title: `Delete "${target.name}"?`,
+                  message: 'Groups can only be deleted when all member balances are settled.',
+                  confirmText: 'Delete',
+                  cancelText: 'Cancel',
+                  type: 'danger',
+                });
+                if (!ok) return;
+                setGroupActionBusy(true);
+                try {
+                  await groupsApi.deleteGroup(target.id);
+                  invalidateAllGroupsFinancialViews(target.id);
+                  toast.success(`Deleted "${target.name}".`, 'Deleted');
+                  setActionMenuGroup(null);
+                } catch (err: any) {
+                  const { title, message } = describeApiError(err, 'delete group');
+                  toast.error(message, title);
+                } finally {
+                  setGroupActionBusy(false);
+                }
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                paddingVertical: 13,
+                paddingHorizontal: 14,
+                borderRadius: 12,
+                backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEE2E2',
+              }}
+            >
+              <AppIcon name="Trash2" size={18} color={c.negative} />
+              <Text style={{ fontSize: 15, fontWeight: '700', color: c.negative }}>
+                Delete Group
+              </Text>
+            </TouchableOpacity>
           </View>
-        </View>
-      </Modal>
+        ) : null}
+      </BottomSheetModal>
     </View>
   );
-};
+});
 
-const createStyles = (themeColors: typeof colors, isDark: boolean) =>
+const createStyles = (c: Palette, isDark: boolean) =>
   StyleSheet.create({
     screen: {
       flex: 1,
-      backgroundColor: isDark ? '#000000' : '#F2F3F7',
+      backgroundColor: isDark ? '#000000' : c.background,
     },
     scrollContent: {
-      paddingHorizontal: 20,
-      paddingTop: 12,
-      paddingBottom: 40,
+      paddingHorizontal: 16,
+      paddingTop: 10,
+      paddingBottom: 110,
+      gap: 16,
     },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 16,
     },
     headerCaption: {
       fontSize: 11,
       fontWeight: '700',
-      color: isDark ? '#A1A1AA' : colors.textSecondary,
-      letterSpacing: 1.1,
-      marginBottom: 3,
+      letterSpacing: 1,
+      color: c.textMuted,
     },
     headerTitle: {
       fontSize: 28,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.6,
+      fontWeight: '800',
+      color: c.textPrimary,
+    },
+    iconBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? c.midnightCard : c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    badgeDot: {
+      position: 'absolute',
+      top: -3,
+      right: -3,
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4,
     },
     newGroupBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: colors.bluePrimary,
-      borderRadius: 16,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
       gap: 6,
+      backgroundColor: c.accent,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 14,
     },
     newGroupBtnText: {
-      fontSize: 12.5,
+      color: c.onAccent,
       fontWeight: '700',
-      color: '#FFFFFF',
+      fontSize: 13,
     },
-    balanceSummaryCard: {
-      flexDirection: 'row',
-      backgroundColor: isDark ? '#000000' : colors.navyDeep,
-      borderRadius: 22,
+    heroCard: {
+      backgroundColor: isDark ? '#000000' : c.navyDeep,
+      borderRadius: 24,
       padding: 20,
-      marginBottom: 20,
+      overflow: 'hidden',
       borderWidth: 1,
-      borderColor: isDark ? '#F58A07' : 'rgba(144, 210, 245, 0.22)',
+      borderColor: isDark ? c.accent : c.liquidGlassPill,
       shadowColor: '#01151E',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: isDark ? 0 : 0.3,
-      shadowRadius: 14,
-      elevation: isDark ? 0 : 6,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: isDark ? 0 : 0.35,
+      shadowRadius: 16,
+      elevation: isDark ? 0 : 8,
     },
-    balanceCol: {
-      flex: 1,
+    accentCircleOuter: {
+      position: 'absolute',
+      top: -30,
+      right: -30,
+      width: 110,
+      height: 110,
+      borderRadius: 55,
+      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.25)' : c.bluePrimary,
       alignItems: 'center',
+      justifyContent: 'center',
     },
-    balanceLabel: {
+    accentCircleInner: {
+      width: 70,
+      height: 70,
+      borderRadius: 35,
+      backgroundColor: isDark ? '#000000' : c.navyDeep,
+    },
+    heroLabel: {
       fontSize: 12,
+      fontWeight: '700',
+      color: c.textLightMuted,
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
+    },
+    heroAmount: {
+      fontSize: 28,
+      fontWeight: '800',
+      color: c.textLight,
+    },
+    heroSubtext: {
+      fontSize: 12,
+      color: c.textLightSubtle,
       fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.75)',
-      marginBottom: 6,
     },
-    balanceValue: {
-      fontSize: 24,
-      fontWeight: '900',
-      letterSpacing: -0.5,
-      marginBottom: 4,
+    quickActionChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 14,
+      backgroundColor: isDark ? c.midnightCard : c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
     },
-    balanceSub: {
-      fontSize: 11,
-      color: 'rgba(255, 255, 255, 0.55)',
+    quickActionText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: c.textPrimary,
     },
-    balanceDivider: {
-      width: 1,
-      backgroundColor: 'rgba(255, 255, 255, 0.12)',
-      marginVertical: 4,
+    bannerCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: 14,
+      borderRadius: 16,
+      backgroundColor: isDark ? c.midnightCard : c.surface,
+      borderWidth: 1,
+      borderColor: c.accent,
     },
-    settlementSection: {
-      marginBottom: 22,
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
     },
     sectionTitle: {
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-      marginBottom: 10,
-      letterSpacing: -0.2,
-    },
-    settlementCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 18,
-      padding: 14,
-      marginBottom: 10,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.04,
-      shadowRadius: 6,
-      elevation: isDark ? 0 : 2,
-    },
-    settlementIconCircle: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: isDark ? 'rgba(34, 197, 94, 0.2)' : '#DCFCE7',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 12,
-    },
-    settlementMain: {
-      flex: 1,
-      marginRight: 10,
-    },
-    settlementTitle: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    settlementSub: {
-      fontSize: 11.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-      marginTop: 2,
-    },
-    remindBtn: {
-      backgroundColor: isDark ? '#000000' : '#EFF6FF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#BFDBFE',
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 12,
-    },
-    remindBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#F58A07' : colors.bluePrimary,
-    },
-    payBtn: {
-      backgroundColor: '#EA580C',
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 12,
-    },
-    payBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: '#FFFFFF',
-    },
-    groupsSection: {
-      marginBottom: 20,
+      color: c.textPrimary,
+      letterSpacing: 0.2,
     },
     groupCard: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 20,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
       padding: 16,
-      marginBottom: 12,
+      borderRadius: 18,
+      backgroundColor: isDark ? c.midnightCard : c.surface,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.04,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
-    },
-    groupCardTop: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
-    groupAvatarCircle: {
-      width: 42,
-      height: 42,
-      borderRadius: 21,
-      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.22)' : colors.blueBadge,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 12,
-    },
-    groupMain: {
-      flex: 1,
-    },
-    groupName: {
-      fontSize: 16,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    groupMeta: {
-      fontSize: 12,
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginTop: 2,
-    },
-    groupCardDivider: {
-      height: 1,
-      backgroundColor: isDark ? '#1E1E1E' : '#F1F5F9',
-      marginVertical: 12,
-    },
-    groupCardBottom: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-    },
-    groupStatusText: {
-      fontSize: 12.5,
-      fontWeight: '700',
-      color: isDark ? '#F9AB55' : colors.navyPrimary,
-    },
-    groupActionText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#F58A07' : colors.bluePrimary,
-    },
-    modalOverlay: {
-      flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.6)',
-      justifyContent: 'flex-end',
-    },
-    modalSheet: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderTopLeftRadius: 28,
-      borderTopRightRadius: 28,
-      borderTopWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
-      paddingTop: 20,
-      maxHeight: '80%',
-    },
-    modalHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 22,
-      paddingBottom: 16,
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#F1F5F9',
-    },
-    modalTitle: {
-      fontSize: 20,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    groupDetailsSub: {
-      fontSize: 12,
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-      marginTop: 2,
-    },
-    tabBarRow: {
-      flexDirection: 'row',
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      backgroundColor: isDark ? '#000000' : '#F8FAFC',
-    },
-    tabBarBtn: {
-      flex: 1,
-      paddingVertical: 12,
-      alignItems: 'center',
-    },
-    tabBarBtnActive: {
-      borderBottomWidth: 2.5,
-      borderBottomColor: isDark ? '#F58A07' : colors.bluePrimary,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    },
-    tabBarBtnText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.42)' : '#64748B',
-    },
-    tabBarBtnTextActive: {
-      color: isDark ? '#F58A07' : colors.bluePrimary,
-      fontWeight: '800',
-    },
-    modalBody: {
-      padding: 22,
-    },
-    inputLabel: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-      marginBottom: 8,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-    },
-    textInput: {
-      backgroundColor: isDark ? '#000000' : '#F8FAFC',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      fontSize: 14,
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    modalActionBtn: {
-      backgroundColor: colors.bluePrimary,
-      borderRadius: 16,
-      paddingVertical: 14,
-      alignItems: 'center',
-      marginTop: 20,
-      shadowColor: colors.bluePrimary,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 8,
-      elevation: 4,
-    },
-    modalActionBtnText: {
-      fontSize: 14.5,
-      fontWeight: '700',
-      color: isDark ? '#000000' : '#FFFFFF',
-    },
-    detailsScroll: {
-      padding: 22,
-    },
-    groupKpiBar: {
-      flexDirection: 'row',
-      backgroundColor: isDark ? '#000000' : '#F8FAFC',
-      borderRadius: 16,
-      padding: 14,
-      marginBottom: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-    },
-    groupKpiItem: {
-      flex: 1,
-      alignItems: 'center',
-    },
-    groupKpiLabel: {
-      fontSize: 11,
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-      marginBottom: 4,
-    },
-    groupKpiValue: {
-      fontSize: 15,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    actionBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      backgroundColor: isDark ? '#000000' : colors.blueBadge,
-      borderRadius: 14,
-      padding: 12,
-      marginBottom: 18,
-      borderWidth: 1,
-      borderColor: isDark ? '#F58A07' : 'rgba(144, 210, 245, 0.3)',
-    },
-    actionBannerText: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: isDark ? '#F9AB55' : colors.navyPrimary,
-      flex: 1,
-      marginRight: 8,
-    },
-    bannerBtn: {
-      backgroundColor: colors.bluePrimary,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 10,
-    },
-    bannerBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#000000' : '#FFFFFF',
-    },
-    expenseFeed: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 16,
-      padding: 14,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      marginBottom: 16,
-    },
-    expenseItemRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 10,
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
-    },
-    expenseDot: {
-      width: 8,
-      height: 8,
-      borderRadius: 4,
-      backgroundColor: colors.bluePrimary,
-      marginRight: 10,
-    },
-    settlementIconSmall: {
-      width: 24,
-      height: 24,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#000000' : '#EFF6FF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 10,
-    },
-    memberAvatarCircle: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: isDark ? '#000000' : colors.navyPrimary,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 10,
-    },
-    memberAvatarInitial: {
-      color: '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '700',
-    },
-    youBadge: {
-      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.2)' : '#EFF6FF',
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 8,
-    },
-    youBadgeText: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: isDark ? '#F58A07' : colors.bluePrimary,
-    },
-    emptyStateBox: {
-      padding: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? '#000000' : '#F8FAFC',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
-      borderRadius: 14,
-      marginBottom: 14,
-    },
-    emptyStateText: {
-      fontSize: 13,
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-    },
-    expenseMain: {
-      flex: 1,
-    },
-    expenseItemTitle: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    expenseItemPayer: {
-      fontSize: 11.5,
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginTop: 1,
-    },
-    expenseItemAmount: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-    },
-    addGroupExpenseBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.bluePrimary,
-      borderRadius: 16,
-      paddingVertical: 14,
-      gap: 8,
-      shadowColor: colors.bluePrimary,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 8,
-      elevation: 4,
-    },
-    addGroupExpenseBtnText: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: '#FFFFFF',
-    },
-    bottomSpacer: {
-      height: 100,
+      borderColor: c.border,
+      gap: 12,
     },
   });

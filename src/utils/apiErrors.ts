@@ -54,7 +54,15 @@ export function describeApiError(err: unknown, action = 'complete that'): Friend
   const e = (err ?? {}) as ErrorLike;
   const code = typeof e.errorCode === 'string' ? e.errorCode : '';
   const status = typeof e.statusCode === 'number' ? e.statusCode : undefined;
-  const serverMessage = typeof e.message === 'string' ? e.message.trim() : '';
+  const rawMessage = e.message as unknown;
+  const serverMessage = Array.isArray(rawMessage)
+    ? rawMessage
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+        .slice(0, 2)
+        .join('. ')
+    : typeof rawMessage === 'string'
+      ? rawMessage.trim()
+      : '';
 
   switch (code) {
     case 'NETWORK_ERROR':

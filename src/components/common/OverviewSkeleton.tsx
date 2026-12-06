@@ -3,30 +3,40 @@ import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { SkeletonBox } from './Skeleton';
 
-export const OverviewSkeleton: React.FC = () => {
+interface OverviewSkeletonProps {
+  accountCount?: number;
+  recentCount?: number;
+}
+
+export const OverviewSkeleton: React.FC<OverviewSkeletonProps> = ({
+  accountCount = 2,
+  recentCount = 3,
+}) => {
   const { isDark } = useTheme();
   const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const accountCards = Array.from(
+    { length: Math.min(Math.max(accountCount, 1), 3) },
+    (_, i) => i,
+  );
+  const recentRows = Array.from(
+    { length: Math.min(Math.max(recentCount, 1), 5) },
+    (_, i) => i,
+  );
 
   return (
     <View style={styles.container}>
       {/* Hero Balance Card Skeleton */}
       <View style={styles.heroCard}>
-        <SkeletonBox width={130} height={14} borderRadius={7} />
+        <SkeletonBox width={110} height={12} borderRadius={6} />
         <SkeletonBox
-          width={200}
+          width={190}
           height={34}
           borderRadius={10}
           style={{ marginTop: 12 }}
         />
-        <SkeletonBox
-          width="100%"
-          height={46}
-          borderRadius={14}
-          style={{ marginTop: 14 }}
-        />
         <View style={styles.pillsRow}>
-          <SkeletonBox width="48%" height={50} borderRadius={14} />
-          <SkeletonBox width="48%" height={50} borderRadius={14} />
+          <SkeletonBox width="48%" height={52} borderRadius={14} />
+          <SkeletonBox width="48%" height={52} borderRadius={14} />
         </View>
       </View>
 
@@ -47,9 +57,14 @@ export const OverviewSkeleton: React.FC = () => {
           <SkeletonBox width={65} height={14} borderRadius={7} />
         </View>
         <View style={styles.accountsRow}>
-          <SkeletonBox width="31%" height={70} borderRadius={14} />
-          <SkeletonBox width="31%" height={70} borderRadius={14} />
-          <SkeletonBox width="31%" height={70} borderRadius={14} />
+          {accountCards.map((i) => (
+            <SkeletonBox
+              key={i}
+              width={accountCards.length === 1 ? '100%' : accountCards.length === 2 ? '48%' : '31%'}
+              height={70}
+              borderRadius={14}
+            />
+          ))}
         </View>
       </View>
 
@@ -59,7 +74,7 @@ export const OverviewSkeleton: React.FC = () => {
           <SkeletonBox width={115} height={15} borderRadius={7} />
           <SkeletonBox width={50} height={14} borderRadius={7} />
         </View>
-        {[0, 1, 2].map((i) => (
+        {recentRows.map((i) => (
           <View key={i} style={styles.txRow}>
             <SkeletonBox width={36} height={36} borderRadius={18} />
             <View style={{ flex: 1, gap: 6 }}>
@@ -75,8 +90,9 @@ export const OverviewSkeleton: React.FC = () => {
 };
 
 const createStyles = (isDark: boolean) => {
-  const surface = isDark ? '#141418' : '#FFFFFF';
-  const cardHero = isDark ? '#111827' : '#E2E8F0';
+  const surface = isDark ? '#0D0D0D' : '#FFFFFF';
+  const cardHero = isDark ? '#0A0A0A' : '#E2E8F0';
+  const border = isDark ? { borderWidth: 1, borderColor: '#1C1C1C' } : {};
 
   return StyleSheet.create({
     container: {
@@ -88,11 +104,12 @@ const createStyles = (isDark: boolean) => {
       backgroundColor: cardHero,
       borderRadius: 24,
       padding: 20,
+      ...border,
     },
     pillsRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
-      marginTop: 12,
+      marginTop: 16,
     },
     actionsRow: {
       flexDirection: 'row',
@@ -107,6 +124,7 @@ const createStyles = (isDark: boolean) => {
       backgroundColor: surface,
       borderRadius: 20,
       padding: 16,
+      ...border,
     },
     cardHeader: {
       flexDirection: 'row',

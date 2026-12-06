@@ -23,6 +23,7 @@ import {
   requestGoogleIdToken,
   signOutGoogleSilently,
 } from '../services/socialAuth';
+import { queryClient } from '../state/queryClient';
 import { toast } from './ToastContext';
 
 export type AuthLifecycleStatus =
@@ -129,7 +130,7 @@ export interface AuthContextValue {
   ) => Promise<{ message: string; recommendedAction?: string }>;
   revokeOtherSessions: () => Promise<{ message: string; revokedCount: number }>;
   updateProfile: (
-    params: { displayName?: string; phoneNumber?: string } | string,
+    params: { displayName?: string; phoneNumber?: string; upiId?: string } | string,
   ) => Promise<StoredUserSummary>;
   requestEmailChange: (
     newEmail: string,
@@ -176,6 +177,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const isBiometricInFlightRef = useRef<boolean>(false);
 
   const handleSessionInvalidated = useCallback((reason?: string) => {
+    backgroundTimestampRef.current = null;
+    queryClient.clear();
+    void secureStorage.clearAll().catch(() => undefined);
     setUser(null);
     setCurrentSessionId(null);
     setPendingVerificationEmail(null);
@@ -348,10 +352,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
             const hasPin = Boolean(user.securityPreferences?.pinEnabled);
             if (hasBio || hasPin) {
               const elapsedSeconds = (Date.now() - bgAt) / 1000;
-              // 60-second grace period: if app was backgrounded for < 60s, no need to re-verify.
-              // If away for >= 60s (1 minute), re-verify with biometrics/PIN.
-              const timeoutSec =
-                user.securityPreferences?.appLockTimeoutSeconds ?? 60;
+              // 5-minute (300s) grace period: if app was backgrounded for < 5 min,
+              // do not re-verify immediately; require biometrics/PIN after 5 min.
+              const timeoutSec = Math.max(
+                user.securityPreferences?.appLockTimeoutSeconds ?? 300,
+                300,
+              );
               if (elapsedSeconds >= timeoutSec) {
                 setStatus('locked');
               }
@@ -983,14 +989,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateProfile = useCallback(
     async (
-      params: { displayName?: string; phoneNumber?: string } | string,
+      params: { displayName?: string; phoneNumber?: string; upiId?: string } | string,
     ): Promise<StoredUserSummary> => {
-      const payloadBody =
+      const payloadBody: Record<string, string> =
         typeof params === 'string'
           ? { displayName: params.trim() }
           : {
               ...(params.displayName ? { displayName: params.displayName.trim() } : {}),
               ...(params.phoneNumber !== undefined ? { phoneNumber: params.phoneNumber.trim() } : {}),
+              // Empty string clears it; the server stores it lower-cased.
+              ...(params.upiId !== undefined ? { upiId: params.upiId.trim() } : {}),
             };
 
       const res = await apiClient.request<{
@@ -1005,12 +1013,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       if (current) {
         const nextStored: StoredAuthSession = {
           ...current,
-          user: { ...res.user, ...payloadBody },
+          user: { ...res.user, ...payloadBody, upiId: res.user.upiId ?? null },
         };
         apiClient.setInMemorySession(nextStored);
         await secureStorage.saveSession(nextStored);
       }
-      setUser((prev) => (prev ? { ...prev, ...res.user, ...payloadBody } : res.user));
+      setUser((prev) =>
+        prev ? { ...prev, ...res.user, ...payloadBody, upiId: res.user.upiId ?? null } : res.user,
+      );
       return res.user;
     },
     [],
@@ -1104,6 +1114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // Only clear local session once the backend has confirmed deletion
       await signOutGoogleSilently();
+      queryClient.clear();
       await secureStorage.clearAll();
       await apiClient.invalidateLocalSession('ACCOUNT_DELETED');
     },
@@ -1113,6 +1124,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const logout = useCallback(async () => {
     const current = apiClient.getInMemorySession();
     try {
+      if (current?.user?.securityPreferences?.biometricEnabled) {
+        await apiClient
+          .request('/users/me/security', {
+            method: 'PATCH',
+            body: { biometricEnabled: false },
+          })
+          .catch(() => undefined);
+      }
       await apiClient.request('/auth/logout', {
         method: 'POST',
         body: { refreshToken: current?.refreshToken },
@@ -1120,19 +1139,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       // Always clear local credentials even if network request fails
     } finally {
+      backgroundTimestampRef.current = null;
       await signOutGoogleSilently();
+      queryClient.clear();
       await secureStorage.clearAll();
       await apiClient.invalidateLocalSession('USER_LOGOUT');
     }
   }, []);
 
   const logoutAllDevices = useCallback(async () => {
+    const current = apiClient.getInMemorySession();
     try {
+      if (current?.user?.securityPreferences?.biometricEnabled) {
+        await apiClient
+          .request('/users/me/security', {
+            method: 'PATCH',
+            body: { biometricEnabled: false },
+          })
+          .catch(() => undefined);
+      }
       await apiClient.request('/auth/logout-all', {
         method: 'POST',
       });
     } finally {
+      backgroundTimestampRef.current = null;
       await signOutGoogleSilently();
+      queryClient.clear();
       await secureStorage.clearAll();
       await apiClient.invalidateLocalSession('USER_LOGOUT_ALL');
     }

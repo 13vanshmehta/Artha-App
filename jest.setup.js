@@ -149,3 +149,9 @@ jest.mock('react-native-svg', () => {
     Mask: Component,
   };
 });
+
+// Native photo picker (group cover image). The package ships untranspiled TS.
+jest.mock('react-native-image-picker', () => ({
+  launchImageLibrary: jest.fn(() => Promise.resolve({ didCancel: true })),
+  launchCamera: jest.fn(() => Promise.resolve({ didCancel: true })),
+}));
