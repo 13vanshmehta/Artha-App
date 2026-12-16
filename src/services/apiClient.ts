@@ -169,11 +169,12 @@ export class ArthaApiClient {
       authenticated?: boolean;
       timeoutMs?: number;
       _retried?: boolean;
+      _networkRetried?: boolean;
     } = {},
   ): Promise<T> {
     const method = options.method ?? 'GET';
     const authenticated = options.authenticated ?? true;
-    const timeoutMs = options.timeoutMs ?? 10_000;
+    const timeoutMs = options.timeoutMs ?? 15_000;
 
     let currentSession = this.inMemorySession;
     if (authenticated && !currentSession) {
@@ -254,17 +255,34 @@ export class ArthaApiClient {
       }
 
       if (!response) {
+        const isAbort =
+          Boolean(primaryErr) &&
+          typeof primaryErr === 'object' &&
+          (primaryErr as { name?: string }).name === 'AbortError';
+
+        // Retry idempotent GET requests once on transient network / timeout errors
+        if (method === 'GET' && !options._networkRetried && !isJest) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 400);
+          });
+          return this.request<T>(path, {
+            ...options,
+            _networkRetried: true,
+          });
+        }
+
         if (typeof __DEV__ !== 'undefined' && __DEV__ && !isJest) {
           console.warn(
-            `[Artha ApiClient] Network request failed for ${method} ${this.baseUrl}${path}:`,
+            `[Artha ApiClient] ${isAbort ? 'Timeout' : 'Network request failed'} for ${method} ${this.baseUrl}${path}:`,
             primaryErr,
           );
         }
         throw new ApiError({
           statusCode: 0,
-          errorCode: 'NETWORK_ERROR',
-          message:
-            'Unable to reach Artha servers. Check your internet connection and try again.',
+          errorCode: isAbort ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
+          message: isAbort
+            ? 'The server is taking too long to respond. Please try again.'
+            : 'Unable to reach Artha servers. Check your internet connection and try again.',
         });
       }
     }
@@ -358,7 +376,7 @@ export class ArthaApiClient {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4_000);
+    const timer = setTimeout(() => controller.abort(), 10_000);
 
     try {
       const response = await fetch(`${this.baseUrl}/auth/token/refresh`, {

@@ -349,6 +349,21 @@ export const balancesAndSettlementsApi = {
     return normalizeSettlement(res.settlement ?? res);
   },
 
+  verifySettlement: async (
+    settlementId: string,
+    action: 'CONFIRM' | 'REJECT',
+    reason?: string,
+  ): Promise<{ settlement: SettlementView; verification: 'CONFIRMED' | 'REJECTED' }> => {
+    const res = await apiClient.request<{ settlement: any; verification: 'CONFIRMED' | 'REJECTED' }>(
+      `/settlements/${encodeURIComponent(settlementId)}/verify`,
+      { method: 'POST', body: { action, ...(reason ? { reason } : {}) } },
+    );
+    return {
+      settlement: normalizeSettlement(res.settlement ?? res),
+      verification: res.verification,
+    };
+  },
+
   listActivity: async (options?: {
     groupId?: string;
     unreadOnly?: boolean;

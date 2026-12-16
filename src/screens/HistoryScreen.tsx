@@ -17,6 +17,7 @@ import { transactionMetaLine } from '../utils/refunds';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
 import { HistorySkeleton, LoadMoreSkeleton } from '../components/common/Skeleton';
+import { StaggerReveal } from '../components/common/StaggerReveal';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -369,18 +370,26 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           {/* Search + Filter Row */}
           <View style={styles.searchRow}>
             <View style={styles.searchBar}>
-              <AppIcon name="Search" size={17} color="#94A3B8" />
               <TextInput
                 style={styles.searchInput}
                 placeholder={`Search ${dateHeaderLabel}...`}
-                placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
+                placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
                 value={searchQuery}
                 onChangeText={handleSearchChange}
               />
-              {searchQuery.length > 0 && (
-                <TouchableOpacity onPress={() => handleSearchChange('')}>
-                  <AppIcon name="X" size={15} color="#94A3B8" />
+              {searchQuery.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => handleSearchChange('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                 </TouchableOpacity>
+              ) : (
+                <AppIcon
+                  name="Search"
+                  size={17}
+                  color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#7C8798'}
+                />
               )}
             </View>
 
@@ -524,18 +533,20 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 <RefreshControl
                   refreshing={isRefreshing}
                   onRefresh={() => fetchTransactionsList(true)}
-                  tintColor={colors.bluePrimary}
+                  colors={[isDark ? '#FFFFFF' : '#4F46E5', colors.bluePrimary]}
+                  tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
+                  progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
                 />
               }
             >
-              {transactions.map((tx) => {
+              {transactions.map((tx, txIdx) => {
                 const iconCfg = getCategoryIconConfig(tx.category, isDark);
                 const isIncome = tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
                 const isTransfer = tx.type === TransactionType.TRANSFER;
 
                 return (
+                  <StaggerReveal key={tx.id} index={txIdx}>
                   <TouchableOpacity
-                    key={tx.id}
                     style={styles.txCard}
                     activeOpacity={0.85}
                     onLongPress={() => setActionMenuTx(tx)}
@@ -577,6 +588,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                       </Text>
                     </View>
                   </TouchableOpacity>
+                  </StaggerReveal>
                 );
               })}
 
@@ -795,12 +807,19 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       height: 48,
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      gap: 8,
+      backgroundColor: isDark ? '#000000' : 'rgba(241, 245, 249, 0.95)',
+      borderRadius: 999,
+      paddingHorizontal: 18,
+      gap: 10,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark
+        ? 'rgba(255, 255, 255, 0.2)'
+        : 'rgba(255, 255, 255, 0.95)',
+      shadowColor: isDark ? '#000000' : '#64748B',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0 : 0.14,
+      shadowRadius: 10,
+      elevation: isDark ? 0 : 3,
     },
     searchInput: {
       flex: 1,

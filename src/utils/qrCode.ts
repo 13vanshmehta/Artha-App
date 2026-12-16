@@ -299,9 +299,13 @@ export function getOrStoreUserQrPayload(userId: string, preferredPayload: string
     const { createMMKV } = require('react-native-mmkv');
     const storage = createMMKV({ id: 'artha_user_qr' });
     const existing = storage.getString(key);
-    if (existing) return existing;
+    if (existing && !/\/u\/me$/i.test(existing.trim())) {
+      return existing.split('|')[0].trim();
+    }
   } catch {
-    if (qrMemoryCache[key]) return qrMemoryCache[key];
+    if (qrMemoryCache[key] && !/\/u\/me$/i.test(qrMemoryCache[key].trim())) {
+      return qrMemoryCache[key].split('|')[0].trim();
+    }
   }
   return `artha://u/${userId || 'me'}`;
 }

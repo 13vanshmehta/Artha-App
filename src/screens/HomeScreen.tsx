@@ -48,6 +48,8 @@ import { analyticsApi } from '../api/analytics';
 import { accountsApi } from '../api/accounts';
 import { transactionsApi } from '../api/transactions';
 import { queryClient } from '../state/queryClient';
+import { BalanceOverviewCard } from '../components/home/BalanceOverviewCard';
+import { SmartInsightsSection } from '../components/home/SmartInsightsSection';
 import {
   startOfLocalDay,
   toLocalDateKey,
@@ -56,6 +58,7 @@ import {
 interface HomeScreenProps {
   userName?: string | null;
   userAvatarUrl?: string | null;
+  tabVisitCount?: number;
   expenses?: Transaction[];
   onRefresh?: () => Promise<void> | void;
   onScrollingChange?: (isScrolling: boolean) => void;
@@ -82,6 +85,7 @@ const formatRupees = (amount: number): string =>
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   userName,
   userAvatarUrl: _userAvatarUrl,
+  tabVisitCount = 0,
   expenses: _expensesProp,
   onRefresh,
   onScrollingChange,
@@ -119,6 +123,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     startOfLocalDay(),
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [pullRefreshTick, setPullRefreshTick] = useState(0);
   const [selectedCategoryDetail, setSelectedCategoryDetail] = useState<string | null>(null);
   const [insightsCategoryView, setInsightsCategoryView] = useState<'chart' | 'list'>('chart');
   const [accountsModalVisible, setAccountsModalVisible] = useState(false);
@@ -126,7 +131,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [allExpensesModalVisible, setAllExpensesModalVisible] = useState(false);
 
   // Insights Filter State (committed + draft so tapping outside discards changes)
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>(() => {
+    const cached = queryClient.getEntry<Account[]>(['accounts']);
+    return Array.isArray(cached?.data) ? cached.data : [];
+  });
   const [insightsFilterVisible, setInsightsFilterVisible] = useState(false);
   const [insightAccountId, setInsightAccountId] = useState<string | undefined>(undefined);
   const [insightPaymentMethod, setInsightPaymentMethod] = useState<string | undefined>(undefined);
@@ -168,12 +176,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   }, [notificationsModalVisible]);
 
-  // Real Server State
-  const [homeData, setHomeData] = useState<HomeDashboardData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // Real Server State — hydrate synchronously from in-memory / MMKV phone cache
+  const [homeData, setHomeData] = useState<HomeDashboardData | null>(() => {
+    const cached = queryClient.getEntry<HomeDashboardData>(['home']);
+    return cached?.data ?? null;
+  });
+  const homeDataRef = useRef<HomeDashboardData | null>(homeData);
+  useEffect(() => {
+    homeDataRef.current = homeData;
+  }, [homeData]);
+  const [isLoading, setIsLoading] = useState(() => !queryClient.getEntry<HomeDashboardData>(['home']).data);
   const [error, setError] = useState<string | null>(null);
 
-  // Insights data
+  // Insights data (lazy-loaded only when the user opens Insights)
   const [analyticsData, setAnalyticsData] = useState<AnalyticsSummaryData | null>(null);
   const [insightsChartsData, setInsightsChartsData] = useState<AnalyticsChartsData | null>(null);
   const [isLoadingInsights, setIsLoadingInsights] = useState(false);
@@ -182,11 +197,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const hasActiveInsightFilters = Boolean(
     insightAccountId || insightPaymentMethod || insightCategoryScope !== 'all',
   );
-
-  // Fetch accounts for Insights filter modal
-  useEffect(() => {
-    accountsApi.getAccounts().then(setAccounts).catch(() => {});
-  }, []);
 
   // Compute clamped period range & label for Insights (Week / Month / Year)
   const insightsPeriodInfo = useMemo(() => {
@@ -366,116 +376,164 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onScrollingChange?.(false);
   }, [onScrollingChange]);
 
-  // Load Real Home Data + Accounts Snapshot
-  const loadHome = useCallback(async (isSilent = false) => {
-    if (!isSilent) setIsLoading(true);
+  const isFetchingHomeRef = useRef(false);
+
+  // Load Real Home Data + Accounts Snapshot via in-memory & MMKV phone cache
+  const loadHome = useCallback(async (isSilent = false, force = false) => {
+    if (isFetchingHomeRef.current) return;
+    isFetchingHomeRef.current = true;
+    const hasCachedData = homeDataRef.current !== null;
+    if (!isSilent && !hasCachedData) setIsLoading(true);
     setError(null);
-    accountsApi.getAccounts().then(setAccounts).catch(() => {});
+    queryClient
+      .fetchQuery<Account[]>(['accounts'], () => accountsApi.getAccounts(), {
+        staleTime: 60_000,
+        force,
+      })
+      .then((nextAccounts) => {
+        if (Array.isArray(nextAccounts)) setAccounts(nextAccounts);
+      })
+      .catch(() => {});
     try {
-      const data = await homeApi.getHomeData();
+      const data = await queryClient.fetchQuery<HomeDashboardData>(
+        ['home'],
+        () => homeApi.getHomeData(),
+        { staleTime: 60_000, force },
+      );
       setHomeData(data);
+      homeDataRef.current = data;
+      setError(null);
     } catch (err: any) {
       setError(err?.message || 'Unable to load financial dashboard.');
     } finally {
+      isFetchingHomeRef.current = false;
       setIsLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  // Load Real Insights Data (period-scoped & filter-aware)
-  const loadInsights = useCallback(async () => {
-    setIsLoadingInsights(true);
+  // Load Real Insights Data (lazy, period-scoped, filter-aware, cached)
+  const loadInsights = useCallback(async (force = false) => {
+    const { startDateKey, endDateKey, label, daysInPeriod } = insightsPeriodInfo;
+    const cacheKey = [
+      'insights',
+      startDateKey,
+      endDateKey,
+      insightAccountId || 'all',
+      insightPaymentMethod || 'all',
+      timeRange,
+    ] as const;
+
+    const cached = queryClient.getEntry<{
+      summary: AnalyticsSummaryData;
+      charts: AnalyticsChartsData;
+    }>(cacheKey);
+    if (cached?.data) {
+      setAnalyticsData(cached.data.summary);
+      setInsightsChartsData(cached.data.charts);
+      setIsLoadingInsights(false);
+    } else {
+      setIsLoadingInsights(true);
+    }
     setInsightsError(null);
+
     try {
-      const { startDateKey, endDateKey, label, daysInPeriod } = insightsPeriodInfo;
-
-      if (!insightAccountId && !insightPaymentMethod) {
-        const [summary, charts] = await Promise.all([
-          analyticsApi.getSummary({
-            period: 'CUSTOM',
-            startDate: startDateKey,
-            endDate: endDateKey,
-          }),
-          analyticsApi.getCharts({
-            period: 'CUSTOM',
-            startDate: startDateKey,
-            endDate: endDateKey,
-          }),
-        ]);
-        setAnalyticsData(summary);
-        setInsightsChartsData(charts);
-      } else {
-        const txRes = await transactionsApi.getTransactions({
-          startDate: startDateKey,
-          endDate: endDateKey,
-          accountId: insightAccountId,
-          paymentMethod: insightPaymentMethod,
-          limit: 200,
-          sort: 'date_desc',
-        });
-        const items = txRes?.items || [];
-        let income = 0;
-        let expenses = 0;
-        let refunds = 0;
-        const byCat = new Map<string, { amount: number; color: string }>();
-        const byBucket = new Map<string, number>();
-
-        items.forEach((tx) => {
-          if (tx.type === TransactionType.INCOME) {
-            income += tx.amount;
-          } else if (tx.type === TransactionType.REFUND) {
-            refunds += tx.amount;
-            // A refund gives back part of what was spent in its category.
-            const catName = tx.category || 'Uncategorized';
-            const existing = byCat.get(catName);
-            if (existing) existing.amount = Math.max(0, existing.amount - tx.amount);
-          } else if (tx.type === TransactionType.EXPENSE) {
-            expenses += tx.amount;
-            const catName = tx.category || 'Uncategorized';
-            const catColor = getCategoryIconConfig(catName, isDark).iconColor;
-            const existing = byCat.get(catName);
-            byCat.set(catName, {
-              amount: (existing?.amount || 0) + tx.amount,
-              color: existing?.color || catColor,
-            });
-
-            const d = new Date(tx.incurredAt);
-            const bucketLabel = Number.isNaN(d.getTime())
-              ? startDateKey
-              : timeRange === 'year'
-              ? d.toLocaleDateString('en-IN', { month: 'short' })
-              : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-            byBucket.set(bucketLabel, (byBucket.get(bucketLabel) || 0) + tx.amount);
+      const result = await queryClient.fetchQuery(
+        cacheKey,
+        async () => {
+          if (!insightAccountId && !insightPaymentMethod) {
+            const [summary, charts] = await Promise.all([
+              analyticsApi.getSummary({
+                period: 'CUSTOM',
+                startDate: startDateKey,
+                endDate: endDateKey,
+              }),
+              analyticsApi.getCharts({
+                period: 'CUSTOM',
+                startDate: startDateKey,
+                endDate: endDateKey,
+              }),
+            ]);
+            return { summary, charts };
           }
-        });
+          const txRes = await transactionsApi.getTransactions({
+            startDate: startDateKey,
+            endDate: endDateKey,
+            accountId: insightAccountId,
+            paymentMethod: insightPaymentMethod,
+            limit: 200,
+            sort: 'date_desc',
+          });
+          const items = txRes?.items || [];
+          let income = 0;
+          let expenses = 0;
+          let refunds = 0;
+          const byCat = new Map<string, { amount: number; color: string }>();
+          const byBucket = new Map<string, number>();
 
-        const categoryBreakdown = Array.from(byCat.entries())
-          .map(([category, info]) => ({
-            category,
-            amount: info.amount,
-            percentage: expenses > 0 ? Math.round((info.amount / expenses) * 100) : 0,
-            color: info.color,
-          }))
-          .sort((a, b) => b.amount - a.amount);
+          items.forEach((tx) => {
+            if (tx.type === TransactionType.INCOME) {
+              income += tx.amount;
+            } else if (tx.type === TransactionType.REFUND) {
+              refunds += tx.amount;
+              // A refund gives back part of what was spent in its category.
+              const catName = tx.category || 'Uncategorized';
+              const existing = byCat.get(catName);
+              if (existing) existing.amount = Math.max(0, existing.amount - tx.amount);
+            } else if (tx.type === TransactionType.EXPENSE) {
+              expenses += tx.amount;
+              const catName = tx.category || 'Uncategorized';
+              const catColor = getCategoryIconConfig(catName, isDark).iconColor;
+              const existing = byCat.get(catName);
+              byCat.set(catName, {
+                amount: (existing?.amount || 0) + tx.amount,
+                color: existing?.color || catColor,
+              });
 
-        const spendingTrend = Array.from(byBucket.entries()).map(([bLabel, amount]) => ({
-          label: bLabel,
-          amount,
-        }));
+              const d = new Date(tx.incurredAt);
+              const bucketLabel = Number.isNaN(d.getTime())
+                ? startDateKey
+                : timeRange === 'year'
+                ? d.toLocaleDateString('en-IN', { month: 'short' })
+                : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+              byBucket.set(bucketLabel, (byBucket.get(bucketLabel) || 0) + tx.amount);
+            }
+          });
 
-        setAnalyticsData({
-          period: timeRange,
-          periodLabel: label,
-          income,
-          expenses,
-          refunds,
-          netSpending: Math.max(0, expenses - refunds),
-          netFlow: income - expenses,
-          averageDailySpend: daysInPeriod > 0 ? Math.round(expenses / daysInPeriod) : 0,
-          daysInPeriod,
-        });
-        setInsightsChartsData({ categoryBreakdown, spendingTrend });
-      }
+          const categoryBreakdown = Array.from(byCat.entries())
+            .map(([category, info]) => ({
+              category,
+              amount: info.amount,
+              percentage: expenses > 0 ? Math.round((info.amount / expenses) * 100) : 0,
+              color: info.color,
+            }))
+            .sort((a, b) => b.amount - a.amount);
+
+          const spendingTrend = Array.from(byBucket.entries()).map(([bLabel, amount]) => ({
+            label: bLabel,
+            amount,
+          }));
+
+          return {
+            summary: {
+              period: timeRange,
+              periodLabel: label,
+              income,
+              expenses,
+              refunds,
+              netSpending: Math.max(0, expenses - refunds),
+              netFlow: income - expenses,
+              averageDailySpend: daysInPeriod > 0 ? Math.round(expenses / daysInPeriod) : 0,
+              daysInPeriod,
+            },
+            charts: { categoryBreakdown, spendingTrend },
+          };
+        },
+        { staleTime: 60_000, force },
+      );
+
+      setAnalyticsData(result.summary);
+      setInsightsChartsData(result.charts);
     } catch (err: any) {
       setInsightsError(err?.message || 'Unable to load insights right now.');
     } finally {
@@ -483,36 +541,58 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   }, [insightsPeriodInfo, insightAccountId, insightPaymentMethod, timeRange, isDark]);
 
+  const viewModeRef = useRef<HomeViewMode>(viewMode);
   useEffect(() => {
-    loadHome();
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
+  const loadInsightsRef = useRef(loadInsights);
+  useEffect(() => {
+    loadInsightsRef.current = loadInsights;
+  }, [loadInsights]);
+
+  // Only load Home once on mount and on cache invalidations (not on tab/filter switches).
+  // Guard with isStale + isFetchingHomeRef so fetchQuery's notifications never recurse.
+  useEffect(() => {
+    loadHome(false, false);
 
     const unsubscribeHome = queryClient.subscribe(['home'], () => {
-      loadHome(true);
+      if (isFetchingHomeRef.current) return;
+      const entry = queryClient.getEntry<HomeDashboardData>(['home']);
+      if (entry.isStale && entry.status !== 'loading') {
+        loadHome(true, true);
+      }
     });
     const unsubscribeTx = queryClient.subscribe(['transactions'], () => {
-      loadHome(true);
-      if (viewMode === 'insights') loadInsights();
+      if (isFetchingHomeRef.current) return;
+      const entry = queryClient.getEntry<unknown>(['transactions']);
+      if (entry.isStale && entry.status !== 'loading') {
+        loadHome(true, true);
+        if (viewModeRef.current === 'insights') {
+          loadInsightsRef.current(true);
+        }
+      }
     });
 
     return () => {
       unsubscribeHome();
       unsubscribeTx();
     };
-  }, [loadHome, loadInsights, viewMode]);
+  }, [loadHome]);
 
   useEffect(() => {
     if (viewMode === 'insights') {
-      loadInsights();
+      loadInsights(false);
     }
   }, [viewMode, loadInsights]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    setPullRefreshTick((t) => t + 1);
     showBottomNav();
     try {
       if (onRefresh) await onRefresh();
-      await loadHome(true);
-      if (viewMode === 'insights') await loadInsights();
+      await loadHome(true, true);
+      if (viewMode === 'insights') await loadInsights(true);
     } finally {
       setRefreshing(false);
     }
@@ -650,8 +730,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            colors={[colors.heroGradientStart, colors.bluePrimary]}
-            tintColor={colors.bluePrimary}
+            colors={[isDark ? '#FFFFFF' : '#4F46E5', '#22C55E']}
+            tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
+            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
           />
         }
       >
@@ -770,148 +851,52 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           >
             {/* Page 1: Overview */}
             <View style={[styles.slidingPageItem, { width: windowWidth }]}>
-              {isLoading ? (
+              {isLoading && !homeData ? (
                 <OverviewSkeleton
                   accountCount={accounts.length || undefined}
-                  recentCount={homeData?.recentTransactions?.length || undefined}
                 />
-              ) : error ? (
+              ) : error && !homeData ? (
                 <View style={styles.errorContainer}>
                   <AppIcon name="CircleAlert" size={36} color="#EF4444" />
                   <Text style={styles.errorTitle}>Unable to load financial data</Text>
                   <Text style={styles.errorSubtitle}>{error}</Text>
-                  <TouchableOpacity style={styles.retryBtn} onPress={() => loadHome(false)}>
+                  <TouchableOpacity style={styles.retryBtn} onPress={() => loadHome(false, true)}>
                     <Text style={styles.retryBtnText}>Retry</Text>
                   </TouchableOpacity>
                 </View>
               ) : (
                 <>
-                  {/* B. TOTAL BALANCE HERO CARD */}
-                  <View style={styles.balanceCard}>
-                    {/* Subtle geometric accent rings */}
-                    <View style={styles.accentCircleOuter}>
-                      <View style={styles.accentCircleInner} />
-                    </View>
-
-                    {/* Top Row: Label + Account Count Pill */}
-                    <View style={styles.balanceTopRow}>
-                      <Text style={styles.balanceLabel}>NET BALANCE</Text>
-                      <TouchableOpacity
-                        style={styles.heroAccountsPill}
-                        onPress={() => setAccountsModalVisible(true)}
-                        activeOpacity={0.75}
-                        accessibilityRole="button"
-                        accessibilityLabel="Manage accounts"
-                      >
-                        <Text style={styles.heroAccountsPillText}>
-                          {accountCount > 0
-                            ? `${accountCount} ${accountCount === 1 ? 'Account' : 'Accounts'}`
-                            : 'Add account'}
-                        </Text>
-                        <AppIcon name="ChevronRight" size={13} color="rgba(255, 255, 255, 0.85)" />
-                      </TouchableOpacity>
-                    </View>
-
-                    {/* Hero amount: always visible */}
-                    <Text
-                      style={styles.balanceAmount}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      accessibilityLabel={`Total balance ${balanceParts.sign}₹${balanceParts.whole}.${balanceParts.fraction}`}
+                  {error && (
+                    <TouchableOpacity
+                      style={styles.staleBanner}
+                      onPress={() => loadHome(true, true)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Retry refreshing home data"
                     >
-                      <Text style={styles.balanceCurrency}>{balanceParts.sign}₹</Text>
-                      {balanceParts.whole}
-                      <Text style={styles.balanceFraction}>.{balanceParts.fraction}</Text>
-                    </Text>
-
-                    {/* Single-line Today & Pace summary */}
-                    <View style={styles.heroPulseRow}>
-                      <Text style={styles.heroPulseText} numberOfLines={1}>
-                        {`Today ₹${formatRupees(todaySpent)}`}
-                        {totalExpenses > 0 ? `  ·  ~₹${formatRupees(dailyPace)}/day` : ''}
+                      <AppIcon name="CircleAlert" size={14} color={isDark ? '#FBBF24' : '#B45309'} />
+                      <Text style={styles.staleBannerText} numberOfLines={1}>
+                        Showing saved data · Tap to retry
                       </Text>
-                      {totalIncome > 0 && (
-                        <View
-                          style={[
-                            styles.monthBadge,
-                            monthlyNetFlow < 0 && styles.monthBadgeWarn,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.monthBadgeText,
-                              monthlyNetFlow < 0 && styles.monthBadgeTextWarn,
-                            ]}
-                          >
-                            {monthlyNetFlow >= 0
-                              ? `Saved ${Math.max(0, monthlySavingsRate)}%`
-                              : 'Overspent'}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    {/* Hairline divider + 3-column monthly cashflow */}
-                    <View style={styles.heroDivider} />
-
-                    <View style={styles.monthStatsRow}>
-                      <View style={styles.monthStat}>
-                        <View style={styles.monthStatLabelRow}>
-                          <View style={[styles.monthStatDot, styles.monthStatDotIn]} />
-                          <Text style={styles.monthStatLabel}>{currentMonthShort} Income</Text>
-                        </View>
-                        <Text style={styles.monthStatValue} numberOfLines={1}>
-                          ₹{formatRupees(totalIncome)}
-                        </Text>
-                      </View>
-                      <View style={styles.monthStatDivider} />
-                      <View style={styles.monthStat}>
-                        <View style={styles.monthStatLabelRow}>
-                          <View style={[styles.monthStatDot, styles.monthStatDotOut]} />
-                          <Text style={styles.monthStatLabel}>{currentMonthShort} Spent</Text>
-                        </View>
-                        <Text style={styles.monthStatValue} numberOfLines={1}>
-                          ₹{formatRupees(totalExpenses)}
-                        </Text>
-                      </View>
-                      <View style={styles.monthStatDivider} />
-                      <View style={styles.monthStat}>
-                        <View style={styles.monthStatLabelRow}>
-                          <View style={[styles.monthStatDot, styles.monthStatDotNet]} />
-                          <Text style={styles.monthStatLabel}>
-                            {monthlyNetFlow >= 0 ? 'Saved' : 'Over by'}
-                          </Text>
-                        </View>
-                        <Text
-                          style={[
-                            styles.monthStatValue,
-                            monthlyNetFlow < 0 && styles.monthStatValueWarn,
-                          ]}
-                          numberOfLines={1}
-                        >
-                          ₹{formatRupees(Math.abs(monthlyNetFlow))}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Thin 4px income-spent progress bar */}
-                    <View
-                      style={[styles.monthTrack, { marginTop: 12, marginBottom: 0, height: 4 }]}
-                      accessibilityLabel={
-                        totalIncome > 0
-                          ? `${spentOfIncomePercent}% of this month's income spent`
-                          : 'No income recorded this month'
-                      }
-                    >
-                      <View
-                        style={[
-                          styles.monthTrackFill,
-                          { width: `${spentOfIncomePercent}%` },
-                          monthlyNetFlow < 0 && styles.monthTrackFillWarn,
-                        ]}
-                      />
-                    </View>
-                  </View>
+                    </TouchableOpacity>
+                  )}
+                  {/* B. UNIFIED HERO CARD WITH ANIMATED RING & BENTO SUMMARY */}
+                  <BalanceOverviewCard
+                    totalBalance={netBalance}
+                    accountCount={accountCount}
+                    monthLabel={currentMonthShort}
+                    income={totalIncome}
+                    expenses={totalExpenses}
+                    netFlow={monthlyNetFlow}
+                    todaySpent={todaySpent}
+                    savingsRatePercent={monthlySavingsRate}
+                    isDark={isDark}
+                    replayKey={tabVisitCount + pullRefreshTick}
+                    onPressAccounts={() => setAccountsModalVisible(true)}
+                    onPressSpent={() => setViewMode('insights')}
+                    onPressIncome={() => onOpenAddTransaction?.(TransactionType.INCOME)}
+                    onPressRefresh={() => loadHome(true, true)}
+                  />
 
                   {/* C. 4 CIRCULAR ACTION BUTTONS DIRECTLY BELOW CARD */}
                   <View style={styles.actionCirclesRow}>
@@ -1362,7 +1347,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <AppIcon name="CircleAlert" size={34} color="#EF4444" />
                   <Text style={styles.errorTitle}>Unable to load insights</Text>
                   <Text style={styles.errorSubtitle}>{insightsError}</Text>
-                  <TouchableOpacity style={styles.retryBtn} onPress={loadInsights}>
+                  <TouchableOpacity style={styles.retryBtn} onPress={() => loadInsights(true)}>
                     <Text style={styles.retryBtnText}>Retry</Text>
                   </TouchableOpacity>
                 </View>
@@ -1381,7 +1366,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
 
                 <View style={styles.trendBadge}>
-                  <AppIcon name="ArrowUp" size={13} color="#A7F3D0" strokeWidth={2.5} />
+                  <AppIcon name="ArrowUp" size={13} color={isDark ? '#4ADE80' : '#059669'} strokeWidth={2.5} />
                   <Text style={styles.trendBadgeText}>
                     {(analyticsData?.income ?? 0) > 0
                       ? `Savings rate: ${Math.max(
@@ -1409,6 +1394,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     : ''}
                 </Text>
               </View>
+
+              {/* D1. DATA-SCIENCE SMART INSIGHTS */}
+              <SmartInsightsSection
+                summary={analyticsData}
+                charts={insightsChartsData}
+                timeRange={timeRange}
+                daysInPeriod={insightsPeriodInfo.daysInPeriod}
+                isDark={isDark}
+              />
 
               {/* D2. CASH FLOW & SAVINGS SUMMARY CARD */}
               <View style={styles.cardContainer}>
@@ -2066,21 +2060,39 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       fontWeight: '700',
       fontSize: 13.5,
     },
+    staleBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#FCD34D',
+      borderRadius: 12,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      marginBottom: 12,
+    },
+    staleBannerText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: isDark ? '#FBBF24' : '#92400E',
+    },
 
     // Empty Journey Card
     emptyJourneyCard: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 20,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      borderRadius: 24,
       padding: 22,
       marginBottom: 16,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.04,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      shadowColor: isDark ? '#000000' : '#334155',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 18,
+      elevation: isDark ? 0 : 4,
     },
     emptyJourneyTitle: {
       fontSize: 17,
@@ -2574,17 +2586,17 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
 
     // Card Containers
     cardContainer: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 20,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      borderRadius: 24,
       padding: 18,
       marginBottom: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.04,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      shadowColor: isDark ? '#000000' : '#334155',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 18,
+      elevation: isDark ? 0 : 4,
     },
     cardHeaderRow: {
       flexDirection: 'row',
@@ -2670,11 +2682,11 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     categoryCard: {
       flex: 1,
-      backgroundColor: isDark ? '#161616' : '#F8FAFC',
-      borderRadius: 14,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      borderRadius: 18,
       padding: 12,
       borderWidth: 1,
-      borderColor: isDark ? '#262626' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
     categoryCardTop: {
       flexDirection: 'row',
@@ -2828,28 +2840,28 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       color: isDark ? '#FFFFFF' : '#0F172A',
     },
     totalSpentCard: {
-      backgroundColor: isDark ? '#000000' : colors.navyPrimary,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderRadius: 24,
       padding: 22,
       marginBottom: 18,
       borderWidth: 1,
-      borderColor: isDark ? '#F58A07' : colors.liquidGlassPill,
-      shadowColor: '#01151E',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: isDark ? 0 : 0.35,
-      shadowRadius: 14,
-      elevation: isDark ? 0 : 6,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      shadowColor: isDark ? '#000000' : '#334155',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 18,
+      elevation: isDark ? 0 : 4,
     },
     totalSpentCaption: {
       fontSize: 13,
-      color: 'rgba(255, 255, 255, 0.85)',
-      fontWeight: '500',
+      color: isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B',
+      fontWeight: '600',
       marginBottom: 6,
     },
     totalSpentAmount: {
       fontSize: 34,
       fontWeight: '800',
-      color: '#FFFFFF',
+      color: isDark ? '#FFFFFF' : '#0F172A',
       letterSpacing: -0.5,
       marginBottom: 12,
     },
@@ -2857,21 +2869,23 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       alignSelf: 'flex-start',
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: 'rgba(33, 165, 236, 0.22)',
-      borderRadius: 12,
-      paddingHorizontal: 10,
+      backgroundColor: isDark ? 'rgba(74, 222, 128, 0.12)' : 'rgba(16, 185, 129, 0.12)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(74, 222, 128, 0.22)' : 'rgba(16, 185, 129, 0.22)',
+      borderRadius: 999,
+      paddingHorizontal: 11,
       paddingVertical: 5,
       gap: 4,
       marginBottom: 14,
     },
     trendBadgeText: {
       fontSize: 12,
-      fontWeight: '600',
-      color: '#90D2F5',
+      fontWeight: '700',
+      color: isDark ? '#4ADE80' : '#059669',
     },
     dailyAverageText: {
       fontSize: 12,
-      color: 'rgba(255, 255, 255, 0.75)',
+      color: isDark ? 'rgba(255, 255, 255, 0.6)' : '#64748B',
       fontWeight: '500',
     },
 
@@ -3247,11 +3261,11 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     accountMiniCard: {
       width: 146,
-      padding: 12,
-      borderRadius: 16,
-      backgroundColor: isDark ? '#18181B' : '#F8FAFC',
+      padding: 13,
+      borderRadius: 20,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
     accountMiniTop: {
       flexDirection: 'row',

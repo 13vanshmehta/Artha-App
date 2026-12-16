@@ -14,6 +14,8 @@ import {
   Platform,
   Linking,
   AppState,
+  ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
@@ -169,33 +171,37 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
           </View>
 
           <View style={{ padding: 16, gap: 10, flex: 1 }}>
-            {/* Search bar on top */}
+            {/* Search bar — rounded frosted/glass pill with icon on the right */}
             <View
               style={[
                 s.input,
                 {
                   flexDirection: 'row',
                   alignItems: 'center',
-                  gap: 8,
-                  paddingVertical: 8,
+                  height: 48,
+                  paddingHorizontal: 18,
+                  paddingVertical: 0,
+                  borderRadius: 999,
+                  gap: 10,
                 },
               ]}
             >
-              <AppIcon name="Search" size={16} color={c.textMuted} />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search friends by name or @username"
-                placeholderTextColor={c.textMuted}
-                style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 2 }}
+                placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.5)' : '#8E99A9'}
+                style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 0 }}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
               {search.length > 0 ? (
                 <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <AppIcon name="X" size={15} color={c.textMuted} />
+                  <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                 </TouchableOpacity>
-              ) : null}
+              ) : (
+                <AppIcon name="Search" size={17} color={isDark ? 'rgba(255, 255, 255, 0.6)' : '#7C8798'} />
+              )}
             </View>
 
             {/* Requests button right after search bar with request count */}
@@ -204,19 +210,17 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                paddingHorizontal: 14,
-                paddingVertical: 10,
-                borderRadius: 14,
-                backgroundColor:
-                  incomingCount > 0
-                    ? isDark
-                      ? c.midnightCard
-                      : c.surfacePaleBlue
-                    : isDark
-                      ? c.midnightCard
-                      : c.backgroundSecondary,
+                paddingHorizontal: 16,
+                paddingVertical: 13,
+                borderRadius: 20,
+                backgroundColor: isDark ? '#000000' : '#F3F6FC',
                 borderWidth: 1,
-                borderColor: incomingCount > 0 ? c.accent : c.border,
+                borderColor:
+                  incomingCount > 0
+                    ? c.accent
+                    : isDark
+                      ? 'rgba(255, 255, 255, 0.09)'
+                      : '#DCE3F0',
               }}
               onPress={onOpenRequests}
               activeOpacity={0.85}
@@ -907,18 +911,20 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                 {
                   flexDirection: 'row',
                   alignItems: 'center',
-                  gap: 8,
-                  paddingVertical: 8,
+                  height: 48,
+                  paddingHorizontal: 18,
+                  paddingVertical: 0,
+                  borderRadius: 999,
+                  gap: 10,
                 },
               ]}
             >
-              <AppIcon name="Search" size={16} color={c.textMuted} />
               <TextInput
                 value={query}
                 onChangeText={setQuery}
                 placeholder="Search contacts by name"
-                placeholderTextColor={c.textMuted}
-                style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 2 }}
+                placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.5)' : '#8E99A9'}
+                style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 0 }}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -928,9 +934,11 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityLabel="Clear search"
                 >
-                  <AppIcon name="X" size={15} color={c.textMuted} />
+                  <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                 </TouchableOpacity>
-              ) : null}
+              ) : (
+                <AppIcon name="Search" size={17} color={isDark ? 'rgba(255, 255, 255, 0.6)' : '#7C8798'} />
+              )}
             </View>
 
             {/* Artha Search Matches when typing */}
@@ -1171,26 +1179,34 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       if (!trimmed) return;
       setResolving(true);
       try {
-        const user = await socialApi.resolveQrPayload(trimmed);
-        if (user.connectionStatus === ConnectionStatus.NONE) {
+        const resolved = await socialApi.resolveQrPayload(trimmed);
+        if (resolved.connectionStatus === ConnectionStatus.CONNECTED) {
+          toast.info(`Already connected with ${resolved.displayName}.`, 'Connected');
+        } else if (resolved.connectionStatus !== ConnectionStatus.BLOCKED) {
           try {
-            await socialApi.sendConnectionRequest(user.id);
+            const res = await socialApi.sendConnectionRequest(resolved.id, { source: 'QR' });
             invalidateAllSocialViews();
-            setScanSuccessName(user.displayName);
-            toast.success(`Friend request sent to ${user.displayName}!`, 'Added via QR');
+            setScanSuccessName(resolved.displayName);
+            toast.success(
+              res.autoAccepted
+                ? `You and ${resolved.displayName} are now friends!`
+                : `Friend request sent to ${resolved.displayName}!`,
+              res.autoAccepted ? 'Friend Added' : 'Added via QR',
+            );
           } catch {
-            // Still open profile if request couldn't auto-send
+            // Still open profile if instant connect couldn't complete
           }
-        } else if (user.connectionStatus === ConnectionStatus.CONNECTED) {
-          toast.info(`Already connected with ${user.displayName}.`, 'Connected');
         }
         setQrInput('');
         setCameraOpen(false);
         setTimeout(() => {
           onClose();
-          onOpenUserProfile(user.id);
-        }, 450);
+          onOpenUserProfile(resolved.id);
+        }, Platform.OS === 'ios' ? 260 : 120);
       } catch (err: any) {
+        if (__DEV__) {
+          console.warn('[QR Scan] Failed to resolve payload:', trimmed, err);
+        }
         const { title, message } = describeApiError(err, 'resolve QR code');
         toast.error(message, title);
         scanLockRef.current = false;
@@ -1359,13 +1375,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               width: 34,
               height: 34,
               borderRadius: 17,
-              backgroundColor: 'rgba(0,0,0,0.55)',
+              backgroundColor: torchOn ? '#FFFFFF' : 'rgba(0,0,0,0.55)',
               alignItems: 'center',
               justifyContent: 'center',
             }}
             accessibilityLabel="Toggle flashlight"
+            accessibilityState={{ selected: torchOn }}
           >
-            <AppIcon name="Sparkles" size={16} color={torchOn ? c.accent : '#FFFFFF'} />
+            <AppIcon
+              name={torchOn ? 'Flashlight' : 'FlashlightOff'}
+              size={16}
+              color={torchOn ? '#0F172A' : '#FFFFFF'}
+            />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setCameraOpen(false)}
@@ -1613,7 +1634,41 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const [tab, setTab] = useState<'incoming' | 'outgoing'>('incoming');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [switcherWidth, setSwitcherWidth] = useState(0);
+  const slideAnim = useRef(new Animated.Value(0)).current;
+  const contentOpacity = useRef(new Animated.Value(1)).current;
+  const contentTranslateX = useRef(new Animated.Value(0)).current;
   const { data, isLoading, isError, error, refetch } = useConnectionRequests();
+
+  const handleSwitchTab = useCallback(
+    (next: 'incoming' | 'outgoing') => {
+      if (next === tab) return;
+      const goingRight = next === 'outgoing';
+      setTab(next);
+      Animated.spring(slideAnim, {
+        toValue: goingRight ? 1 : 0,
+        tension: 160,
+        friction: 18,
+        useNativeDriver: true,
+      }).start();
+      contentOpacity.setValue(0.25);
+      contentTranslateX.setValue(goingRight ? 36 : -36);
+      Animated.parallel([
+        Animated.timing(contentOpacity, {
+          toValue: 1,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+        Animated.spring(contentTranslateX, {
+          toValue: 0,
+          tension: 170,
+          friction: 20,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    },
+    [tab, slideAnim, contentOpacity, contentTranslateX],
+  );
 
   const items = tab === 'incoming' ? data?.incoming ?? [] : data?.outgoing ?? [];
 
@@ -1659,64 +1714,161 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
     }
   };
 
-  return (
-    <BottomSheetModal visible={visible} onClose={onClose} height="80%" maxHeight="88%">
-      <View style={{ flex: 1 }}>
-        <GroupsModalHeader title="Connection Requests" onBack={onClose} />
+  const incomingCount = data?.incoming?.length ?? 0;
+  const outgoingCount = data?.outgoing?.length ?? 0;
 
-        <View style={{ padding: 16, gap: 12, flex: 1 }}>
+  return (
+    <BottomSheetModal visible={visible} onClose={onClose} height="82%" maxHeight="90%">
+      <View style={{ flex: 1 }}>
+        <GroupsModalHeader
+          title="Friend Requests"
+          subtitle={
+            tab === 'incoming'
+              ? incomingCount > 0
+                ? `${incomingCount} pending ${incomingCount === 1 ? 'request' : 'requests'}`
+                : 'All caught up'
+              : outgoingCount > 0
+                ? `${outgoingCount} sent ${outgoingCount === 1 ? 'request' : 'requests'}`
+                : 'No outgoing requests'
+          }
+          onBack={onClose}
+        />
+
+        <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 14, flex: 1 }}>
+          {/* Modern Full-Pill Segmented Switcher with Sliding Indicator */}
           <View
+            onLayout={(e) => setSwitcherWidth(e.nativeEvent.layout.width)}
             style={{
               flexDirection: 'row',
-              backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
-              borderRadius: 12,
+              backgroundColor: isDark ? '#000000' : '#F3F6FC',
+              borderWidth: 1,
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+              borderRadius: 999,
               padding: 4,
+              position: 'relative',
             }}
           >
+            {switcherWidth > 8 ? (
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: 4,
+                  bottom: 4,
+                  left: 4,
+                  width: (switcherWidth - 10) / 2,
+                  borderRadius: 999,
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.14)'
+                    : '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: isDark
+                    ? 'rgba(255, 255, 255, 0.18)'
+                    : '#E2E8F0',
+                  transform: [
+                    {
+                      translateX: slideAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0, (switcherWidth - 10) / 2],
+                      }),
+                    },
+                  ],
+                }}
+              />
+            ) : null}
+
             {(['incoming', 'outgoing'] as const).map((t) => {
               const active = tab === t;
-              const count =
-                t === 'incoming' ? data?.incoming?.length ?? 0 : data?.outgoing?.length ?? 0;
+              const count = t === 'incoming' ? incomingCount : outgoingCount;
               return (
                 <TouchableOpacity
                   key={t}
-                  onPress={() => setTab(t)}
+                  onPress={() => handleSwitchTab(t)}
+                  activeOpacity={0.85}
                   style={{
                     flex: 1,
-                    paddingVertical: 9,
-                    borderRadius: 9,
+                    flexDirection: 'row',
                     alignItems: 'center',
-                    backgroundColor: active ? c.accent : 'transparent',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 10,
+                    borderRadius: 999,
                   }}
                 >
                   <Text
                     style={{
-                      fontWeight: '700',
-                      fontSize: 13,
-                      color: active ? c.onAccent : c.textMuted,
+                      fontWeight: active ? '800' : '600',
+                      fontSize: 13.5,
+                      color: active
+                        ? isDark
+                          ? '#FFFFFF'
+                          : '#0F172A'
+                        : isDark
+                          ? 'rgba(255, 255, 255, 0.52)'
+                          : '#64748B',
                     }}
                   >
-                    {t === 'incoming' ? `Incoming (${count})` : `Sent (${count})`}
+                    {t === 'incoming' ? 'Requests' : 'Sent'}
                   </Text>
+                  {count > 0 ? (
+                    <View
+                      style={{
+                        minWidth: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        paddingHorizontal: 6,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor:
+                          t === 'incoming'
+                            ? '#EF4444'
+                            : isDark
+                              ? 'rgba(255, 255, 255, 0.16)'
+                              : '#E2E8F0',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '800',
+                          color:
+                            t === 'incoming'
+                              ? '#FFFFFF'
+                              : isDark
+                                ? '#FFFFFF'
+                                : '#334155',
+                        }}
+                      >
+                        {count > 99 ? '99+' : count}
+                      </Text>
+                    </View>
+                  ) : null}
                 </TouchableOpacity>
               );
             })}
           </View>
 
+          <Animated.View
+            style={{
+              flex: 1,
+              opacity: contentOpacity,
+              transform: [{ translateX: contentTranslateX }],
+            }}
+          >
           {isLoading ? (
             <GroupsLoadingBlock label="Loading requests..." />
           ) : isError ? (
             <GroupsErrorState
-              message={error?.message || 'Could not load connection requests.'}
+              message={error?.message || 'Could not load friend requests.'}
               onRetry={() => refetch()}
             />
           ) : items.length === 0 ? (
             <GroupsEmptyState
               icon="UserCheck"
-              title={tab === 'incoming' ? 'No incoming requests' : 'No sent requests'}
+              title={tab === 'incoming' ? 'No friend requests' : 'No sent requests'}
               description={
                 tab === 'incoming'
-                  ? 'When someone sends you a connection request, it will appear here.'
+                  ? 'When someone sends you a friend request, it will appear here.'
                   : 'Requests you send to others will appear here until accepted or declined.'
               }
             />
@@ -1724,28 +1876,66 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
             <FlatList
               data={items}
               keyExtractor={(item) => item.id}
-              contentContainerStyle={{ gap: 10, paddingBottom: 32 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingBottom: 32 }}
+              refreshControl={
+                <RefreshControl
+                  refreshing={isLoading}
+                  onRefresh={() => { refetch(); }}
+                  tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
+                  colors={['#4F46E5']}
+                  progressBackgroundColor={isDark ? '#000000' : '#FFFFFF'}
+                />
+              }
               renderItem={({ item }) => {
                 const person = tab === 'incoming' ? item.fromUser : item.toUser;
                 if (!person) return null;
                 const isBusy = busyId === item.id;
                 return (
-                  <View style={[s.card, { gap: 12 }]}>
+                  <View
+                    style={{
+                      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+                      borderWidth: 1,
+                      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+                      borderRadius: 22,
+                      padding: 14,
+                      gap: 12,
+                    }}
+                  >
                     <TouchableOpacity
                       onPress={() => onOpenUserProfile(person.id)}
+                      activeOpacity={0.8}
                       style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
                     >
-                      <Avatar name={person.displayName} avatarUrl={person.avatarUrl} size={42} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 15, fontWeight: '700', color: c.textPrimary }}>
+                      <Avatar name={person.displayName} avatarUrl={person.avatarUrl} size={48} />
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text
+                          style={{
+                            fontSize: 15.5,
+                            fontWeight: '800',
+                            color: isDark ? '#FFFFFF' : '#0F172A',
+                            letterSpacing: -0.2,
+                          }}
+                          numberOfLines={1}
+                        >
                           {person.displayName}
                         </Text>
-                        {person.username ? (
-                          <Text style={{ fontSize: 13, color: c.textMuted }}>
-                            @{person.username}
-                          </Text>
-                        ) : null}
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: '500',
+                            color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
+                          }}
+                          numberOfLines={1}
+                        >
+                          {person.username ? `@${person.username}` : 'Artha member'}
+                        </Text>
                       </View>
+                      <AppIcon
+                        name="ChevronRight"
+                        size={17}
+                        color={isDark ? 'rgba(255, 255, 255, 0.35)' : '#94A3B8'}
+                      />
                     </TouchableOpacity>
 
                     {tab === 'incoming' ? (
@@ -1753,32 +1943,144 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                         <TouchableOpacity
                           onPress={() => handleAccept(item.id, person.displayName)}
                           disabled={isBusy}
-                          style={[s.primaryBtn, { flex: 1, paddingVertical: 10 }]}
+                          activeOpacity={0.84}
+                          style={{
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                            paddingVertical: 11,
+                            borderRadius: 999,
+                            backgroundColor: isDark ? 'rgba(74, 222, 128, 0.16)' : '#E8F7F0',
+                            borderWidth: 1,
+                            borderColor: isDark ? 'rgba(74, 222, 128, 0.38)' : '#BFE8D6',
+                          }}
                         >
-                          <Text style={s.primaryBtnText}>Accept</Text>
+                          {isBusy ? (
+                            <ActivityIndicator size="small" color={isDark ? '#4ADE80' : '#059669'} />
+                          ) : (
+                            <>
+                              <AppIcon
+                                name="Check"
+                                size={15}
+                                color={isDark ? '#4ADE80' : '#059669'}
+                                strokeWidth={2.6}
+                              />
+                              <Text
+                                style={{
+                                  fontSize: 13.5,
+                                  fontWeight: '800',
+                                  color: isDark ? '#4ADE80' : '#065F46',
+                                }}
+                              >
+                                Accept
+                              </Text>
+                            </>
+                          )}
                         </TouchableOpacity>
+
                         <TouchableOpacity
                           onPress={() => handleDecline(item.id)}
                           disabled={isBusy}
-                          style={[s.secondaryBtn, { flex: 1, paddingVertical: 10 }]}
+                          activeOpacity={0.84}
+                          style={{
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                            paddingVertical: 11,
+                            borderRadius: 999,
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+                            borderWidth: 1,
+                            borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+                          }}
                         >
-                          <Text style={s.secondaryBtnText}>Decline</Text>
+                          <AppIcon
+                            name="X"
+                            size={15}
+                            color={isDark ? 'rgba(255, 255, 255, 0.78)' : '#475569'}
+                            strokeWidth={2.4}
+                          />
+                          <Text
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: '700',
+                              color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#334155',
+                            }}
+                          >
+                            Decline
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     ) : (
-                      <TouchableOpacity
-                        onPress={() => handleCancel(item.id)}
-                        disabled={isBusy}
-                        style={[s.secondaryBtn, { paddingVertical: 10 }]}
-                      >
-                        <Text style={s.secondaryBtnText}>Cancel Request</Text>
-                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 12,
+                            paddingVertical: 7,
+                            borderRadius: 999,
+                            backgroundColor: isDark ? 'rgba(251, 191, 36, 0.14)' : '#FEF3C7',
+                            borderWidth: 1,
+                            borderColor: isDark ? 'rgba(251, 191, 36, 0.32)' : '#FDE68A',
+                          }}
+                        >
+                          <AppIcon
+                            name="Clock"
+                            size={13}
+                            color={isDark ? '#FBBF24' : '#B45309'}
+                          />
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: '700',
+                              color: isDark ? '#FBBF24' : '#92400E',
+                            }}
+                          >
+                            Pending
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => handleCancel(item.id)}
+                          disabled={isBusy}
+                          activeOpacity={0.84}
+                          style={{
+                            flex: 1,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingVertical: 9,
+                            borderRadius: 999,
+                            backgroundColor: isDark ? 'rgba(248, 113, 113, 0.12)' : '#FEF2F2',
+                            borderWidth: 1,
+                            borderColor: isDark ? 'rgba(248, 113, 113, 0.32)' : '#FECACA',
+                          }}
+                        >
+                          {isBusy ? (
+                            <ActivityIndicator size="small" color={isDark ? '#FCA5A5' : '#DC2626'} />
+                          ) : (
+                            <Text
+                              style={{
+                                fontSize: 13,
+                                fontWeight: '700',
+                                color: isDark ? '#FCA5A5' : '#B91C1C',
+                              }}
+                            >
+                              Cancel Request
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
                     )}
                   </View>
                 );
               }}
             />
           )}
+          </Animated.View>
         </View>
       </View>
     </BottomSheetModal>

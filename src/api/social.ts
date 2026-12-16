@@ -27,26 +27,75 @@ function mapBackendConnectionStatus(status: string | undefined): ConnectionStatu
   }
 }
 
+const usernameAvailabilityCache = new Map<
+  string,
+  { available: boolean; reason?: string; checkedAt: number }
+>();
+const USERNAME_CACHE_TTL_MS = 60_000;
+
 export const socialApi = {
+  checkUsernameAvailability: async (
+    rawUsername: string,
+  ): Promise<{ available: boolean; normalizedUsername: string; reason?: string }> => {
+    const normalized = rawUsername.trim().replace(/^@/, '').toLowerCase();
+    const cached = usernameAvailabilityCache.get(normalized);
+    if (cached && Date.now() - cached.checkedAt < USERNAME_CACHE_TTL_MS) {
+      return {
+        available: cached.available,
+        normalizedUsername: normalized,
+        reason: cached.reason,
+      };
+    }
+    const res = await apiClient.request<{
+      available: boolean;
+      normalizedUsername?: string;
+      reason?: string;
+    }>(`/users/username/availability?username=${encodeURIComponent(normalized)}`, {
+      method: 'GET',
+    });
+    const result = {
+      available: Boolean(res?.available),
+      normalizedUsername: res?.normalizedUsername ?? normalized,
+      reason: res?.reason,
+    };
+    usernameAvailabilityCache.set(normalized, {
+      available: result.available,
+      reason: result.reason,
+      checkedAt: Date.now(),
+    });
+    return result;
+  },
+
+  updateUsername: async (username: string): Promise<{ username: string }> => {
+    const normalized = username.trim().replace(/^@/, '');
+    const res = await apiClient.request<{ username: string }>('/users/me/username', {
+      method: 'PATCH',
+      body: { username: normalized },
+    });
+    usernameAvailabilityCache.delete(normalized.toLowerCase());
+    return res;
+  },
+
   getMyProfile: async (): Promise<SocialProfileMe> => {
     const res = await apiClient.request<any>('/users/me/privacy', {
       method: 'GET',
     });
-    const p = res?.profile ?? res ?? {};
+    const p = res?.profile ?? {};
+    const prefs = res?.preferences ?? p.privacySettings ?? res ?? {};
     return {
-      id: p.id ?? '',
-      username: p.username ?? null,
-      displayName: p.displayName ?? '',
-      avatarUrl: p.avatarUrl ?? null,
-      shareUrl: p.shareUrl ?? '',
-      qrPayload: p.qrPayload ?? '',
+      id: p.id ?? res?.id ?? '',
+      username: p.username ?? res?.username ?? null,
+      displayName: p.displayName ?? res?.displayName ?? '',
+      avatarUrl: p.avatarUrl ?? res?.avatarUrl ?? null,
+      shareUrl: p.shareUrl ?? res?.shareUrl ?? '',
+      qrPayload: p.qrPayload ?? res?.qrPayload ?? '',
       privacySettings: {
-        discoverableByUsername: p.privacySettings?.discoverableByUsername ?? p.discoverableByUsername ?? true,
-        discoverableByDisplayName: p.privacySettings?.discoverableByDisplayName ?? p.discoverableByDisplayName ?? true,
-        discoverableByEmail: p.privacySettings?.discoverableByEmail ?? p.discoverableByEmail ?? true,
-        discoverableByPhone: p.privacySettings?.discoverableByPhone ?? p.discoverableByPhone ?? true,
-        allowConnectionRequests: p.privacySettings?.allowConnectionRequests ?? p.allowConnectionRequests ?? 'EVERYONE',
-        allowPaymentReminders: p.privacySettings?.allowPaymentReminders ?? p.allowPaymentReminders ?? true,
+        discoverableByUsername: prefs.discoverableByUsername ?? true,
+        discoverableByDisplayName: prefs.discoverableByDisplayName ?? true,
+        discoverableByEmail: prefs.discoverableByEmail ?? true,
+        discoverableByPhone: prefs.discoverableByPhone ?? true,
+        allowConnectionRequests: prefs.allowConnectionRequests ?? 'EVERYONE',
+        allowPaymentReminders: prefs.allowPaymentReminders ?? true,
       },
     };
   },
@@ -119,7 +168,13 @@ export const socialApi = {
       `/users/${encodeURIComponent(userId)}/profile`,
       { method: 'GET' },
     );
-    return res.user ?? res.profile ?? res;
+    const p = res.user ?? res.profile ?? res;
+    return {
+      ...p,
+      connectionStatus: mapBackendConnectionStatus(p.connectionStatus),
+      requestId: p.requestId ?? p.connectionId ?? null,
+      mutualGroupsCount: p.mutualGroupsCount ?? p.mutualConnectionCount ?? 0,
+    };
   },
 
   getUserByUsername: async (username: string): Promise<PublicUserProfile> => {
@@ -127,16 +182,54 @@ export const socialApi = {
       `/users/${encodeURIComponent(username.replace(/^@/, ''))}/profile`,
       { method: 'GET' },
     );
-    return res.user ?? res.profile ?? res;
+    const p = res.user ?? res.profile ?? res;
+    return {
+      ...p,
+      connectionStatus: mapBackendConnectionStatus(p.connectionStatus),
+      requestId: p.requestId ?? p.connectionId ?? null,
+      mutualGroupsCount: p.mutualGroupsCount ?? p.mutualConnectionCount ?? 0,
+    };
   },
 
   resolveQrPayload: async (payload: string): Promise<PublicUserProfile> => {
-    const cleaned = payload.replace(/^artha:\/\/u\//i, '').replace(/^@/, '').trim();
+    const raw = payload.trim().split('|')[0].trim();
+    let cleaned = raw;
+
+    // Strip custom scheme or https URL prefixes + query/hash/pipe/trailing slashes
+    const urlMatch = raw.match(/(?:artha:\/\/(?:u|profile)\/|https?:\/\/[^/]+\/(?:u|profile)\/)([^/?#|\s]+)/i);
+    if (urlMatch?.[1]) {
+      cleaned = urlMatch[1];
+    } else {
+      cleaned = raw
+        .replace(/^artha:\/\/(?:u|profile)\//i, '')
+        .split('?')[0]
+        .split('#')[0]
+        .split('|')[0]
+        .replace(/\/+$/, '');
+    }
+
+    try {
+      cleaned = decodeURIComponent(cleaned);
+    } catch {
+      // keep raw cleaned string
+    }
+    cleaned = cleaned.replace(/^@+/, '').trim();
+
+    if (!cleaned || cleaned.toLowerCase() === 'me') {
+      throw new Error('Invalid or outdated QR code. Ask your friend to reopen their My QR screen.');
+    }
+
     const res = await apiClient.request<any>(
       `/users/${encodeURIComponent(cleaned)}/profile`,
       { method: 'GET' },
     );
-    return res.user ?? res.profile ?? res;
+    const p = res.user ?? res.profile ?? res;
+    return {
+      ...p,
+      connectionStatus: mapBackendConnectionStatus(p.connectionStatus),
+      requestId: p.requestId ?? p.connectionId ?? null,
+      mutualGroupsCount: p.mutualGroupsCount ?? p.mutualConnectionCount ?? 0,
+    };
   },
 
   listConnections: async (
@@ -202,12 +295,22 @@ export const socialApi = {
     return { incoming, outgoing };
   },
 
-  sendConnectionRequest: async (targetUserId: string): Promise<ConnectionRequestView> => {
+  sendConnectionRequest: async (
+    targetUserId: string,
+    options?: { source?: 'MANUAL' | 'QR' },
+  ): Promise<ConnectionRequestView & { autoAccepted?: boolean }> => {
     const res = await apiClient.request<any>(
       '/connections/requests',
-      { method: 'POST', body: { recipientId: targetUserId } },
+      {
+        method: 'POST',
+        body: {
+          recipientId: targetUserId,
+          ...(options?.source ? { source: options.source } : {}),
+        },
+      },
     );
-    return res.request ?? res;
+    const req = res.request ?? res.connection ?? res;
+    return { ...req, autoAccepted: Boolean(res?.autoAccepted) };
   },
 
   acceptConnectionRequest: async (requestId: string): Promise<ConnectionView> => {

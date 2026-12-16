@@ -733,11 +733,50 @@ export const SettlementDetailModal: React.FC<{
   onClose: () => void;
 }> = ({ visible, settlement, onClose }) => {
   const { colors: c, isDark } = useTheme();
+  const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const [busy, setBusy] = useState(false);
 
   if (!settlement) return null;
   const sym = getCurrencySymbol(settlement.currency);
+  const isReceiver = Boolean(user?.id && settlement.toUserId === user.id);
+
+  const handleVerify = async (action: 'CONFIRM' | 'REJECT') => {
+    if (action === 'REJECT') {
+      const ok = await alert.confirm({
+        title: 'Payment not received?',
+        message:
+          'This will mark the settlement as pending again and notify the sender to re-verify the payment.',
+        confirmText: 'Reject & Re-verify',
+        cancelText: 'Cancel',
+        type: 'danger',
+      });
+      if (!ok) return;
+    }
+    setBusy(true);
+    try {
+      await balancesAndSettlementsApi.verifySettlement(
+        settlement.id,
+        action,
+        action === 'REJECT' ? 'Receiver could not verify payment receipt' : undefined,
+      );
+      invalidateAllGroupsFinancialViews(settlement.groupId ?? undefined);
+      if (action === 'CONFIRM') {
+        toast.success('Payment verified and confirmed!', 'Verified');
+      } else {
+        toast.info('Marked pending — sender notified to re-verify.', 'Pending Re-verification');
+      }
+      onClose();
+    } catch (err: any) {
+      const { title, message } = describeApiError(
+        err,
+        action === 'CONFIRM' ? 'verify payment' : 'reject payment',
+      );
+      toast.error(message, title);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleReverse = async () => {
     const ok = await alert.confirm({
@@ -796,7 +835,59 @@ export const SettlementDetailModal: React.FC<{
             </View>
           ) : null}
 
-          {!settlement.isReversed ? (
+          {!settlement.isReversed && isReceiver ? (
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: c.textMuted, textAlign: 'center' }}>
+                Did you receive this payment from {settlement.fromDisplayName}?
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity
+                  onPress={() => handleVerify('CONFIRM')}
+                  disabled={busy}
+                  activeOpacity={0.84}
+                  style={{
+                    flex: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 12,
+                    borderRadius: 999,
+                    backgroundColor: isDark ? 'rgba(74, 222, 128, 0.16)' : '#E8F7F0',
+                    borderWidth: 1,
+                    borderColor: isDark ? 'rgba(74, 222, 128, 0.38)' : '#BFE8D6',
+                  }}
+                >
+                  <AppIcon name="Check" size={16} color={isDark ? '#4ADE80' : '#059669'} strokeWidth={2.6} />
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: isDark ? '#4ADE80' : '#065F46' }}>
+                    {busy ? 'Saving...' : 'Confirm Received'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => handleVerify('REJECT')}
+                  disabled={busy}
+                  activeOpacity={0.84}
+                  style={{
+                    flex: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 12,
+                    borderRadius: 999,
+                    backgroundColor: isDark ? 'rgba(248, 113, 113, 0.14)' : '#FEF2F2',
+                    borderWidth: 1,
+                    borderColor: isDark ? 'rgba(248, 113, 113, 0.34)' : '#FECACA',
+                  }}
+                >
+                  <AppIcon name="X" size={16} color={isDark ? '#FCA5A5' : '#DC2626'} strokeWidth={2.4} />
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#FCA5A5' : '#B91C1C' }}>
+                    Not Received
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : !settlement.isReversed ? (
             <TouchableOpacity onPress={handleReverse} disabled={busy} style={s.secondaryBtn}>
               <AppIcon name="RotateCcw" size={16} color={c.negative} />
               <Text style={[s.secondaryBtnText, { color: c.negative }]}>

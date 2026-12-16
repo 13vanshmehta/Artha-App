@@ -268,7 +268,7 @@ const makeStyles = (c: Palette, isDark: boolean) =>
       shadowOffset: { width: 0, height: 4 },
       shadowOpacity: isDark ? 0 : 0.08,
       shadowRadius: 10,
-      elevation: isDark ? 0 : 3,
+      elevation: 0,
     },
     bellBadge: {
       position: 'absolute',
@@ -325,7 +325,7 @@ const makeStyles = (c: Palette, isDark: boolean) =>
       shadowOffset: { width: 0, height: 2 },
       shadowOpacity: isDark ? 0 : 0.06,
       shadowRadius: 6,
-      elevation: isDark ? 0 : 2,
+      elevation: 0,
     },
     cancelBtnText: {
       fontSize: 16,

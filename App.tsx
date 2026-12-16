@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Linking } from 'react-native';
 import {
+  AppState,
   StatusBar,
   StyleSheet,
   View,
@@ -24,8 +25,11 @@ import {
   GroupsTabSkeleton,
   TrackerTabSkeleton,
 } from './src/components/common/Skeleton';
+import { OverviewSkeleton } from './src/components/common/OverviewSkeleton';
+import { TabTransitionView } from './src/components/common/TabTransitionView';
 import { ToastHost } from './src/components/common/ToastHost';
 import { AlertHost } from './src/components/common/AlertHost';
+import { alert } from './src/context/AlertContext';
 import { ToastProvider, toast } from './src/context/ToastContext';
 import { AlertProvider } from './src/context/AlertContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
@@ -77,6 +81,15 @@ function AppContent() {
 
   // Lazy-mount tabs only when visited so startup doesn't load all 4 screens at once
   const [visitedTabs, setVisitedTabs] = useState<Set<TabKey>>(() => new Set(['Home']));
+  // Track per-tab visit count so each revisit replays skeleton + entrance animation + fresh reload
+  const [tabVisits, setTabVisits] = useState<Record<TabKey, number>>({
+    Home: 1,
+    'PE Tracker': 0,
+    Groups: 0,
+    Account: 0,
+  });
+  const lastActivatedTabRef = useRef<TabKey>('Home');
+
   const markTabVisited = useCallback((tab: TabKey) => {
     setVisitedTabs((prev) => {
       if (prev.has(tab)) return prev;
@@ -84,6 +97,23 @@ function AppContent() {
       next.add(tab);
       return next;
     });
+
+    if (lastActivatedTabRef.current !== tab) {
+      lastActivatedTabRef.current = tab;
+      setTabVisits((prev) => ({
+        ...prev,
+        [tab]: prev[tab] + 1,
+      }));
+      // Reload fresh data whenever the user visits a tab
+      if (tab === 'Home') {
+        queryClient.invalidateQueries(['home']);
+      } else if (tab === 'PE Tracker') {
+        queryClient.invalidateQueries(['transactions']);
+      } else if (tab === 'Groups') {
+        queryClient.invalidateQueries(['groups']);
+        queryClient.invalidateQueries(['overallBalances']);
+      }
+    }
   }, []);
 
   // Tracks if scroll was triggered programmatically (via bottom tab tap)
@@ -209,6 +239,53 @@ function AppContent() {
   const [groupsDeepLink, setGroupsDeepLink] = useState<GroupsDeepLinkRequest | null>(null);
   const [pendingLink, setPendingLink] = useState<ArthaLink | null>(null);
   const appReady = !showSplash && status === 'authenticated';
+
+  // Ask for notification permission every time the user opens the authenticated app
+  // if notifications are disabled, and sync fresh notifications on foreground.
+  const promptedNotifThisLaunchRef = useRef(false);
+  useEffect(() => {
+    if (!appReady) {
+      promptedNotifThisLaunchRef.current = false;
+      return;
+    }
+
+    const checkAndSyncNotifications = async (shouldPrompt: boolean) => {
+      notificationService.syncFromBackend().catch(() => {});
+      if (!shouldPrompt || promptedNotifThisLaunchRef.current) return;
+
+      const enabled = await notificationService.hasPermission();
+      if (enabled) return;
+
+      promptedNotifThisLaunchRef.current = true;
+      alert.show({
+        title: 'Enable Notifications',
+        message:
+          'Turn on notifications so you never miss group splits, payment reminders, or security alerts.',
+        type: 'info',
+        icon: 'Bell',
+        confirmText: 'Enable',
+        cancelText: 'Not Now',
+        onConfirm: async () => {
+          const granted = await notificationService.requestPermission();
+          if (!granted) {
+            Linking.openSettings().catch(() => {});
+          }
+        },
+      });
+    };
+
+    checkAndSyncNotifications(true);
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkAndSyncNotifications(false);
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [appReady]);
 
   const openLink = useCallback(
     (link: ArthaLink) => {
@@ -578,31 +655,48 @@ function AppContent() {
       >
         {/* 1. Home Dashboard */}
         <View style={{ width: windowWidth, height: '100%' }}>
-          <HomeScreen
-            userName={user?.displayName || 'User'}
-            userAvatarUrl={user?.avatarUrl}
-            onScrollingChange={setIsScrolling}
-            onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
-            onNavigateToTab={handleSelectTab}
-            onOpenAddTransaction={handleOpenAdd}
-            onEditTransaction={handleOpenEdit}
-            onOpenNotificationActivity={handleOpenNotificationActivity}
-            onOpenCollaborativeSource={handleOpenCollaborativeSource}
-          />
+          <TabTransitionView
+            visitCount={tabVisits.Home}
+            skeleton={
+              <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 18 }}>
+                <OverviewSkeleton />
+              </View>
+            }
+            backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+          >
+            <HomeScreen
+              userName={user?.displayName || 'User'}
+              userAvatarUrl={user?.avatarUrl}
+              tabVisitCount={tabVisits.Home}
+              onScrollingChange={setIsScrolling}
+              onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
+              onNavigateToTab={handleSelectTab}
+              onOpenAddTransaction={handleOpenAdd}
+              onEditTransaction={handleOpenEdit}
+              onOpenNotificationActivity={handleOpenNotificationActivity}
+              onOpenCollaborativeSource={handleOpenCollaborativeSource}
+            />
+          </TabTransitionView>
         </View>
 
         {/* 2. PE Tracker (Lazy-mounted on first visit) */}
         <View style={{ width: windowWidth, height: '100%' }}>
           {visitedTabs.has('PE Tracker') ? (
-            <TrackerScreen
-              focusRequest={trackerFocus}
-              onScrollingChange={setIsScrolling}
-              onOpenAddTransaction={handleOpenAdd}
-              onEditTransaction={handleOpenEdit}
-              onDuplicateTransaction={handleDuplicateTransaction}
-              onDeleteTransaction={handleDeleteTransaction}
-              onOpenCollaborativeSource={handleOpenCollaborativeSource}
-            />
+            <TabTransitionView
+              visitCount={tabVisits['PE Tracker']}
+              skeleton={<TrackerTabSkeleton />}
+              backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+            >
+              <TrackerScreen
+                focusRequest={trackerFocus}
+                onScrollingChange={setIsScrolling}
+                onOpenAddTransaction={handleOpenAdd}
+                onEditTransaction={handleOpenEdit}
+                onDuplicateTransaction={handleDuplicateTransaction}
+                onDeleteTransaction={handleDeleteTransaction}
+                onOpenCollaborativeSource={handleOpenCollaborativeSource}
+              />
+            </TabTransitionView>
           ) : (
             <TrackerTabSkeleton />
           )}
@@ -611,11 +705,17 @@ function AppContent() {
         {/* 3. Groups (Bill Splitting, Lazy-mounted on first visit) */}
         <View style={{ width: windowWidth, height: '100%' }}>
           {visitedTabs.has('Groups') ? (
-            <GroupsScreen
-              onScrollingChange={setIsScrolling}
-              onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
-              deepLinkRequest={groupsDeepLink}
-            />
+            <TabTransitionView
+              visitCount={tabVisits.Groups}
+              skeleton={<GroupsTabSkeleton />}
+              backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+            >
+              <GroupsScreen
+                onScrollingChange={setIsScrolling}
+                onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
+                deepLinkRequest={groupsDeepLink}
+              />
+            </TabTransitionView>
           ) : (
             <GroupsTabSkeleton />
           )}
@@ -624,7 +724,13 @@ function AppContent() {
         {/* 4. Account Screen (Lazy-mounted on first visit) */}
         <View style={{ width: windowWidth, height: '100%' }}>
           {visitedTabs.has('Account') ? (
-            <AccountScreen onScrollingChange={setIsScrolling} />
+            <TabTransitionView
+              visitCount={tabVisits.Account}
+              skeleton={<AccountTabSkeleton />}
+              backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+            >
+              <AccountScreen onScrollingChange={setIsScrolling} />
+            </TabTransitionView>
           ) : (
             <AccountTabSkeleton />
           )}

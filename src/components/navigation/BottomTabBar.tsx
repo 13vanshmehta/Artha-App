@@ -225,10 +225,11 @@ const GroupsGlyph: React.FC<{ isActive: boolean; color: string; size: number }> 
  */
 const AccountAvatar: React.FC<{
   isActive: boolean;
+  accentColor: string;
   userAvatarUrl?: string | null;
   userName?: string | null;
   size?: number;
-}> = ({ isActive, userAvatarUrl, userName, size = 22 }) => {
+}> = ({ isActive, accentColor, userAvatarUrl, userName, size = 22 }) => {
   const { isDark } = useTheme();
   const initial = (userName?.trim()?.[0] || 'A').toUpperCase();
 
@@ -240,7 +241,7 @@ const AccountAvatar: React.FC<{
           width: size + 4,
           height: size + 4,
           borderRadius: (size + 4) / 2,
-          borderColor: isActive ? (isDark ? '#FFFFFF' : colors.navyDeep) : 'transparent',
+          borderColor: isActive ? accentColor : 'transparent',
           borderWidth: isActive ? 2 : 0,
         },
       ]}
@@ -267,7 +268,7 @@ const AccountAvatar: React.FC<{
               height: size,
               borderRadius: size / 2,
               backgroundColor: isActive
-                ? (isDark ? '#FFFFFF' : colors.navyDeep)
+                ? accentColor
                 : (isDark ? '#262626' : '#E2E8F0'),
             },
           ]}
@@ -277,7 +278,7 @@ const AccountAvatar: React.FC<{
               styles.avatarInitial,
               {
                 color: isActive
-                  ? (isDark ? '#000000' : '#FFFFFF')
+                  ? '#FFFFFF'
                   : (isDark ? '#A1A1AA' : '#475569'),
                 fontSize: size * 0.44,
               },
@@ -314,11 +315,66 @@ const TabIcon: React.FC<TabIconProps> = ({
   return (
     <AccountAvatar
       isActive={isActive}
+      accentColor={color}
       userAvatarUrl={userAvatarUrl}
       userName={userName}
       size={size}
     />
   );
+};
+
+interface TabAccentTheme {
+  lightText: string;
+  darkText: string;
+  lightBg: string;
+  lightBgTransparent: string;
+  darkBg: string;
+  darkBgTransparent: string;
+  lightBorder: string;
+  darkBorder: string;
+}
+
+const TAB_ACCENTS: Record<TabKey, TabAccentTheme> = {
+  Home: {
+    lightText: '#5B5BD6',
+    darkText: '#A5B4FC',
+    lightBg: 'rgba(91, 91, 214, 0.13)',
+    lightBgTransparent: 'rgba(91, 91, 214, 0)',
+    darkBg: 'rgba(129, 140, 248, 0.18)',
+    darkBgTransparent: 'rgba(129, 140, 248, 0)',
+    lightBorder: 'rgba(91, 91, 214, 0.18)',
+    darkBorder: 'rgba(165, 180, 252, 0.25)',
+  },
+  'PE Tracker': {
+    lightText: '#D97706',
+    darkText: '#FBBF24',
+    lightBg: 'rgba(245, 158, 11, 0.15)',
+    lightBgTransparent: 'rgba(245, 158, 11, 0)',
+    darkBg: 'rgba(251, 191, 36, 0.18)',
+    darkBgTransparent: 'rgba(251, 191, 36, 0)',
+    lightBorder: 'rgba(217, 119, 6, 0.18)',
+    darkBorder: 'rgba(251, 191, 36, 0.26)',
+  },
+  Groups: {
+    lightText: '#C026D3',
+    darkText: '#E879F9',
+    lightBg: 'rgba(192, 38, 211, 0.12)',
+    lightBgTransparent: 'rgba(192, 38, 211, 0)',
+    darkBg: 'rgba(232, 121, 249, 0.18)',
+    darkBgTransparent: 'rgba(232, 121, 249, 0)',
+    lightBorder: 'rgba(192, 38, 211, 0.18)',
+    darkBorder: 'rgba(232, 121, 249, 0.26)',
+  },
+  Account: {
+    lightText: '#0284C7',
+    darkText: '#38BDF8',
+    lightBg: 'rgba(14, 165, 233, 0.14)',
+    lightBgTransparent: 'rgba(14, 165, 233, 0)',
+    darkBg: 'rgba(56, 189, 248, 0.18)',
+    darkBgTransparent: 'rgba(56, 189, 248, 0)',
+    lightBorder: 'rgba(2, 132, 199, 0.18)',
+    darkBorder: 'rgba(56, 189, 248, 0.26)',
+  },
 };
 
 const TABS: { key: TabKey; label: string }[] = [
@@ -465,8 +521,8 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
           styles.capsuleContainer,
           {
             width: capsuleWidth,
-            backgroundColor: isDark ? 'rgba(0, 0, 0, 0.96)' : 'rgba(255, 255, 255, 0.94)',
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.85)',
+            backgroundColor: isDark ? 'rgba(0, 0, 0, 0.96)' : 'rgba(255, 255, 255, 0.96)',
+            borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(226, 232, 240, 0.9)',
           },
         ]}
       >
@@ -474,6 +530,8 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
           const isActive = currentTab === tab.key;
           const anim = getTabAnim(tab.key, index);
           const maxLabelWidth = TAB_MAX_WIDTHS[tab.key];
+          const accent = TAB_ACCENTS[tab.key];
+          const activeColor = isDark ? accent.darkText : accent.lightText;
 
           // Text unmasking width: reveals from 0 to full width next to the icon
           const animatedMaxWidth = anim.interpolate({
@@ -505,20 +563,20 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
             outputRange: [10, 14],
           });
 
-          // Active pill background color highlight
+          // Active pill background color highlight (per-tab tinted pill)
           const animatedBgColor = anim.interpolate({
             inputRange: [0, 1],
             outputRange: isDark
-              ? ['rgba(255, 255, 255, 0)', 'rgba(255, 255, 255, 0.12)']
-              : ['rgba(3, 29, 68, 0)', 'rgba(3, 29, 68, 0.08)'],
+              ? [accent.darkBgTransparent, accent.darkBg]
+              : [accent.lightBgTransparent, accent.lightBg],
           });
 
-          // Active pill subtle border
+          // Active pill subtle tinted border
           const animatedBorderColor = anim.interpolate({
             inputRange: [0, 1],
             outputRange: isDark
-              ? ['rgba(255, 255, 255, 0)', 'rgba(255, 255, 255, 0.16)']
-              : ['rgba(3, 29, 68, 0)', 'rgba(3, 29, 68, 0.05)'],
+              ? [accent.darkBgTransparent, accent.darkBorder]
+              : [accent.lightBgTransparent, accent.lightBorder],
           });
 
           return (
@@ -546,8 +604,8 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
                   tab={tab.key}
                   color={
                     isActive
-                      ? (isDark ? '#FFFFFF' : colors.navyDeep)
-                      : (isDark ? 'rgba(255, 255, 255, 0.42)' : '#64748B')
+                      ? activeColor
+                      : (isDark ? 'rgba(255, 255, 255, 0.5)' : '#64748B')
                   }
                   size={22}
                   isActive={isActive}
@@ -578,7 +636,7 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
                         styles.tabLabel,
                         {
                           width: maxLabelWidth,
-                          color: isDark ? '#FFFFFF' : colors.navyDeep,
+                          color: activeColor,
                         },
                       ]}
                     >

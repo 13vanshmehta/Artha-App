@@ -51,13 +51,26 @@ function visualForNotificationType(type: string): {
   }
 }
 
+function formatLegacyPaiseText(text: string): string {
+  // Normalize legacy backend messages like "50000 INR" -> "₹500"
+  return text.replace(/\b(\d+)\s+INR\b/g, (_m, rawMinor: string) => {
+    const val = Number(rawMinor);
+    if (!Number.isFinite(val)) return _m;
+    const rupees = val / 100;
+    return `₹${rupees.toLocaleString('en-IN', {
+      minimumFractionDigits: rupees % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    })}`;
+  });
+}
+
 function mapBackendNotification(row: BackendNotificationRow): NotificationItem {
   const createdMs = new Date(row.createdAt).getTime() || Date.now();
   const visual = visualForNotificationType(row.type);
   return {
     id: row.id,
-    title: row.title,
-    message: row.body,
+    title: formatLegacyPaiseText(row.title),
+    message: formatLegacyPaiseText(row.body),
     timestamp: formatNotificationTime(createdMs),
     createdAt: createdMs,
     dateGroup: computeDateGroup(createdMs),
@@ -272,6 +285,8 @@ export function notificationDeepLink(item: Pick<NotificationItem, 'id' | 'payloa
   });
 }
 
+let hasCompletedInitialSync = false;
+
 export const notificationService = {
   /**
    * Get all current real notifications.
@@ -333,9 +348,11 @@ export const notificationService = {
         '/notifications?limit=50',
         { method: 'GET' },
       );
+      const existing = loadFromStorage();
+      const existingIds = new Set(existing.map((n) => n.id));
       const serverItems = (res?.items ?? []).map(mapBackendNotification);
       const serverIds = new Set(serverItems.map((n) => n.id));
-      const localOnly = loadFromStorage().filter(
+      const localOnly = existing.filter(
         (n) => !serverIds.has(n.id) && !UUID_RE.test(n.id),
       );
       const merged = [...serverItems, ...localOnly]
@@ -343,6 +360,26 @@ export const notificationService = {
         .slice(0, MAX_NOTIFICATIONS);
       persistToStorage(merged);
       notifySubscribers();
+
+      // Surface newly arrived unread server notifications in the OS tray
+      if (hasCompletedInitialSync) {
+        const newlyArrived = serverItems.filter(
+          (n) => !n.read && !existingIds.has(n.id),
+        );
+        for (const item of newlyArrived.slice(0, 3)) {
+          const numericId = Math.abs(
+            item.id.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 7),
+          );
+          triggerSystemTrayNotification(
+            item.title,
+            item.message,
+            numericId,
+            notificationDeepLink(item),
+          ).catch(() => {});
+        }
+      }
+      hasCompletedInitialSync = true;
+
       return merged;
     } catch {
       return loadFromStorage();
@@ -410,20 +447,42 @@ export const notificationService = {
   },
 
   /**
-   * Request system notification permission (Android 13+).
+   * Check whether system notifications are currently enabled without prompting.
+   */
+  async hasPermission(): Promise<boolean> {
+    try {
+      if (Platform.OS === 'android' && Platform.Version >= 33) {
+        return await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        );
+      }
+      const nativeManager = NativeModules.ArthaNotificationManager;
+      if (nativeManager && typeof nativeManager.areNotificationsEnabled === 'function') {
+        return Boolean(await nativeManager.areNotificationsEnabled());
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Request system notification permission (Android 13+ & native bridge if available).
    */
   async requestPermission(): Promise<boolean> {
-    if (Platform.OS !== 'android') return true;
     try {
-      if (Platform.Version >= 33) {
+      if (Platform.OS === 'android' && Platform.Version >= 33) {
         const result = await PermissionsAndroid.request(
           PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
         );
         return result === PermissionsAndroid.RESULTS.GRANTED;
       }
       const nativeManager = NativeModules.ArthaNotificationManager;
+      if (nativeManager && typeof nativeManager.requestNotificationPermission === 'function') {
+        return Boolean(await nativeManager.requestNotificationPermission());
+      }
       if (nativeManager && typeof nativeManager.areNotificationsEnabled === 'function') {
-        return await nativeManager.areNotificationsEnabled();
+        return Boolean(await nativeManager.areNotificationsEnabled());
       }
       return true;
     } catch {

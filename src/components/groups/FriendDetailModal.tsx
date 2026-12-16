@@ -4,19 +4,36 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
+  Image,
+  Platform,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
 import { useTheme } from '../../context/ThemeContext';
 import { toast } from '../../context/ToastContext';
+import { alert } from '../../context/AlertContext';
 import { describeApiError } from '../../utils/apiErrors';
 import { formatPaise } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
 import { sharedExpensesApi } from '../../api/sharedExpenses';
 import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
-import { GroupCategory, SettlementView, SharedExpenseView } from '../../api/groupsTypes';
-import { groupsQueryKeys, useFriendDetail, useGroupsList } from '../../hooks/useGroupsQueries';
+import { socialApi } from '../../api/social';
+import {
+  ConnectionStatus,
+  GroupCategory,
+  PublicUserProfile,
+  SettlementView,
+  SharedExpenseView,
+} from '../../api/groupsTypes';
+import {
+  groupsQueryKeys,
+  invalidateAllSocialViews,
+  useFriendDetail,
+  useGroupsList,
+} from '../../hooks/useGroupsQueries';
 import { queryClient } from '../../state/queryClient';
+import { ProfileCardPopup, ProfileCardPopupData } from './ProfileCardPopup';
 import {
   Avatar,
   BalanceSummaryText,
@@ -60,6 +77,173 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   const [expenses, setExpenses] = useState<SharedExpenseView[]>([]);
   const [settlements, setSettlements] = useState<SettlementView[]>([]);
   const [breakdownExpanded, setBreakdownExpanded] = useState(true);
+  const [publicProfile, setPublicProfile] = useState<PublicUserProfile | null>(null);
+  const [publicProfileLoading, setPublicProfileLoading] = useState(false);
+  const [publicProfileError, setPublicProfileError] = useState<string | null>(null);
+  const [connectionBusy, setConnectionBusy] = useState(false);
+  const [showFullDetail, setShowFullDetail] = useState(false);
+  const [sheetTransitioning, setSheetTransitioning] = useState(false);
+
+  const loadPublicProfile = useCallback(async () => {
+    if (!userId) return;
+    setPublicProfileLoading(true);
+    setPublicProfileError(null);
+    try {
+      const p = await socialApi.getUserProfile(userId);
+      setPublicProfile(p);
+    } catch (err: any) {
+      setPublicProfileError(describeApiError(err, 'load profile').message);
+    } finally {
+      setPublicProfileLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    setShowFullDetail(false);
+    setSheetTransitioning(false);
+  }, [visible, userId]);
+
+  useEffect(() => {
+    if (!visible || !userId) {
+      setPublicProfile(null);
+      setPublicProfileError(null);
+      return;
+    }
+    const status = friend?.user?.connectionStatus;
+    if (!status || status !== ConnectionStatus.CONNECTED) {
+      loadPublicProfile();
+    }
+  }, [visible, userId, friend?.user?.connectionStatus, loadPublicProfile]);
+
+  const showProfilePopup = Boolean(
+    visible && !showFullDetail && !sheetTransitioning,
+  );
+
+  const popupProfile: ProfileCardPopupData | null = useMemo(() => {
+    if (publicProfile) {
+      return {
+        id: publicProfile.id,
+        displayName: publicProfile.displayName,
+        username: publicProfile.username,
+        avatarUrl: publicProfile.avatarUrl,
+        connectionStatus: publicProfile.connectionStatus,
+        requestId: publicProfile.requestId,
+        mutualGroupsCount: publicProfile.mutualGroupsCount,
+        shareUrl: publicProfile.shareUrl,
+      };
+    }
+    if (friend?.user) {
+      return {
+        id: friend.user.id,
+        displayName: friend.user.displayName,
+        username: friend.user.username,
+        avatarUrl: friend.user.avatarUrl,
+        connectionStatus: friend.user.connectionStatus,
+        requestId: friend.user.requestId,
+        mutualGroupsCount: (friend.groupBalances ?? []).length,
+      };
+    }
+    return null;
+  }, [publicProfile, friend]);
+
+  const handleConnectionAction = useCallback(
+    async (
+      action: 'connect' | 'cancel' | 'accept' | 'decline' | 'block' | 'unblock' | 'view_profile',
+    ) => {
+      if (action === 'view_profile') {
+        if (Platform.OS === 'ios') {
+          setSheetTransitioning(true);
+          setTimeout(() => {
+            setShowFullDetail(true);
+            setSheetTransitioning(false);
+          }, 240);
+        } else {
+          setShowFullDetail(true);
+        }
+        return;
+      }
+      if (!popupProfile || connectionBusy) return;
+
+      if (action === 'block') {
+        const ok = await alert.confirm({
+          title: `Block ${popupProfile.displayName}?`,
+          message: 'Blocking removes any connection and prevents future friend requests.',
+          confirmText: 'Block',
+          cancelText: 'Cancel',
+          type: 'danger',
+        });
+        if (!ok) return;
+      }
+
+      if (action === 'cancel') {
+        const ok = await alert.confirm({
+          title: 'Cancel friend request?',
+          message: `Withdraw your pending friend request to ${popupProfile.displayName}?`,
+          confirmText: 'Cancel Request',
+          cancelText: 'Keep',
+          type: 'danger',
+        });
+        if (!ok) return;
+      }
+
+      setConnectionBusy(true);
+      try {
+        if (action === 'connect') {
+          const req = await socialApi.sendConnectionRequest(popupProfile.id);
+          setPublicProfile((prev) =>
+            prev
+              ? { ...prev, connectionStatus: ConnectionStatus.REQUEST_SENT, requestId: req.id }
+              : prev,
+          );
+          toast.success(`Friend request sent to ${popupProfile.displayName}.`, 'Request Sent');
+        } else if (action === 'cancel' && popupProfile.requestId) {
+          await socialApi.cancelConnectionRequest(popupProfile.requestId);
+          setPublicProfile((prev) =>
+            prev ? { ...prev, connectionStatus: ConnectionStatus.NONE, requestId: null } : prev,
+          );
+          toast.success('Friend request cancelled.', 'Cancelled');
+        } else if (action === 'accept' && popupProfile.requestId) {
+          await socialApi.acceptConnectionRequest(popupProfile.requestId);
+          setPublicProfile((prev) =>
+            prev
+              ? { ...prev, connectionStatus: ConnectionStatus.CONNECTED, requestId: null }
+              : prev,
+          );
+          toast.success(`You are now connected with ${popupProfile.displayName}.`, 'Connected');
+        } else if (action === 'decline' && popupProfile.requestId) {
+          await socialApi.declineConnectionRequest(popupProfile.requestId);
+          setPublicProfile((prev) =>
+            prev ? { ...prev, connectionStatus: ConnectionStatus.NONE, requestId: null } : prev,
+          );
+          toast.success('Friend request declined.', 'Declined');
+        } else if (action === 'block') {
+          await socialApi.blockUser(popupProfile.id);
+          setPublicProfile((prev) =>
+            prev
+              ? { ...prev, connectionStatus: ConnectionStatus.BLOCKED, requestId: null }
+              : prev,
+          );
+          toast.success(`${popupProfile.displayName} blocked.`, 'Blocked');
+        } else if (action === 'unblock') {
+          await socialApi.unblockUser(popupProfile.id);
+          setPublicProfile((prev) =>
+            prev ? { ...prev, connectionStatus: ConnectionStatus.NONE, requestId: null } : prev,
+          );
+          toast.success(`${popupProfile.displayName} unblocked.`, 'Unblocked');
+        } else {
+          await loadPublicProfile();
+        }
+        invalidateAllSocialViews();
+        refetch();
+      } catch (err: any) {
+        const { title, message } = describeApiError(err, 'update connection');
+        toast.error(message, title);
+      } finally {
+        setConnectionBusy(false);
+      }
+    },
+    [popupProfile, connectionBusy, loadPublicProfile, refetch],
+  );
 
   const groupMetaById = useMemo(() => {
     const map = new Map<string, { dateIso: string; category: GroupCategory }>();
@@ -138,6 +322,8 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   useEffect(() => {
     if (!userId) return;
     const unsub = queryClient.subscribe(groupsQueryKeys.friendExpenses(userId), () => {
+      const entry = queryClient.getEntry(groupsQueryKeys.friendExpenses(userId));
+      if (!entry.isStale || entry.status === 'loading') return;
       loadHistory();
       refetch();
     });
@@ -164,6 +350,28 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
     }
   };
 
+  if (sheetTransitioning) {
+    return null;
+  }
+
+  if (showProfilePopup) {
+    return (
+      <ProfileCardPopup
+        visible={visible}
+        profile={popupProfile}
+        loading={publicProfileLoading && !popupProfile}
+        errorMsg={publicProfileError}
+        busy={connectionBusy}
+        onClose={onClose}
+        onRetry={() => {
+          loadPublicProfile();
+          refetch();
+        }}
+        onAction={handleConnectionAction}
+      />
+    );
+  }
+
   return (
     <BottomSheetModal visible={visible} onClose={onClose} height="88%" maxHeight="90%">
       <View style={{ flex: 1 }}>
@@ -171,76 +379,50 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 40 }}
         >
-          {/* Artha-themed Profile Banner Header (inside ScrollView so overlapping avatar is never clipped) */}
-          <View
-            style={{
-              backgroundColor: isDark ? c.navyPrimary : c.heroGradientStart,
-              paddingTop: 12,
-              paddingBottom: 48,
-              paddingHorizontal: 16,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              overflow: 'hidden',
-            }}
-          >
-            {/* Subtle decorative accent ring */}
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                right: -32,
-                top: -28,
-                width: 130,
-                height: 130,
-                borderRadius: 65,
-                backgroundColor: 'rgba(255, 255, 255, 0.06)',
-              }}
-            />
-
-            <TouchableOpacity
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: 'rgba(255, 255, 255, 0.16)',
-              }}
-            >
-              <AppIcon name="ChevronLeft" size={20} color="#FFFFFF" />
-            </TouchableOpacity>
-
-            {friend?.user ? (
+          {isLoading ? (
+            <View style={{ padding: 16 }}>
               <TouchableOpacity
-                onPress={() => onOpenProfile(friend.user.id)}
-                accessibilityLabel="View user profile or remove friend"
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 style={{
                   width: 38,
                   height: 38,
                   borderRadius: 19,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: 'rgba(255, 255, 255, 0.16)',
+                  marginBottom: 12,
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F3F6FC',
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
                 }}
               >
-                <AppIcon name="User" size={18} color="#FFFFFF" />
+                <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
               </TouchableOpacity>
-            ) : (
-              <View style={{ width: 38 }} />
-            )}
-          </View>
-
-          {isLoading ? (
-            <View style={{ padding: 16 }}>
               <GroupsLoadingBlock variant="profile" />
             </View>
           ) : isError ? (
             <View style={{ padding: 16 }}>
+              <TouchableOpacity
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: 12,
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F3F6FC',
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+                }}
+              >
+                <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
+              </TouchableOpacity>
               <GroupsErrorState
                 message={error?.message || 'Unable to load friend details.'}
                 onRetry={() => refetch()}
@@ -248,36 +430,272 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
             </View>
           ) : friend?.user ? (
             <>
-              {/* Overlapping Avatar + Name + Overall Summary */}
-              <View style={{ paddingHorizontal: 18, marginTop: -36, gap: 10 }}>
+              {/* Editorial Full-Bleed Gradient Portrait Card (Exact Card 3 Match) */}
+              <View
+                style={{
+                  marginHorizontal: 14,
+                  marginTop: 8,
+                  marginBottom: 14,
+                  padding: 9,
+                  borderRadius: 34,
+                  backgroundColor: isDark ? '#000000' : '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E5E9F2',
+                  shadowColor: isDark ? '#000000' : '#334155',
+                  shadowOffset: { width: 0, height: 14 },
+                  shadowOpacity: isDark ? 0 : 0.12,
+                  shadowRadius: 24,
+                  elevation: isDark ? 0 : 5,
+                }}
+              >
                 <View
                   style={{
-                    width: 76,
-                    height: 76,
-                    borderRadius: 38,
-                    backgroundColor: isDark ? c.midnight : c.surface,
-                    padding: 4,
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    width: '100%',
+                    height: 410,
+                    borderRadius: 26,
+                    overflow: 'hidden',
+                    backgroundColor: isDark ? '#111114' : '#334155',
+                    position: 'relative',
+                    justifyContent: 'flex-end',
                   }}
                 >
-                  <Avatar
-                    name={friend.user.displayName}
-                    avatarUrl={friend.user.avatarUrl}
-                    size={68}
-                  />
-                </View>
+                  {friend.user.avatarUrl ? (
+                    <Image
+                      source={{
+                        uri: friend.user.avatarUrl.includes('googleusercontent.com')
+                          ? friend.user.avatarUrl.replace(/=s\d+(-c)?\b/, '=s800-c')
+                          : friend.user.avatarUrl,
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        width: '100%',
+                        height: '100%',
+                      }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingBottom: 70,
+                        backgroundColor: isDark ? '#0F172A' : '#1E293B',
+                      }}
+                    >
+                      <Avatar
+                        name={friend.user.displayName}
+                        avatarUrl={null}
+                        size={118}
+                      />
+                    </View>
+                  )}
 
-                <View style={{ gap: 2 }}>
-                  <Text style={{ fontSize: 22, fontWeight: '800', color: c.textPrimary }}>
-                    {friend.user.displayName}
-                  </Text>
-                  {friend.user.username ? (
-                    <Text style={{ fontSize: 13, color: c.textMuted, fontWeight: '500' }}>
-                      @{friend.user.username}
-                    </Text>
-                  ) : null}
+                  {/* Smooth feathered bottom scrim (airy, exact Card 3 look) */}
+                  <Svg
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 220,
+                    }}
+                    width="100%"
+                    height="100%"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                  >
+                    <Defs>
+                      <LinearGradient id="profileCardScrim" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0" stopColor="#000000" stopOpacity="0" />
+                        <Stop offset="0.38" stopColor="#000000" stopOpacity="0.2" />
+                        <Stop offset="0.72" stopColor="#000000" stopOpacity="0.54" />
+                        <Stop offset="1" stopColor="#000000" stopOpacity="0.82" />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect x="0" y="0" width="100" height="100" fill="url(#profileCardScrim)" />
+                  </Svg>
+
+                  {/* Floating glass Back button */}
+                  <TouchableOpacity
+                    onPress={onClose}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    style={{
+                      position: 'absolute',
+                      top: 14,
+                      left: 14,
+                      width: 38,
+                      height: 38,
+                      borderRadius: 19,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: 'rgba(0, 0, 0, 0.42)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(255, 255, 255, 0.25)',
+                    }}
+                  >
+                    <AppIcon name="ChevronLeft" size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+
+                  {/* Overlaid White Identity & Stats (Card 3) */}
+                  <View style={{ paddingHorizontal: 18, paddingBottom: 18, gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Text
+                        style={{
+                          fontSize: 25,
+                          fontWeight: '800',
+                          color: '#FFFFFF',
+                          letterSpacing: -0.4,
+                          flexShrink: 1,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {friend.user.displayName}
+                      </Text>
+                      <View
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: 11,
+                          backgroundColor: '#FFFFFF',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <AppIcon name="Check" size={13} color="#0F172A" strokeWidth={3} />
+                      </View>
+                    </View>
+
+                    {friend.user.username ? (
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          color: 'rgba(255, 255, 255, 0.85)',
+                          fontWeight: '500',
+                        }}
+                      >
+                        @{friend.user.username}
+                      </Text>
+                    ) : null}
+
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginTop: 6,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          <AppIcon name="Users" size={14} color="rgba(255, 255, 255, 0.85)" />
+                          <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
+                            {(friend.groupBalances ?? []).length}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          <AppIcon name="Receipt" size={14} color="rgba(255, 255, 255, 0.85)" />
+                          <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
+                            {expenses.length}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {friend.user.connectionStatus === 'NONE' ? (
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={async () => {
+                            try {
+                              await socialApi.sendConnectionRequest(friend.user.id);
+                              toast.success(
+                                `Friend request sent to ${friend.user.displayName}.`,
+                                'Request Sent',
+                              );
+                              refetch();
+                            } catch (err: any) {
+                              const { title, message } = describeApiError(
+                                err,
+                                'send friend request',
+                              );
+                              toast.error(message, title);
+                            }
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 14,
+                            paddingVertical: 8,
+                            borderRadius: 999,
+                            backgroundColor: '#FFFFFF',
+                          }}
+                        >
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
+                            Add Friend
+                          </Text>
+                          <AppIcon name="UserPlus" size={14} color="#0F172A" strokeWidth={2.4} />
+                        </TouchableOpacity>
+                      ) : friend.user.connectionStatus === 'REQUEST_SENT' ? (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 14,
+                            paddingVertical: 8,
+                            borderRadius: 999,
+                            backgroundColor: 'rgba(255, 255, 255, 0.2)',
+                            borderWidth: 1,
+                            borderColor: 'rgba(255, 255, 255, 0.35)',
+                          }}
+                        >
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
+                            Requested
+                          </Text>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={() =>
+                            onAddDirectExpense({
+                              userId: friend.user.id,
+                              displayName: friend.user.displayName,
+                            })
+                          }
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 14,
+                            paddingVertical: 8,
+                            borderRadius: 999,
+                            backgroundColor: '#FFFFFF',
+                          }}
+                        >
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
+                            Split
+                          </Text>
+                          <AppIcon name="Plus" size={14} color="#0F172A" strokeWidth={2.5} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
                 </View>
+              </View>
+
+              {/* Overall Balance Summary + Expandable Breakdown */}
+              <View style={{ paddingHorizontal: 18, gap: 10 }}>
 
                 {/* Overall Balance Line + Expandable Breakdown */}
                 <TouchableOpacity
@@ -437,11 +855,13 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                     paddingHorizontal: 16,
                     paddingVertical: 10,
                     borderRadius: 999,
-                    backgroundColor: c.accent,
+                    backgroundColor: isDark ? '#000000' : '#EDEFFD',
+                    borderWidth: 1,
+                    borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
                   }}
                 >
-                  <AppIcon name="Check" size={15} color={c.onAccent} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.onAccent }}>
+                  <AppIcon name="Check" size={15} color={isDark ? '#E0E7FF' : '#312E81'} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#E0E7FF' : '#312E81' }}>
                     Settle up
                   </Text>
                 </TouchableOpacity>

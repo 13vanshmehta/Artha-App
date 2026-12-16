@@ -16,6 +16,7 @@ import {
   NativeScrollEvent,
   Platform,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Modal } from '../components/common/Modal';
 import { colors } from '../theme/colors';
 import { spacing, shadows } from '../theme/spacing';
@@ -41,6 +42,7 @@ import { secureStorage } from '../services/secureStorage';
 import { UserQrCode } from '../components/common/UserQrCode';
 import { getOrStoreUserQrPayload } from '../utils/qrCode';
 import { useMySocialProfile } from '../hooks/useGroupsQueries';
+import { socialApi } from '../api/social';
 import { fetchGoogleAccountPhoneNumber } from '../services/socialAuth';
 
 interface AccountScreenProps {
@@ -59,6 +61,7 @@ type DetailSheetKey =
   | 'applock'
   | 'sessions'
   | 'help_center'
+  | 'privacy_security'
   | 'blocked_users';
 
 const PIN_KEYPAD_ROWS: string[][] = [
@@ -129,9 +132,8 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
   const [refreshing, setRefreshing] = useState(false);
   const [activeSheet, setActiveSheet] = useState<DetailSheetKey>(null);
-  const [qrArtistic, setQrArtistic] = useState(true);
   const qrSvgRef = useRef<any>(null);
-  const { data: socialProfile } = useMySocialProfile();
+  const { data: socialProfile, refetch: refetchSocialProfile } = useMySocialProfile();
   const userQrPayload = useMemo(() => {
     const preferred =
       socialProfile?.qrPayload ||
@@ -217,6 +219,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
   // Manage Profile state
   const [profileNameInput, setProfileNameInput] = useState(user?.displayName ?? '');
+  const [profileUsernameInput, setProfileUsernameInput] = useState(socialProfile?.username || '');
+  const initialUsernameRef = useRef<string>('');
+  const [usernameCheck, setUsernameCheck] = useState<{
+    status: 'idle' | 'checking' | 'available' | 'unavailable';
+    message?: string;
+  }>({ status: 'idle' });
   const [profileEmailInput, setProfileEmailInput] = useState(user?.email ?? '');
   const [profilePhoneInput, setProfilePhoneInput] = useState(user?.phoneNumber ?? '');
   const [profileUpiInput, setProfileUpiInput] = useState(user?.upiId ?? '');
@@ -417,6 +425,55 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     toast.info(`Theme set to ${newMode === 'dark' ? 'Dark' : 'Light'}.`, 'Appearance');
   };
 
+  // Sync @username input when social profile loads or Edit Profile opens
+  useEffect(() => {
+    if (activeSheet === 'manage_profile') {
+      const resolvedUsername =
+        socialProfile?.username ||
+        (user?.displayName || user?.email?.split('@')[0] || 'artha_user')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 22) ||
+        '';
+      initialUsernameRef.current = resolvedUsername.toLowerCase();
+      setProfileUsernameInput(resolvedUsername);
+      setUsernameCheck({ status: 'idle' });
+    }
+  }, [activeSheet, socialProfile?.username, user?.displayName, user?.email]);
+
+  // Debounced username uniqueness check backed by local Map hash cache + DB @unique index
+  useEffect(() => {
+    if (activeSheet !== 'manage_profile') return;
+    const cleaned = profileUsernameInput.trim().replace(/^@/, '').toLowerCase();
+    const current = (socialProfile?.username || '').toLowerCase();
+    if (!cleaned || cleaned === current || cleaned === initialUsernameRef.current) {
+      setUsernameCheck({ status: 'idle' });
+      return;
+    }
+    if (!/^[a-z0-9_]{3,30}$/.test(cleaned)) {
+      setUsernameCheck({
+        status: 'unavailable',
+        message: 'Use 3–30 letters, numbers, or underscores.',
+      });
+      return;
+    }
+    setUsernameCheck({ status: 'checking' });
+    const timer = setTimeout(() => {
+      socialApi
+        .checkUsernameAvailability(cleaned)
+        .then((res) => {
+          setUsernameCheck(
+            res.available
+              ? { status: 'available', message: `@${cleaned} is available` }
+              : { status: 'unavailable', message: res.reason || 'Already taken' },
+          );
+        })
+        .catch(() => setUsernameCheck({ status: 'idle' }));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [activeSheet, profileUsernameInput, socialProfile?.username]);
+
   // 1. Profile Updation
   const handleSaveProfile = async () => {
     if (!profileNameInput.trim()) {
@@ -444,6 +501,15 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       return;
     }
 
+    const cleanedUsername = profileUsernameInput.trim().replace(/^@/, '');
+    const usernameChanged =
+      cleanedUsername.length > 0 &&
+      cleanedUsername.toLowerCase() !== (socialProfile?.username || '').toLowerCase();
+    if (usernameChanged && usernameCheck.status === 'unavailable') {
+      toast.error(usernameCheck.message || 'Choose a different username.', 'Username Unavailable');
+      return;
+    }
+
     setSavingProfile(true);
     try {
       await updateProfile({
@@ -451,6 +517,10 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
         phoneNumber: profilePhoneInput.trim(),
         ...(upi !== (user?.upiId ?? '') ? { upiId: upi } : {}),
       });
+      if (usernameChanged) {
+        await socialApi.updateUsername(cleanedUsername);
+        refetchSocialProfile();
+      }
       toast.success('Profile updated successfully.', 'Profile Saved');
       setActiveSheet(null);
     } catch (err: any) {
@@ -1025,7 +1095,9 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={isDark ? '#F58A07' : colors.navyPrimary}
+            colors={[isDark ? '#FFFFFF' : '#4F46E5', '#F58A07']}
+            tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
+            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
           />
         }
       >
@@ -1038,73 +1110,242 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             <Text style={styles.headerTitle}>Account</Text>
           </View>
 
-          <View style={styles.statusPill}>
-            <View style={styles.statusDot} />
-            <Text style={styles.statusPillText}>Personal</Text>
-          </View>
+          <TouchableOpacity
+            style={styles.statusPill}
+            activeOpacity={0.78}
+            onPress={() => setActiveSheet('my_qr')}
+            accessibilityRole="button"
+            accessibilityLabel="Open my QR code and share link"
+          >
+            <AppIcon
+              name="QrCode"
+              size={14}
+              color={isDark ? '#7DD3FC' : '#0369A1'}
+            />
+            <Text style={styles.statusPillText} numberOfLines={1}>
+              My QR
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        {/* 2. TOP PROFILE CARD WITH BOTTOM-RIGHT EDIT PENCIL */}
-        <View style={styles.profileCard} testID="profile-card">
-          <TouchableOpacity
-            onPress={() => setActiveSheet('my_qr')}
-            activeOpacity={0.85}
-            accessibilityLabel="Open my Artha QR code"
-            style={{ position: 'relative', marginRight: 14, width: 52, height: 52 }}
+        {/* 2. OWNER EDITORIAL PROFILE CARD (Exact Card 3 Match) */}
+        <View
+          testID="profile-card"
+          style={{
+            marginBottom: 20,
+            padding: 9,
+            borderRadius: 34,
+            backgroundColor: isDark ? '#000000' : '#FFFFFF',
+            borderWidth: 1,
+            borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E5E9F2',
+            shadowColor: isDark ? '#000000' : '#334155',
+            shadowOffset: { width: 0, height: 14 },
+            shadowOpacity: isDark ? 0 : 0.12,
+            shadowRadius: 24,
+            elevation: isDark ? 0 : 5,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              height: 410,
+              borderRadius: 26,
+              overflow: 'hidden',
+              backgroundColor: isDark ? '#0F172A' : '#1E293B',
+              position: 'relative',
+              justifyContent: 'flex-end',
+            }}
           >
-            <View style={[styles.profileAvatarBox, { marginRight: 0 }]}>
-              {user?.avatarUrl ? (
-                <Image source={{ uri: user.avatarUrl }} style={styles.profileAvatarImg} />
-              ) : (
-                <Text style={styles.profileAvatarText}>
-                  {getInitials(user?.displayName)}
-                </Text>
-              )}
-            </View>
-            <View
+            {user?.avatarUrl ? (
+              <Image
+                source={{
+                  uri: user.avatarUrl.includes('googleusercontent.com')
+                    ? user.avatarUrl.replace(/=s\d+(-c)?\b/, '=s800-c')
+                    : user.avatarUrl,
+                }}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: '100%',
+                  height: '100%',
+                }}
+                resizeMode="cover"
+              />
+            ) : (
+              <View
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingBottom: 60,
+                }}
+              >
+                <View
+                  style={{
+                    width: 108,
+                    height: 108,
+                    borderRadius: 54,
+                    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                    borderWidth: 1.5,
+                    borderColor: 'rgba(255, 255, 255, 0.25)',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 38, fontWeight: '800', color: '#FFFFFF' }}>
+                    {getInitials(user?.displayName)}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* Smooth feathered bottom scrim (airy, exact Card 3 look) */}
+            <Svg
+              pointerEvents="none"
               style={{
                 position: 'absolute',
+                left: 0,
                 right: 0,
                 bottom: 0,
-                width: 20,
-                height: 20,
-                borderRadius: 10,
-                backgroundColor: colors.accent,
-                borderWidth: 2,
-                borderColor: isDark ? colors.midnightCard : '#FFFFFF',
+                height: 220,
+              }}
+              width="100%"
+              height="100%"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+            >
+              <Defs>
+                <LinearGradient id="ownerProfileScrim" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor="#000000" stopOpacity="0" />
+                  <Stop offset="0.38" stopColor="#000000" stopOpacity="0.2" />
+                  <Stop offset="0.72" stopColor="#000000" stopOpacity="0.54" />
+                  <Stop offset="1" stopColor="#000000" stopOpacity="0.82" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100" height="100" fill="url(#ownerProfileScrim)" />
+            </Svg>
+
+            {/* Top-right floating glass QR button */}
+            <TouchableOpacity
+              onPress={() => setActiveSheet('my_qr')}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Open my Artha QR code"
+              style={{
+                position: 'absolute',
+                top: 14,
+                right: 14,
+                width: 40,
+                height: 40,
+                borderRadius: 20,
                 alignItems: 'center',
                 justifyContent: 'center',
+                backgroundColor: 'rgba(0, 0, 0, 0.44)',
+                borderWidth: 1,
+                borderColor: 'rgba(255, 255, 255, 0.25)',
               }}
             >
-              <AppIcon name="QrCode" size={10} color="#FFFFFF" />
-            </View>
-          </TouchableOpacity>
+              <AppIcon name="QrCode" size={18} color="#FFFFFF" />
+            </TouchableOpacity>
 
-          <View style={styles.profileMetaWrap}>
-            <View style={styles.nameRow}>
-              <Text style={styles.profileNameText} numberOfLines={1}>
-                {user?.displayName || 'Artha User'}
+            {/* Overlaid White Identity & Edit Pill */}
+            <View style={{ paddingHorizontal: 18, paddingBottom: 18, gap: 5 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text
+                  style={{
+                    fontSize: 24,
+                    fontWeight: '800',
+                    color: '#FFFFFF',
+                    letterSpacing: -0.4,
+                    flexShrink: 1,
+                  }}
+                  numberOfLines={1}
+                >
+                  {user?.displayName || 'Artha User'}
+                </Text>
+                <View
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: 11,
+                    backgroundColor: '#FFFFFF',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <AppIcon name="Check" size={13} color="#0F172A" strokeWidth={3} />
+                </View>
+              </View>
+
+              <Text
+                style={{
+                  fontSize: 13.5,
+                  color: 'rgba(255, 255, 255, 0.9)',
+                  fontWeight: '600',
+                }}
+                numberOfLines={1}
+              >
+                @
+                {socialProfile?.username ||
+                  (user?.displayName || user?.email?.split('@')[0] || 'artha_user')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '')
+                    .slice(0, 22) ||
+                  'artha_user'}
               </Text>
-              <View style={styles.verifiedBadgePill}>
-                <AppIcon name="Check" size={10} color="#16A34A" />
-                <Text style={styles.verifiedBadgeText}>Verified</Text>
+
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: 6,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: 'rgba(255, 255, 255, 0.72)',
+                    flex: 1,
+                    marginRight: 10,
+                  }}
+                  numberOfLines={1}
+                >
+                  {user?.email || ''}
+                </Text>
+
+                <TouchableOpacity
+                  onPress={() => setActiveSheet('manage_profile')}
+                  activeOpacity={0.85}
+                  testID="profile-edit-pencil-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit Profile"
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: '#FFFFFF',
+                  }}
+                >
+                  <AppIcon name="Pencil" size={13} color="#0F172A" />
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#0F172A' }}>
+                    Edit
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
-            <Text style={styles.profileEmailText} numberOfLines={1}>
-              {user?.email || ''}
-            </Text>
           </View>
-
-          {/* Bottom-Right Edit Pencil Button */}
-          <TouchableOpacity
-            style={styles.profileEditPencilBtn}
-            onPress={() => setActiveSheet('manage_profile')}
-            activeOpacity={0.75}
-            testID="profile-edit-pencil-btn"
-            accessibilityLabel="Edit Profile"
-          >
-            <AppIcon name="Pencil" size={15} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
-          </TouchableOpacity>
         </View>
 
         {/* 2. ACCOUNT SECTION (Account Settings & Account Security) */}
@@ -1306,6 +1547,24 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
             <TouchableOpacity
               style={styles.rowItem}
+              onPress={() => setActiveSheet('privacy_security')}
+              activeOpacity={0.7}
+              testID="privacy-security-btn"
+            >
+              <View style={styles.rowIconCircle}>
+                <AppIcon name="Shield" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+              </View>
+              <View style={styles.rowTextWrap}>
+                <Text style={styles.rowTitle}>Privacy & Security</Text>
+                <Text style={styles.rowSubtitle}>How Artha encrypts and protects your data</Text>
+              </View>
+              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+            </TouchableOpacity>
+
+            <View style={styles.divider} />
+
+            <TouchableOpacity
+              style={styles.rowItem}
               onPress={handleInviteFriends}
               activeOpacity={0.7}
               testID="invite-friends-btn"
@@ -1341,6 +1600,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       {/* ========================================================================= */}
       {/* MODAL 0: MY ARTHA QR CODE (Generated & Stored per user) */}
       {/* ========================================================================= */}
+      {activeSheet === 'my_qr' && (
       <AccountPageSheetModal
         visible={activeSheet === 'my_qr'}
         onClose={() => setActiveSheet(null)}
@@ -1375,7 +1635,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               displayName={user?.displayName || 'Artha User'}
               avatarUrl={user?.avatarUrl}
               size={232}
-              artistic={qrArtistic}
+              artistic={false}
               accentColor={themeColors.accent}
               navyColor={themeColors.navyDeep}
             />
@@ -1399,49 +1659,27 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             </View>
           </View>
 
-          <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
-            <TouchableOpacity
-              onPress={() => setQrArtistic((v) => !v)}
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                paddingVertical: 12,
-                borderRadius: 14,
-                backgroundColor: isDark ? themeColors.midnightCard : themeColors.backgroundSecondary,
-                borderWidth: 1,
-                borderColor: isDark ? 'rgba(255,255,255,0.12)' : themeColors.border,
-              }}
-            >
-              <AppIcon name="Sparkles" size={16} color={themeColors.accent} />
-              <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>
-                {qrArtistic ? 'Classic QR' : 'Photo QR'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={handleShareQrAndLink}
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                paddingVertical: 12,
-                borderRadius: 14,
-                backgroundColor: themeColors.accent,
-              }}
-            >
-              <AppIcon name="Share2" size={16} color="#FFFFFF" />
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
+          <TouchableOpacity
+            onPress={handleShareQrAndLink}
+            activeOpacity={0.85}
+            style={{
+              width: '100%',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              paddingVertical: 14,
+              borderRadius: 999,
+              backgroundColor: isDark ? '#000000' : '#EDEFFD',
+              borderWidth: 1,
+              borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
+            }}
+          >
+            <AppIcon name="Share2" size={16} color={isDark ? '#E0E7FF' : '#312E81'} />
+            <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#E0E7FF' : '#312E81' }}>
                 Share QR & Link
               </Text>
             </TouchableOpacity>
-          </View>
 
           <Text
             style={{
@@ -1456,10 +1694,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           </Text>
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL 1: MANAGE PROFILE UPDATION */}
       {/* ========================================================================= */}
+      {activeSheet === 'manage_profile' && (
       <AccountPageSheetModal
         visible={activeSheet === 'manage_profile'}
         onClose={() => {
@@ -1590,6 +1830,41 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 )}
               </View>
 
+              {/* Unique @username Field (30-day change cooldown) */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Username</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={profileUsernameInput}
+                  onChangeText={(val) =>
+                    setProfileUsernameInput(val.replace(/^@/, '').replace(/\s+/g, ''))
+                  }
+                  placeholder="your_unique_handle"
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={30}
+                  testID="manage-profile-username-input"
+                />
+                {usernameCheck.status === 'checking' ? (
+                  <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 4 }}>
+                    Checking availability...
+                  </Text>
+                ) : usernameCheck.status === 'available' ? (
+                  <Text style={{ fontSize: 11.5, color: '#16A34A', fontWeight: '600', marginTop: 4 }}>
+                    ✓ {usernameCheck.message}
+                  </Text>
+                ) : usernameCheck.status === 'unavailable' ? (
+                  <Text style={{ fontSize: 11.5, color: '#EF4444', fontWeight: '600', marginTop: 4 }}>
+                    {usernameCheck.message}
+                  </Text>
+                ) : (
+                  <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 4 }}>
+                    Unique handle · can be changed once every 30 days
+                  </Text>
+                )}
+              </View>
+
               {/* Email Field */}
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Email Address</Text>
@@ -1666,10 +1941,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           )}
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL 2: ACCOUNT SETTINGS (Currency, Timezone, Language, Advanced) */}
       {/* ========================================================================= */}
+      {activeSheet === 'account_settings' && (
       <AccountPageSheetModal
         visible={activeSheet === 'account_settings'}
         onClose={() => {
@@ -1898,10 +2175,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           </View>
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL 3: ACCOUNT SECURITY (Sign-in Method, Change/Forgot Password) */}
       {/* ========================================================================= */}
+      {activeSheet === 'account_security' && (
       <AccountPageSheetModal
         visible={activeSheet === 'account_security'}
         onClose={() => {
@@ -2052,10 +2331,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           )}
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL 4: NOTIFICATIONS PREFERENCES */}
       {/* ========================================================================= */}
+      {activeSheet === 'notifications' && (
       <AccountPageSheetModal
         visible={activeSheet === 'notifications'}
         onClose={() => setActiveSheet(null)}
@@ -2117,10 +2398,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           </View>
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL 5: APP LOCK & BIOMETRICS (Clean - Only 2 items) */}
       {/* ========================================================================= */}
+      {activeSheet === 'applock' && (
       <AccountPageSheetModal
         visible={activeSheet === 'applock'}
         onClose={() => setActiveSheet(null)}
@@ -2276,6 +2559,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           </View>
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* Sub-Modal: App PIN Setup matching AppLockScreen Keypad UI */}
       <Modal
@@ -2583,6 +2867,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       {/* ========================================================================= */}
       {/* MODAL 6: ACTIVE SESSIONS */}
       {/* ========================================================================= */}
+      {activeSheet === 'sessions' && (
       <AccountPageSheetModal
         visible={activeSheet === 'sessions'}
         onClose={() => setActiveSheet(null)}
@@ -2781,6 +3066,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           )}
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL: CURRENT DEVICE SIGN OUT CONFIRMATION                               */}
@@ -2935,6 +3221,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       {/* ========================================================================= */}
       {/* MODAL 7: HELP CENTER */}
       {/* ========================================================================= */}
+      {activeSheet === 'help_center' && (
       <AccountPageSheetModal
         visible={activeSheet === 'help_center'}
         onClose={() => setActiveSheet(null)}
@@ -2955,10 +3242,88 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           ))}
         </ScrollView>
       </AccountPageSheetModal>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 7B: PRIVACY & SECURITY DOCUMENT */}
+      {/* ========================================================================= */}
+      {activeSheet === 'privacy_security' && (
+      <AccountPageSheetModal
+        visible={activeSheet === 'privacy_security'}
+        onClose={() => setActiveSheet(null)}
+        topLabel="SUPPORT"
+        title="Privacy & Security"
+        subtitle="How Artha protects your account & financial data"
+      >
+        <ScrollView
+          style={styles.sheetBodyScroll}
+          contentContainerStyle={styles.sheetBodyContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {[
+            {
+              icon: 'Lock' as const,
+              title: 'Encryption in Transit & Database Connections',
+              body: 'All communication between the Artha app and our servers is encrypted over HTTPS (TLS) with strict HSTS headers in production. Connections to our managed PostgreSQL database enforce encrypted TLS (sslmode=require).',
+            },
+            {
+              icon: 'Shield' as const,
+              title: 'Strict Per-User Data Isolation',
+              body: 'Every authenticated request is verified with a short-lived signed JWT access token. Accounts, transactions, categories, and analytics queries are strictly scoped to your authenticated user ID so other users can never access your personal records.',
+            },
+            {
+              icon: 'Key' as const,
+              title: 'Password Hashing & OAuth Security',
+              body: 'Passwords are never stored in plain text — they are hashed using Argon2. Email verification and password resets use single-use, expiring OTP codes. Sign-in with Google and Apple uses verified OIDC tokens.',
+            },
+            {
+              icon: 'RotateCcw' as const,
+              title: 'Rotating Sessions & Reuse Detection',
+              body: 'Artha issues short-lived access tokens paired with rotating refresh tokens. Reusing a consumed refresh token is detected and automatically invalidates the session. You can view and revoke active devices at any time from Login Devices.',
+            },
+            {
+              icon: 'Smartphone' as const,
+              title: 'On-Device Secure Storage & App Lock',
+              body: 'Authentication tokens on your phone are stored in the OS-protected secure keychain/keystore (Keychain on iOS, Keystore on Android) rather than plain files. You can also protect the app with Biometrics (Face ID / Touch ID / Fingerprint) or a 4-digit App PIN.',
+            },
+            {
+              icon: 'CheckCircle2' as const,
+              title: 'API Hardening & Abuse Protection',
+              body: 'The backend enforces strict request validation (unknown fields rejected), IP-aware rate limiting, correlation ID auditing, and protective HTTP headers (X-Frame-Options: DENY, X-Content-Type-Options: nosniff, Referrer-Policy: no-referrer).',
+            },
+            {
+              icon: 'CircleAlert' as const,
+              title: 'Field-Level Encryption & Transparency',
+              body: 'Sensitive fields in Artha (such as transaction payees and notes, account institutions, group descriptions, bios, phone numbers, UPI IDs, and session IP/device strings) are encrypted at rest with AES-256-GCM using unique random IVs per write, on top of managed database disk encryption. Numeric amounts and login lookup keys remain server-processable so instant analytics and shared group bills work. Full client-side zero-knowledge E2EE is not currently active.',
+            },
+            {
+              icon: 'Mail' as const,
+              title: 'Questions or Security Reports',
+              body: 'If you have questions about your privacy, data export, account deletion, or want to report a security concern, contact us at aartha.app@gmail.com.',
+            },
+          ].map((section, idx) => (
+            <View key={idx} style={styles.faqCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <AppIcon
+                  name={section.icon}
+                  size={16}
+                  color={isDark ? '#60A5FA' : colors.navyPrimary}
+                />
+                <Text style={[styles.faqQuestion, { marginBottom: 0, flex: 1 }]}>
+                  {section.title}
+                </Text>
+              </View>
+              <Text style={styles.faqAnswer}>{section.body}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL 8: BLOCKED USERS */}
       {/* ========================================================================= */}
+      {activeSheet === 'blocked_users' && (
       <AccountPageSheetModal
         visible={activeSheet === 'blocked_users'}
         onClose={() => setActiveSheet(null)}
@@ -3018,6 +3383,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           )}
         </ScrollView>
       </AccountPageSheetModal>
+      )}
 
       {/* ========================================================================= */}
       {/* DIALOG: DELETE ACCOUNT (Direct Password Prompt Only) */}
@@ -3136,39 +3502,40 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     paddingTop: 4,
   },
   headerCaption: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
-    color: isDark ? '#A1A1AA' : themeColors.textSecondary,
-    letterSpacing: 1.1,
-    marginBottom: 3,
+    color: isDark ? 'rgba(255, 255, 255, 0.5)' : '#64748B',
+    letterSpacing: 1.4,
+    marginBottom: 2,
   },
   headerTitle: {
     fontSize: 28,
-    fontWeight: '900',
+    fontWeight: '800',
     color: isDark ? '#FFFFFF' : '#0F172A',
     letterSpacing: -0.6,
   },
   statusPill: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    paddingHorizontal: 12,
+    backgroundColor: isDark ? '#000000' : '#E0F2FE',
+    paddingHorizontal: 13,
     paddingVertical: 7,
-    borderRadius: 20,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: isDark ? 'rgba(56, 189, 248, 0.35)' : '#BAE6FD',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    maxWidth: 170,
   },
   statusDot: {
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: '#10B981',
+    backgroundColor: isDark ? '#38BDF8' : '#0284C7',
   },
   statusPillText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : '#0F172A',
+    color: isDark ? '#7DD3FC' : '#0369A1',
   },
   scrollArea: {
     flex: 1,
@@ -3182,14 +3549,18 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 20,
+    backgroundColor: isDark ? '#000000' : '#F3F6FC',
+    borderRadius: 24,
     padding: 16,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     position: 'relative',
-    ...(isDark ? {} : shadows.subtle),
+    shadowColor: isDark ? '#000000' : '#334155',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: isDark ? 0 : 0.1,
+    shadowRadius: 18,
+    elevation: isDark ? 0 : 4,
   },
   profileAvatarBox: {
     width: 52,
@@ -3274,12 +3645,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     paddingLeft: 4,
   },
   cardGroup: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 18,
+    backgroundColor: isDark ? '#000000' : '#F3F6FC',
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     overflow: 'hidden',
-    ...(isDark ? {} : shadows.subtle),
+    shadowColor: isDark ? '#000000' : '#334155',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: isDark ? 0 : 0.1,
+    shadowRadius: 18,
+    elevation: isDark ? 0 : 4,
   },
   rowItem: {
     flexDirection: 'row',
@@ -4080,14 +4455,19 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     fontWeight: '600',
     color: isDark ? '#FFFFFF' : '#64748B',
   },
-  // FAQ
+  // FAQ / Privacy & Security Glass Cards
   faqCard: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: isDark ? '#000000' : '#F3F6FC',
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-    padding: 14,
-    marginBottom: 10,
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+    padding: 15,
+    marginBottom: 12,
+    shadowColor: isDark ? '#000000' : '#334155',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: isDark ? 0 : 0.08,
+    shadowRadius: 14,
+    elevation: isDark ? 0 : 3,
   },
   faqQuestion: {
     fontSize: 13.5,

@@ -626,15 +626,17 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           flexDirection: 'row',
                           alignItems: 'center',
                           gap: 5,
-                          paddingHorizontal: 14,
+                          paddingHorizontal: 15,
                           paddingVertical: 8,
                           borderRadius: 999,
-                          backgroundColor: c.accent,
+                          backgroundColor: isDark ? '#000000' : '#FAE8FF',
+                          borderWidth: 1,
+                          borderColor: isDark ? 'rgba(232, 121, 249, 0.4)' : '#F0ABFC',
                           opacity: savingSettings ? 0.65 : 1,
                         }}
                       >
-                        <AppIcon name="Check" size={14} color={c.onAccent} />
-                        <Text style={{ fontSize: 13, fontWeight: '800', color: c.onAccent }}>
+                        <AppIcon name="Check" size={14} color={isDark ? '#F5D0FE' : '#86198F'} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#F5D0FE' : '#86198F' }}>
                           {savingSettings ? 'Saving...' : 'Save'}
                         </Text>
                       </TouchableOpacity>
@@ -1909,29 +1911,53 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
               ) : (
                 <View style={{ paddingHorizontal: 18, gap: 14 }}>
                 <View
-                  style={[
-                    s.input,
-                    {
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 8,
-                      paddingVertical: 8,
-                    },
-                  ]}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    height: 46,
+                    paddingHorizontal: 18,
+                    borderRadius: 999,
+                    backgroundColor: isDark
+                      ? '#000000'
+                      : 'rgba(241, 245, 249, 0.95)',
+                    borderWidth: 1,
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.2)'
+                      : 'rgba(255, 255, 255, 0.95)',
+                    shadowColor: isDark ? '#000000' : '#64748B',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: isDark ? 0 : 0.14,
+                    shadowRadius: 10,
+                    elevation: isDark ? 0 : 3,
+                    gap: 10,
+                  }}
                 >
-                  <AppIcon name="Search" size={15} color={c.textMuted} />
                   <TextInput
                     value={search}
                     onChangeText={setSearch}
                     placeholder="Search expenses in this group..."
-                    placeholderTextColor={c.textMuted}
-                    style={{ flex: 1, fontSize: 13, color: c.textPrimary, paddingVertical: 2 }}
+                    placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
+                    style={{
+                      flex: 1,
+                      fontSize: 14,
+                      color: c.textPrimary,
+                      paddingVertical: 0,
+                    }}
                   />
                   {search.length > 0 ? (
-                    <TouchableOpacity onPress={() => setSearch('')}>
-                      <AppIcon name="X" size={14} color={c.textMuted} />
+                    <TouchableOpacity
+                      onPress={() => setSearch('')}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                     </TouchableOpacity>
-                  ) : null}
+                  ) : (
+                    <AppIcon
+                      name="Search"
+                      size={17}
+                      color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#7C8798'}
+                    />
+                  )}
                 </View>
 
                 {loadingExp ? (
@@ -2167,16 +2193,18 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                 paddingHorizontal: 18,
                 paddingVertical: 13,
                 borderRadius: 999,
-                backgroundColor: c.accent,
-                shadowColor: '#000',
+                backgroundColor: isDark ? '#000000' : '#FAE8FF',
+                borderWidth: 1,
+                borderColor: isDark ? 'rgba(232, 121, 249, 0.4)' : '#F0ABFC',
+                shadowColor: isDark ? '#000000' : '#C026D3',
                 shadowOffset: { width: 0, height: 6 },
-                shadowOpacity: 0.26,
-                shadowRadius: 10,
-                elevation: 8,
+                shadowOpacity: isDark ? 0 : 0.16,
+                shadowRadius: 12,
+                elevation: isDark ? 0 : 5,
               }}
             >
-              <AppIcon name="Receipt" size={17} color={c.onAccent} />
-              <Text style={{ fontSize: 14, fontWeight: '800', color: c.onAccent }}>
+              <AppIcon name="Receipt" size={17} color={isDark ? '#F5D0FE' : '#86198F'} />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#F5D0FE' : '#86198F' }}>
                 Add expense
               </Text>
             </TouchableOpacity>

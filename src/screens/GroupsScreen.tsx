@@ -10,6 +10,7 @@ import {
   NativeScrollEvent,
   BackHandler,
   Image,
+  Platform,
 } from 'react-native';
 import { AppIcon } from '../components/icons/AppIcon';
 import { useTheme } from '../context/ThemeContext';
@@ -48,7 +49,6 @@ import {
   FriendsAndConnectionsModal,
   PrivacyAndSocialSettingsModal,
   QrScannerModal,
-  UserProfileModal,
 } from '../components/groups/SocialScreens';
 import {
   AddMembersModal,
@@ -243,7 +243,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [requestsOpen, setRequestsOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
-  const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [friendDetailUserId, setFriendDetailUserId] = useState<string | null>(null);
 
   // Expense & Settlement modals
@@ -334,7 +333,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
     } else if (deepLinkRequest.kind === 'userProfile') {
       socialApi
         .getUserByUsername(deepLinkRequest.id)
-        .then((u) => setProfileUserId(u.id))
+        .then((u) => setFriendDetailUserId(u.id))
         .catch(() => {});
     } else if (deepLinkRequest.kind === 'groupInvite') {
       handleInviteLink(deepLinkRequest.id);
@@ -358,7 +357,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
       if (editingGroup) { setEditingGroup(null); return true; }
       if (balancesGroup) { setBalancesGroup(null); return true; }
       if (insightsGroup) { setInsightsGroup(null); return true; }
-      if (profileUserId) { setProfileUserId(null); return true; }
       if (friendDetailUserId) { setFriendDetailUserId(null); return true; }
       if (privacyOpen) { setPrivacyOpen(false); return true; }
       if (requestsOpen) { setRequestsOpen(false); return true; }
@@ -385,7 +383,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
     editingGroup,
     balancesGroup,
     insightsGroup,
-    profileUserId,
     friendDetailUserId,
     privacyOpen,
     requestsOpen,
@@ -504,8 +501,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            colors={[c.heroGradientStart, c.accent]}
-            tintColor={c.accent}
+            colors={[isDark ? '#FFFFFF' : '#C026D3', c.accent]}
+            tintColor={isDark ? '#FFFFFF' : '#C026D3'}
+            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
           />
         }
       >
@@ -520,7 +518,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             activeOpacity={0.85}
             onPress={() => setCreateGroupOpen(true)}
           >
-            <AppIcon name="Plus" size={16} color={c.onAccent} />
+            <AppIcon name="Plus" size={16} color={isDark ? '#E879F9' : '#86198F'} />
             <Text style={styles.newGroupBtnText}>New Group</Text>
           </TouchableOpacity>
         </View>
@@ -531,9 +529,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onPress={() => setOverallBalancesOpen(true)}
           style={styles.heroCard}
         >
-          <View style={styles.accentCircleOuter}>
-            <View style={styles.accentCircleInner} />
-          </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={styles.heroLabel}>Overall Balance</Text>
             <TouchableOpacity
@@ -545,18 +540,22 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 3,
-                backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
                 borderWidth: 1,
-                borderColor: 'rgba(255, 255, 255, 0.14)',
-                paddingHorizontal: 10,
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+                paddingHorizontal: 11,
                 paddingVertical: 5,
-                borderRadius: 12,
+                borderRadius: 999,
               }}
             >
-              <Text style={{ fontSize: 12, fontWeight: '600', color: '#FFFFFF' }}>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: isDark ? '#FFFFFF' : '#0F172A' }}>
                 View all
               </Text>
-              <AppIcon name="ChevronRight" size={13} color="rgba(255, 255, 255, 0.85)" />
+              <AppIcon
+                name="ChevronRight"
+                size={13}
+                color={isDark ? 'rgba(255, 255, 255, 0.8)' : '#475569'}
+              />
             </TouchableOpacity>
           </View>
 
@@ -581,53 +580,121 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                   ? 'Overall, you need to pay'
                   : "Overall, you'll get back";
               return (
-                <View style={{ gap: 10, marginTop: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                <View style={{ gap: 12, marginTop: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <Text style={styles.heroAmount}>
-                      {formatPaise(cur.netMinor, { currencySymbol: sym, showSign: true })}
+                      {formatPaise(cur.netMinor.replace(/^-/, ''), { currencySymbol: sym })}
                     </Text>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: c.textLightMuted }}>
-                      {statusLabel}
-                    </Text>
+                    <View
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: isZero
+                          ? isDark
+                            ? 'rgba(255, 255, 255, 0.08)'
+                            : '#E2E8F0'
+                          : isNegative
+                            ? isDark
+                              ? 'rgba(244, 63, 94, 0.16)'
+                              : '#FEE2E2'
+                            : isDark
+                              ? 'rgba(34, 197, 94, 0.16)'
+                              : '#DCFCE7',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color: isZero
+                            ? isDark
+                              ? 'rgba(255, 255, 255, 0.7)'
+                              : '#475569'
+                            : isNegative
+                              ? isDark
+                                ? '#FB7185'
+                                : '#BE123C'
+                              : isDark
+                                ? '#4ADE80'
+                                : '#15803D',
+                        }}
+                      >
+                        {statusLabel}
+                      </Text>
+                    </View>
                   </View>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <View
                       style={{
                         flex: 1,
-                        backgroundColor: 'rgba(255, 255, 255, 0.09)',
-                        borderRadius: 12,
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
+                        backgroundColor: isDark ? '#000000' : '#E8F7F0',
+                        borderWidth: 1,
+                        borderColor: isDark ? 'rgba(52, 211, 153, 0.25)' : '#C8EBDC',
+                        borderRadius: 16,
+                        paddingHorizontal: 13,
+                        paddingVertical: 10,
                         gap: 2,
                       }}
                     >
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: c.textLightMuted }}>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '600',
+                          color: isDark ? 'rgba(167, 243, 208, 0.75)' : '#065F46',
+                        }}
+                      >
                         You'll get back
                       </Text>
-                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#4ADE80' }}>
+                      <Text
+                        style={{
+                          fontSize: 16,
+                          fontWeight: '800',
+                          color: isDark ? '#4ADE80' : '#059669',
+                        }}
+                      >
                         {formatPaise(cur.youAreOwedMinor, { currencySymbol: sym })}
                       </Text>
                     </View>
                     <View
                       style={{
                         flex: 1,
-                        backgroundColor: 'rgba(255, 255, 255, 0.09)',
-                        borderRadius: 12,
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
+                        backgroundColor: isDark ? '#000000' : '#FEF2F2',
+                        borderWidth: 1,
+                        borderColor: isDark ? 'rgba(251, 113, 133, 0.25)' : '#FECACA',
+                        borderRadius: 16,
+                        paddingHorizontal: 13,
+                        paddingVertical: 10,
                         gap: 2,
                       }}
                     >
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: c.textLightMuted }}>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '600',
+                          color: isDark ? 'rgba(253, 164, 175, 0.75)' : '#9F1239',
+                        }}
+                      >
                         You need to pay
                       </Text>
-                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#FB7185' }}>
+                      <Text
+                        style={{
+                          fontSize: 16,
+                          fontWeight: '800',
+                          color: isDark ? '#FB7185' : '#E11D48',
+                        }}
+                      >
                         {formatPaise(cur.youOweMinor, { currencySymbol: sym })}
                       </Text>
                     </View>
                   </View>
                   {otherCurrenciesCount > 0 ? (
-                    <Text style={{ fontSize: 11, color: c.textLightMuted }}>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: isDark ? 'rgba(255, 255, 255, 0.55)' : '#64748B',
+                      }}
+                    >
                       +{otherCurrenciesCount} other {otherCurrenciesCount === 1 ? 'currency' : 'currencies'} in View all
                     </Text>
                   ) : null}
@@ -680,17 +747,17 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               {act.badge ? (
                 <View
                   style={{
-                    minWidth: 18,
-                    height: 18,
-                    borderRadius: 9,
-                    backgroundColor: c.accent,
+                    minWidth: 19,
+                    height: 19,
+                    borderRadius: 9.5,
+                    backgroundColor: '#EF4444',
                     alignItems: 'center',
                     justifyContent: 'center',
                     paddingHorizontal: 5,
                   }}
                 >
-                  <Text style={{ fontSize: 10, fontWeight: '800', color: c.onAccent }}>
-                    {act.badge > 9 ? '9+' : act.badge}
+                  <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' }}>
+                    {act.badge > 99 ? '99+' : act.badge}
                   </Text>
                 </View>
               ) : null}
@@ -854,47 +921,84 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
 
       {friendsOpen ? (
         <FriendsAndConnectionsModal
-          visible={!friendDetailUserId && !discoverOpen && !qrScannerOpen && !requestsOpen && !profileUserId}
+          visible={!friendDetailUserId && !discoverOpen && !qrScannerOpen && !requestsOpen}
           onClose={() => setFriendsOpen(false)}
-          onOpenDiscover={() => setDiscoverOpen(true)}
-          onOpenQrScanner={() => setQrScannerOpen(true)}
-          onOpenRequests={() => setRequestsOpen(true)}
-          onSelectFriend={(uid) => setFriendDetailUserId(uid)}
+          onOpenDiscover={() => {
+            if (Platform.OS === 'ios') {
+              setFriendsOpen(false);
+              setTimeout(() => setDiscoverOpen(true), 260);
+            } else {
+              setDiscoverOpen(true);
+            }
+          }}
+          onOpenQrScanner={() => {
+            if (Platform.OS === 'ios') {
+              setFriendsOpen(false);
+              setTimeout(() => setQrScannerOpen(true), 260);
+            } else {
+              setQrScannerOpen(true);
+            }
+          }}
+          onOpenRequests={() => {
+            if (Platform.OS === 'ios') {
+              setFriendsOpen(false);
+              setTimeout(() => setRequestsOpen(true), 260);
+            } else {
+              setRequestsOpen(true);
+            }
+          }}
+          onSelectFriend={(uid) => {
+            if (Platform.OS === 'ios') {
+              setFriendsOpen(false);
+              setTimeout(() => setFriendDetailUserId(uid), 260);
+            } else {
+              setFriendDetailUserId(uid);
+            }
+          }}
         />
       ) : null}
 
       {discoverOpen ? (
         <DiscoverPeopleModal
-          visible={!profileUserId}
+          visible={!friendDetailUserId}
           onClose={() => setDiscoverOpen(false)}
-          onOpenUserProfile={(uid) => setProfileUserId(uid)}
+          onOpenUserProfile={(uid) => {
+            if (Platform.OS === 'ios') {
+              setDiscoverOpen(false);
+              setTimeout(() => setFriendDetailUserId(uid), 260);
+            } else {
+              setFriendDetailUserId(uid);
+            }
+          }}
         />
       ) : null}
 
       {qrScannerOpen ? (
         <QrScannerModal
-          visible={!profileUserId}
+          visible={!friendDetailUserId}
           onClose={() => setQrScannerOpen(false)}
-          onOpenUserProfile={(uid) => setProfileUserId(uid)}
+          onOpenUserProfile={(uid) => {
+            if (Platform.OS === 'ios') {
+              setQrScannerOpen(false);
+              setTimeout(() => setFriendDetailUserId(uid), 260);
+            } else {
+              setFriendDetailUserId(uid);
+            }
+          }}
         />
       ) : null}
 
       {requestsOpen ? (
         <ConnectionRequestsModal
-          visible={!profileUserId}
+          visible={!friendDetailUserId}
           onClose={() => setRequestsOpen(false)}
-          onOpenUserProfile={(uid) => setProfileUserId(uid)}
-        />
-      ) : null}
-
-      {profileUserId ? (
-        <UserProfileModal
-          visible={true}
-          userId={profileUserId}
-          onClose={() => setProfileUserId(null)}
-          onOpenFriendDetail={(uid) => {
-            setProfileUserId(null);
-            setFriendDetailUserId(uid);
+          onOpenUserProfile={(uid) => {
+            if (Platform.OS === 'ios') {
+              setRequestsOpen(false);
+              setTimeout(() => setFriendDetailUserId(uid), 260);
+            } else {
+              setFriendDetailUserId(uid);
+            }
           }}
         />
       ) : null}
@@ -909,7 +1013,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
       {friendDetailUserId ? (
         <FriendDetailModal
           visible={
-            !profileUserId &&
             !expenseModalOpen &&
             !settleModalOpen &&
             !detailExpenseId &&
@@ -923,7 +1026,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onOpenExpense={(expId) => setDetailExpenseId(expId)}
           onOpenGroup={(gid) => setSelectedGroupId(gid)}
           onOpenSettlement={(st) => setDetailSettlement(st)}
-          onOpenProfile={(uid) => setProfileUserId(uid)}
+          onOpenProfile={() => {}}
         />
       ) : null}
 
@@ -1249,28 +1352,35 @@ const createStyles = (c: Palette, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      backgroundColor: c.accent,
-      paddingHorizontal: 14,
+      backgroundColor: isDark ? '#000000' : '#FAE8FF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(232, 121, 249, 0.35)' : '#F0ABFC',
+      paddingHorizontal: 15,
       paddingVertical: 10,
-      borderRadius: 14,
+      borderRadius: 999,
+      shadowColor: isDark ? '#000000' : '#C026D3',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0 : 0.12,
+      shadowRadius: 10,
+      elevation: isDark ? 0 : 2,
     },
     newGroupBtnText: {
-      color: c.onAccent,
+      color: isDark ? '#F5D0FE' : '#86198F',
       fontWeight: '700',
       fontSize: 13,
     },
     heroCard: {
-      backgroundColor: isDark ? '#000000' : c.navyDeep,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderRadius: 24,
       padding: 20,
       overflow: 'hidden',
       borderWidth: 1,
-      borderColor: isDark ? c.accent : c.liquidGlassPill,
-      shadowColor: '#01151E',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.35,
-      shadowRadius: 16,
-      elevation: isDark ? 0 : 8,
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 18,
+      elevation: isDark ? 0 : 4,
     },
     accentCircleOuter: {
       position: 'absolute',
@@ -1290,32 +1400,32 @@ const createStyles = (c: Palette, isDark: boolean) =>
       backgroundColor: isDark ? '#000000' : c.navyDeep,
     },
     heroLabel: {
-      fontSize: 12,
+      fontSize: 11.5,
       fontWeight: '700',
-      color: c.textLightMuted,
+      color: isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B',
       textTransform: 'uppercase',
-      letterSpacing: 0.6,
+      letterSpacing: 0.8,
     },
     heroAmount: {
-      fontSize: 28,
+      fontSize: 30,
       fontWeight: '800',
-      color: c.textLight,
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     heroSubtext: {
-      fontSize: 12,
-      color: c.textLightSubtle,
-      fontWeight: '600',
+      fontSize: 12.5,
+      color: isDark ? 'rgba(255, 255, 255, 0.6)' : '#64748B',
+      fontWeight: '500',
     },
     quickActionChip: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      paddingHorizontal: 14,
+      paddingHorizontal: 15,
       paddingVertical: 10,
-      borderRadius: 14,
-      backgroundColor: isDark ? c.midnightCard : c.surface,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
     quickActionText: {
       fontSize: 13,

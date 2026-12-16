@@ -14,6 +14,7 @@ import { transactionMetaLine } from '../utils/refunds';
 import { Modal } from '../components/common/Modal';
 import { AppIcon } from '../components/icons/AppIcon';
 import { TrackerSkeleton } from '../components/common/Skeleton';
+import { StaggerReveal } from '../components/common/StaggerReveal';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';
@@ -302,8 +303,9 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
-            colors={[colors.heroGradientStart, colors.bluePrimary]}
-            tintColor={colors.bluePrimary}
+            colors={[isDark ? '#FFFFFF' : '#D97706', colors.bluePrimary]}
+            tintColor={isDark ? '#FFFFFF' : '#D97706'}
+            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
           />
         }
       >
@@ -372,21 +374,26 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
         {/* ======================================================== */}
         <View style={styles.actionRow}>
           <View style={styles.searchBar}>
-            <AppIcon name="Search" size={17} color="#94A3B8" />
             <TextInput
               style={styles.searchInput}
               placeholder="Search this day..."
-              placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
+              placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
               value={searchQuery}
               onChangeText={handleSearchChange}
             />
-            {searchQuery.length > 0 && (
+            {searchQuery.length > 0 ? (
               <TouchableOpacity
                 onPress={() => handleSearchChange('')}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <AppIcon name="X" size={15} color="#94A3B8" />
+                <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
               </TouchableOpacity>
+            ) : (
+              <AppIcon
+                name="Search"
+                size={17}
+                color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#7C8798'}
+              />
             )}
           </View>
 
@@ -396,7 +403,12 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
             onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE, selectedDate)}
             accessibilityLabel="Add transaction"
           >
-            <AppIcon name="Plus" size={16} color="#FFFFFF" strokeWidth={2.6} />
+            <AppIcon
+              name="Plus"
+              size={16}
+              color={isDark ? '#E0E7FF' : '#312E81'}
+              strokeWidth={2.5}
+            />
             <Text style={styles.addBtnText}>Transaction</Text>
           </TouchableOpacity>
         </View>
@@ -433,10 +445,10 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
           </View>
         ) : (
           <View style={styles.transactionsContainer}>
-            {filteredDayGroups.map((group) => {
+            {filteredDayGroups.map((group, groupIdx) => {
               const previewTransactions = group.transactions.slice(0, 5);
               return (
-              <View key={group.date || group.dateLabel} style={styles.daySection}>
+              <StaggerReveal key={group.date || group.dateLabel} index={groupIdx} style={styles.daySection}>
                 {/* Daily Header Summary */}
                 <View style={styles.dayHeaderRow}>
                   <Text style={styles.dayLabel}>{group.dateLabel}</Text>
@@ -516,7 +528,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = ({
                     );
                   })}
                 </View>
-              </View>
+              </StaggerReveal>
               );
             })}
 
@@ -676,13 +688,20 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 16,
-      paddingHorizontal: 14,
+      backgroundColor: isDark ? '#000000' : 'rgba(241, 245, 249, 0.95)',
+      borderRadius: 999,
+      paddingHorizontal: 18,
       height: 48,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-      gap: 8,
+      borderColor: isDark
+        ? 'rgba(255, 255, 255, 0.2)'
+        : 'rgba(255, 255, 255, 0.95)',
+      shadowColor: isDark ? '#000000' : '#64748B',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0 : 0.14,
+      shadowRadius: 10,
+      elevation: isDark ? 0 : 3,
+      gap: 10,
     },
     searchInput: {
       flex: 1,
@@ -692,18 +711,25 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     addBtn: {
       height: 48,
-      paddingHorizontal: 14,
-      borderRadius: 16,
-      backgroundColor: colors.bluePrimary,
+      paddingHorizontal: 16,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#000000' : '#EDEFFD',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 5,
+      shadowColor: isDark ? '#000000' : '#4F46E5',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0 : 0.12,
+      shadowRadius: 10,
+      elevation: isDark ? 0 : 2,
     },
     addBtnText: {
       fontSize: 13.5,
       fontWeight: '700',
-      color: '#FFFFFF',
+      color: isDark ? '#E0E7FF' : '#312E81',
     },
     transactionsContainer: {
       marginTop: 4,

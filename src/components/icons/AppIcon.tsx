@@ -85,6 +85,8 @@ import {
   Crown,
   Send,
   CheckCircle2,
+  Flashlight,
+  FlashlightOff,
   LucideProps,
 } from 'lucide-react-native';
 
@@ -172,7 +174,9 @@ export type AppIconName =
   | 'Clock'
   | 'Crown'
   | 'Send'
-  | 'CheckCircle2';
+  | 'CheckCircle2'
+  | 'Flashlight'
+  | 'FlashlightOff';
 
 const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Home,
@@ -259,6 +263,8 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Crown,
   Send,
   CheckCircle2,
+  Flashlight,
+  FlashlightOff,
 };
 
 export interface AppIconProps {

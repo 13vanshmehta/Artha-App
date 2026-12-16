@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { HomeScreen } from '../src/screens/HomeScreen';
 import { homeApi } from '../src/api/home';
 import { HomeDashboardData, TransactionType } from '../src/api/types';
+import { queryClient } from '../src/state/queryClient';
 
 const SAFE_METRICS = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -14,6 +15,7 @@ const SAFE_METRICS = {
 describe('HomeScreen Component', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    queryClient.clear();
   });
 
   afterEach(() => {
@@ -51,6 +53,9 @@ describe('HomeScreen Component', () => {
     expect(allText).not.toContain('₹120,000');
     expect(allText).not.toContain('₹35,500');
     expect(allText).not.toContain('Starbucks Coffee');
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it('renders real backend financial metrics when data is present', async () => {

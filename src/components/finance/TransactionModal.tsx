@@ -2354,17 +2354,26 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     saveBtn: {
       flex: 1,
-      height: 48,
-      borderRadius: 14,
-      backgroundColor: colors.bluePrimary,
+      height: 50,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#000000' : '#EDEFFD',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(165, 180, 252, 0.38)' : '#D7DCFA',
       alignItems: 'center',
       justifyContent: 'center',
+      shadowColor: isDark ? '#000000' : '#4F46E5',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0 : 0.12,
+      shadowRadius: 10,
+      elevation: isDark ? 0 : 2,
     },
     saveBtnIncome: {
-      backgroundColor: '#16A34A',
+      backgroundColor: isDark ? '#000000' : '#E8F7F0',
+      borderColor: isDark ? 'rgba(52, 211, 153, 0.4)' : '#C8EBDC',
     },
     saveBtnTransfer: {
-      backgroundColor: colors.navyPrimary,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.25)' : '#DCE3F0',
     },
     saveBtnRefund: {
       backgroundColor: '#0284C7',
@@ -2376,9 +2385,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       opacity: 0.6,
     },
     saveBtnText: {
-      color: '#FFFFFF',
+      color: isDark ? '#E0E7FF' : '#312E81',
       fontSize: 15,
-      fontWeight: '800',
+      fontWeight: '700',
       letterSpacing: -0.2,
     },
   });
