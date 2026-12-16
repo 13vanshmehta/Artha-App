@@ -258,7 +258,12 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
             style={styles.addHeaderBtn}
             activeOpacity={0.8}
           >
-            <AppIcon name="Plus" size={16} color="#FFFFFF" strokeWidth={2.5} />
+            <AppIcon
+              name="Plus"
+              size={16}
+              color={isDark ? '#FFFFFF' : '#3730A3'}
+              strokeWidth={2.6}
+            />
             <Text style={styles.addHeaderBtnText}>Add</Text>
           </TouchableOpacity>
         </View>
@@ -275,9 +280,6 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
         >
           {/* Total Summary Card */}
           <View style={styles.summaryCard}>
-            <View style={styles.accentCircleOuter}>
-              <View style={styles.accentCircleInner} />
-            </View>
             <View style={styles.summaryTopRow}>
               <Text style={styles.summaryLabel}>Combined Balance</Text>
               <View style={styles.summaryCountPill}>
@@ -324,7 +326,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                 <AppIcon
                   name="ArrowRight"
                   size={15}
-                  color="#FFFFFF"
+                  color={isDark ? '#A5B4FC' : '#4338CA'}
                   strokeWidth={2.2}
                 />
                 <Text style={styles.transferCtaText}>
@@ -621,7 +623,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: themeColors.background,
+      backgroundColor: isDark ? '#000000' : themeColors.background,
     },
     header: {
       flexDirection: 'row',
@@ -630,7 +632,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       paddingHorizontal: 16,
       paddingBottom: 12,
       borderBottomWidth: 1,
-      borderBottomColor: isDark ? '#27272A' : '#E2E8F0',
+      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
     iconBtn: {
       width: 36,
@@ -638,95 +640,86 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? '#18181B' : '#F1F5F9',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F3F6FC',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
     },
     headerTitle: {
       fontSize: 17,
-      fontWeight: '700',
-      color: themeColors.textPrimary,
+      fontWeight: '800',
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     addHeaderBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      backgroundColor: colors.bluePrimary,
-      paddingHorizontal: 12,
+      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.22)' : '#E0E7FF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(165, 180, 252, 0.42)' : '#C7D2FE',
+      paddingHorizontal: 14,
       paddingVertical: 7,
-      borderRadius: 18,
+      borderRadius: 999,
     },
     addHeaderBtnText: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: '#FFFFFF',
+      fontSize: 13.5,
+      fontWeight: '800',
+      color: isDark ? '#FFFFFF' : '#3730A3',
     },
     scrollContent: {
       padding: 16,
       gap: 16,
     },
     summaryCard: {
-      backgroundColor: isDark ? '#000000' : colors.navyDeep,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderRadius: 24,
       padding: 20,
-      overflow: 'hidden',
       borderWidth: 1,
-      borderColor: isDark ? '#F58A07' : colors.liquidGlassPill,
-      shadowColor: '#01151E',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.35,
-      shadowRadius: 16,
-      elevation: isDark ? 0 : 8,
-    },
-    accentCircleOuter: {
-      position: 'absolute',
-      top: -30,
-      right: -30,
-      width: 110,
-      height: 110,
-      borderRadius: 55,
-      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.25)' : colors.bluePrimary,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    accentCircleInner: {
-      width: 70,
-      height: 70,
-      borderRadius: 35,
-      backgroundColor: isDark ? '#000000' : colors.navyDeep,
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 18,
+      elevation: isDark ? 0 : 4,
     },
     summaryTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'space-between',
       gap: 8,
     },
     summaryLabel: {
       fontSize: 12.5,
-      color: 'rgba(255,255,255,0.78)',
-      fontWeight: '600',
+      color: isDark ? 'rgba(255, 255, 255, 0.6)' : '#64748B',
+      fontWeight: '700',
     },
     summaryCountPill: {
-      backgroundColor: 'rgba(255,255,255,0.14)',
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: 10,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+      borderRadius: 999,
     },
     summaryCountText: {
-      fontSize: 10.5,
-      color: '#FFFFFF',
+      fontSize: 11,
+      color: isDark ? '#FFFFFF' : '#0F172A',
       fontWeight: '700',
     },
     summaryAmount: {
       fontSize: 32,
       fontWeight: '800',
-      color: '#FFFFFF',
-      letterSpacing: -0.5,
+      color: isDark ? '#FFFFFF' : '#0F172A',
+      letterSpacing: -0.6,
       marginTop: 6,
     },
     summarySplitRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: 'rgba(255,255,255,0.08)',
-      borderRadius: 14,
-      paddingVertical: 10,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderRadius: 18,
+      paddingVertical: 11,
       paddingHorizontal: 10,
       marginTop: 14,
     },
@@ -737,17 +730,17 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     summarySplitDivider: {
       width: 1,
       height: 22,
-      backgroundColor: 'rgba(255,255,255,0.14)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
     },
     summarySplitLabel: {
       fontSize: 10.5,
-      color: 'rgba(255,255,255,0.72)',
+      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
       fontWeight: '600',
     },
     summarySplitVal: {
-      fontSize: 13,
-      color: '#FFFFFF',
-      fontWeight: '700',
+      fontSize: 13.5,
+      color: isDark ? '#FFFFFF' : '#0F172A',
+      fontWeight: '800',
       marginTop: 2,
     },
     transferCtaBtn: {
@@ -756,13 +749,15 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 6,
-      backgroundColor: 'rgba(255,255,255,0.18)',
-      borderRadius: 12,
-      paddingVertical: 10,
+      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.16)' : '#EDEFFD',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(165, 180, 252, 0.34)' : '#D7DCFA',
+      borderRadius: 999,
+      paddingVertical: 11,
     },
     transferCtaText: {
-      color: '#FFFFFF',
-      fontSize: 13,
+      color: isDark ? '#A5B4FC' : '#4338CA',
+      fontSize: 13.5,
       fontWeight: '700',
     },
     quickAddRow: {
@@ -774,27 +769,27 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 4,
-      paddingVertical: 9,
-      borderRadius: 12,
-      backgroundColor: themeColors.cardBackground,
+      gap: 5,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: isDark ? '#27272A' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
     },
     quickAddEmoji: {
       fontSize: 13,
     },
     quickAddText: {
-      fontSize: 12,
+      fontSize: 12.5,
       fontWeight: '700',
-      color: themeColors.textPrimary,
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     formCard: {
-      backgroundColor: themeColors.cardBackground,
-      borderRadius: 18,
-      padding: 16,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      borderRadius: 24,
+      padding: 18,
       borderWidth: 1,
-      borderColor: isDark ? '#27272A' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
     formHeaderRow: {
       flexDirection: 'row',
@@ -804,8 +799,8 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     },
     formTitle: {
       fontSize: 16,
-      fontWeight: '700',
-      color: themeColors.textPrimary,
+      fontWeight: '800',
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     cancelText: {
       fontSize: 13.5,
@@ -827,14 +822,14 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       flex: 1,
       alignItems: 'center',
       paddingVertical: 10,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#18181B' : '#F8FAFC',
+      borderRadius: 16,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? '#27272A' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
     },
     typeChipActive: {
-      borderColor: colors.bluePrimary,
-      backgroundColor: isDark ? 'rgba(37, 99, 235, 0.18)' : '#EFF6FF',
+      borderColor: isDark ? 'rgba(165, 180, 252, 0.5)' : '#4F46E5',
+      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.14)' : '#EDEFFD',
     },
     typeChipEmoji: {
       fontSize: 18,
@@ -846,32 +841,34 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       marginTop: 3,
     },
     typeChipTextActive: {
-      color: colors.bluePrimary,
+      color: isDark ? '#A5B4FC' : '#4338CA',
       fontWeight: '700',
     },
     input: {
-      backgroundColor: isDark ? '#18181B' : '#F8FAFC',
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? '#27272A' : '#E2E8F0',
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 11,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      borderRadius: 24,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
       fontSize: 14.5,
-      color: themeColors.textPrimary,
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     suggestionsRow: {
       marginTop: 8,
     },
     suggestionPill: {
-      backgroundColor: isDark ? '#27272A' : '#F1F5F9',
-      paddingHorizontal: 10,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      paddingHorizontal: 12,
       paddingVertical: 6,
-      borderRadius: 16,
+      borderRadius: 999,
       marginRight: 8,
     },
     suggestionText: {
       fontSize: 12,
-      color: themeColors.textPrimary,
+      color: isDark ? '#FFFFFF' : '#0F172A',
       fontWeight: '600',
     },
     defaultToggleRow: {
@@ -885,50 +882,54 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       height: 20,
       borderRadius: 6,
       borderWidth: 1.5,
-      borderColor: isDark ? '#52525B' : '#CBD5E1',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.35)' : '#CBD5E1',
       alignItems: 'center',
       justifyContent: 'center',
     },
     checkboxChecked: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
+      backgroundColor: '#4F46E5',
+      borderColor: '#4F46E5',
     },
     defaultToggleLabel: {
       fontSize: 13,
-      color: themeColors.textPrimary,
+      color: isDark ? '#FFFFFF' : '#0F172A',
       fontWeight: '500',
     },
     saveBtn: {
       marginTop: 16,
-      backgroundColor: colors.bluePrimary,
-      borderRadius: 14,
+      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.18)' : '#EDEFFD',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(165, 180, 252, 0.38)' : '#D7DCFA',
+      borderRadius: 999,
       paddingVertical: 13,
       alignItems: 'center',
     },
     saveBtnText: {
-      color: '#FFFFFF',
+      color: isDark ? '#A5B4FC' : '#4338CA',
       fontSize: 15,
-      fontWeight: '700',
+      fontWeight: '800',
     },
     listSection: {
       gap: 10,
     },
     sectionTitle: {
       fontSize: 15,
-      fontWeight: '700',
-      color: themeColors.textPrimary,
+      fontWeight: '800',
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     emptyBox: {
       padding: 20,
-      borderRadius: 16,
-      backgroundColor: themeColors.cardBackground,
+      borderRadius: 24,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
       alignItems: 'center',
       gap: 6,
     },
     emptyTitle: {
       fontSize: 15,
       fontWeight: '700',
-      color: themeColors.textPrimary,
+      color: isDark ? '#FFFFFF' : '#0F172A',
     },
     emptySubtitle: {
       fontSize: 13,
@@ -940,11 +941,11 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: themeColors.cardBackground,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       padding: 14,
-      borderRadius: 16,
+      borderRadius: 20,
       borderWidth: 1,
-      borderColor: isDark ? '#27272A' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
     accountLeft: {
       flexDirection: 'row',
@@ -956,8 +957,10 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     accountIconBox: {
       width: 42,
       height: 42,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#18181B' : '#F1F5F9',
+      borderRadius: 14,
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
       alignItems: 'center',
       justifyContent: 'center',
     },

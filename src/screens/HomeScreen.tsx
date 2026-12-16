@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { transactionMetaLine } from '../utils/refunds';
 import { Modal } from '../components/common/Modal';
+import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import Svg, { G, Circle } from 'react-native-svg';
 import { AppIcon } from '../components/icons/AppIcon';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
@@ -105,6 +106,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
 
   const [viewMode, setViewMode] = useState<HomeViewMode>('overview');
+  const [pageHeights, setPageHeights] = useState<{ overview?: number; insights?: number }>({});
   const [timeRange, setTimeRange] = useState<TimeRange>('month');
   const todayDate = useMemo(() => startOfLocalDay(), []);
   const minJoinDate = useMemo(() => {
@@ -191,6 +193,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   // Insights data (lazy-loaded only when the user opens Insights)
   const [analyticsData, setAnalyticsData] = useState<AnalyticsSummaryData | null>(null);
   const [insightsChartsData, setInsightsChartsData] = useState<AnalyticsChartsData | null>(null);
+  const [insightsTransactions, setInsightsTransactions] = useState<Transaction[]>([]);
+  const [insightsAccountTypeFilter, setInsightsAccountTypeFilter] = useState<'ALL' | 'CASH' | 'BANK' | 'WALLET'>('ALL');
   const [isLoadingInsights, setIsLoadingInsights] = useState(false);
   const [insightsError, setInsightsError] = useState<string | null>(null);
 
@@ -427,10 +431,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const cached = queryClient.getEntry<{
       summary: AnalyticsSummaryData;
       charts: AnalyticsChartsData;
+      transactions?: Transaction[];
     }>(cacheKey);
     if (cached?.data) {
       setAnalyticsData(cached.data.summary);
       setInsightsChartsData(cached.data.charts);
+      setInsightsTransactions(cached.data.transactions ?? []);
       setIsLoadingInsights(false);
     } else {
       setIsLoadingInsights(true);
@@ -442,7 +448,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         cacheKey,
         async () => {
           if (!insightAccountId && !insightPaymentMethod) {
-            const [summary, charts] = await Promise.all([
+            const [summary, charts, txRes] = await Promise.all([
               analyticsApi.getSummary({
                 period: 'CUSTOM',
                 startDate: startDateKey,
@@ -453,8 +459,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 startDate: startDateKey,
                 endDate: endDateKey,
               }),
+              transactionsApi
+                .getTransactions({
+                  startDate: startDateKey,
+                  endDate: endDateKey,
+                  limit: 200,
+                  sort: 'date_desc',
+                })
+                .catch(() => ({ items: [] as Transaction[] })),
             ]);
-            return { summary, charts };
+            return { summary, charts, transactions: txRes?.items ?? [] };
           }
           const txRes = await transactionsApi.getTransactions({
             startDate: startDateKey,
@@ -527,6 +541,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               daysInPeriod,
             },
             charts: { categoryBreakdown, spendingTrend },
+            transactions: items,
           };
         },
         { staleTime: 60_000, force },
@@ -534,6 +549,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       setAnalyticsData(result.summary);
       setInsightsChartsData(result.charts);
+      setInsightsTransactions(result.transactions ?? []);
     } catch (err: any) {
       setInsightsError(err?.message || 'Unable to load insights right now.');
     } finally {
@@ -839,18 +855,36 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* ======================================================== */}
         {/* 3. HORIZONTAL SLIDING PAGES TRACK: OVERVIEW ⇄ INSIGHTS    */}
         {/* ======================================================== */}
-        <View style={{ width: windowWidth, overflow: 'hidden' }}>
+        <View
+          style={{
+            width: windowWidth,
+            overflow: 'hidden',
+            height:
+              viewMode === 'overview'
+                ? pageHeights.overview
+                : pageHeights.insights,
+          }}
+        >
           <Animated.View
             style={[
               styles.slidingPagesTrack,
               {
                 width: windowWidth * 2,
+                alignItems: 'flex-start',
                 transform: [{ translateX: pageSlideTranslateX }],
               },
             ]}
           >
             {/* Page 1: Overview */}
-            <View style={[styles.slidingPageItem, { width: windowWidth }]}>
+            <View
+              style={[styles.slidingPageItem, { width: windowWidth }]}
+              onLayout={(e) => {
+                const h = Math.ceil(e.nativeEvent.layout.height);
+                if (h > 0 && h !== pageHeights.overview) {
+                  setPageHeights((prev) => ({ ...prev, overview: h }));
+                }
+              }}
+            >
               {isLoading && !homeData ? (
                 <OverviewSkeleton
                   accountCount={accounts.length || undefined}
@@ -900,69 +934,84 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                   {/* C. 4 CIRCULAR ACTION BUTTONS DIRECTLY BELOW CARD */}
                   <View style={styles.actionCirclesRow}>
-                    {/* Button 1: Add a transaction (any type; the sheet starts on Expense) */}
+                    {/* Button 1: + Transaction */}
                     <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCirclePrimary]}
-                        activeOpacity={0.8}
+                        activeOpacity={0.82}
                         onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
                         accessibilityLabel="Add transaction"
                       >
-                        <AppIcon name="Plus" size={22} color="#FFFFFF" strokeWidth={2.4} />
+                        <AppIcon
+                          name="Plus"
+                          size={22}
+                          color={isDark ? '#000000' : '#FFFFFF'}
+                          strokeWidth={2.5}
+                        />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Transaction</Text>
+                      <Text style={styles.actionCircleLabel} numberOfLines={1} adjustsFontSizeToFit>
+                        Record
+                      </Text>
                     </View>
 
-                    {/* Button 2: Insights */}
+                    {/* Button 2: All Transactions */}
                     <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCircleLight]}
-                        activeOpacity={0.8}
-                        onPress={() => setViewMode('insights')}
+                        activeOpacity={0.82}
+                        onPress={() => setAllExpensesModalVisible(true)}
+                        accessibilityLabel="All Transactions"
                       >
                         <AppIcon
-                          name="BarChart3"
+                          name="ListChecks"
                           size={20}
-                          color={isDark ? '#F58A07' : colors.navyPrimary}
+                          color={isDark ? '#F9AB55' : colors.navyPrimary}
                           strokeWidth={2.2}
                         />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Insights</Text>
+                      <Text style={styles.actionCircleLabel} numberOfLines={1} adjustsFontSizeToFit>
+                        Transactions
+                      </Text>
                     </View>
 
                     {/* Button 3: Accounts (Manage Cash, Banks & Wallets) */}
                     <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCircleLight]}
-                        activeOpacity={0.8}
+                        activeOpacity={0.82}
                         onPress={() => setAccountsModalVisible(true)}
                         accessibilityLabel="Manage Accounts and Wallets"
                       >
                         <AppIcon
                           name="Wallet"
-                          size={19}
-                          color={isDark ? '#F58A07' : colors.navyPrimary}
+                          size={20}
+                          color={isDark ? '#F9AB55' : colors.navyPrimary}
                           strokeWidth={2.2}
                         />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Accounts</Text>
+                      <Text style={styles.actionCircleLabel} numberOfLines={1}>
+                        Accounts
+                      </Text>
                     </View>
 
                     {/* Button 4: Tracker */}
                     <View style={styles.actionCircleItem}>
                       <TouchableOpacity
                         style={[styles.actionCircleBtn, styles.actionCircleLight]}
-                        activeOpacity={0.8}
+                        activeOpacity={0.82}
                         onPress={() => onNavigateToTab?.('PE Tracker')}
+                        accessibilityLabel="Open Tracker"
                       >
                         <AppIcon
-                          name="ReceiptText"
-                          size={19}
-                          color={isDark ? '#F58A07' : colors.navyPrimary}
+                          name="BarChart3"
+                          size={20}
+                          color={isDark ? '#F9AB55' : colors.navyPrimary}
                           strokeWidth={2.2}
                         />
                       </TouchableOpacity>
-                      <Text style={styles.actionCircleLabel}>Tracker</Text>
+                      <Text style={styles.actionCircleLabel} numberOfLines={1}>
+                        Tracker
+                      </Text>
                     </View>
                   </View>
 
@@ -1238,7 +1287,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {/* End Page 1: Overview */}
 
             {/* Page 2: Insights */}
-            <View style={[styles.slidingPageItem, { width: windowWidth }]}>
+            <View
+              style={[styles.slidingPageItem, { width: windowWidth }]}
+              onLayout={(e) => {
+                const h = Math.ceil(e.nativeEvent.layout.height);
+                if (h > 0 && h !== pageHeights.insights) {
+                  setPageHeights((prev) => ({ ...prev, insights: h }));
+                }
+              }}
+            >
               {/* ======================================================== */}
               {/* VIEW 2: INSIGHTS ("Where your money went" REFERENCE)     */}
               {/* ======================================================== */}
@@ -1695,6 +1752,221 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </View>
                 )}
               </View>
+              {/* F. ACCOUNTS POV: TRANSACTIONS & EXPENSES BY ACCOUNT */}
+              {accounts.length > 0 && (
+                <View style={styles.cardContainer}>
+                  <View style={styles.cardHeaderRow}>
+                    <Text style={styles.cardSectionTitle}>Accounts breakdown</Text>
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={() => setAllExpensesModalVisible(true)}
+                    >
+                      <Text style={styles.cardActionLink}>All txns</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8, marginBottom: 12 }}
+                  >
+                    {(
+                      [
+                        { key: 'ALL', label: 'All' },
+                        { key: 'CASH', label: 'Cash' },
+                        { key: 'BANK', label: 'Bank' },
+                        { key: 'WALLET', label: 'Wallet' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = insightsAccountTypeFilter === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          onPress={() => setInsightsAccountTypeFilter(opt.key)}
+                          activeOpacity={0.82}
+                          style={{
+                            paddingHorizontal: 13,
+                            paddingVertical: 6,
+                            borderRadius: 999,
+                            backgroundColor: active
+                              ? isDark
+                                ? 'rgba(165, 180, 252, 0.2)'
+                                : '#EDEFFD'
+                              : isDark
+                                ? '#000000'
+                                : '#FFFFFF',
+                            borderWidth: 1,
+                            borderColor: active
+                              ? isDark
+                                ? 'rgba(165, 180, 252, 0.42)'
+                                : '#C7D2FE'
+                              : isDark
+                                ? 'rgba(255, 255, 255, 0.12)'
+                                : '#DCE3F0',
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: active ? '800' : '600',
+                              color: active
+                                ? isDark
+                                  ? '#FFFFFF'
+                                  : '#3730A3'
+                                : isDark
+                                  ? 'rgba(255, 255, 255, 0.7)'
+                                  : '#64748B',
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {(() => {
+                    const filteredAccs = accounts.filter((a) =>
+                      insightsAccountTypeFilter === 'ALL'
+                        ? true
+                        : a.type === insightsAccountTypeFilter,
+                    );
+                    const totalPeriodSpent = Math.max(
+                      1,
+                      insightsTransactions
+                        .filter((t) => t.type === TransactionType.EXPENSE)
+                        .reduce((s, t) => s + t.amount, 0),
+                    );
+                    if (filteredAccs.length === 0) {
+                      return (
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            color: isDark ? 'rgba(255, 255, 255, 0.55)' : '#64748B',
+                            textAlign: 'center',
+                            paddingVertical: 10,
+                          }}
+                        >
+                          No {insightsAccountTypeFilter.toLowerCase()} accounts added yet.
+                        </Text>
+                      );
+                    }
+                    return filteredAccs.map((acc) => {
+                      const accTxs = insightsTransactions.filter(
+                        (t) => t.accountId === acc.id,
+                      );
+                      const spent = accTxs
+                        .filter((t) => t.type === TransactionType.EXPENSE)
+                        .reduce((s, t) => s + t.amount, 0);
+                      const inc = accTxs
+                        .filter(
+                          (t) =>
+                            t.type === TransactionType.INCOME ||
+                            t.type === TransactionType.REFUND,
+                        )
+                        .reduce((s, t) => s + t.amount, 0);
+                      const sharePct = Math.min(
+                        100,
+                        Math.round((spent / totalPeriodSpent) * 100),
+                      );
+                      const isSelected = insightAccountId === acc.id;
+
+                      return (
+                        <TouchableOpacity
+                          key={acc.id}
+                          activeOpacity={0.82}
+                          onPress={() =>
+                            setInsightAccountId(isSelected ? undefined : acc.id)
+                          }
+                          style={{
+                            padding: 12,
+                            borderRadius: 18,
+                            marginBottom: 8,
+                            backgroundColor: isDark ? '#000000' : '#FFFFFF',
+                            borderWidth: 1,
+                            borderColor: isSelected
+                              ? isDark
+                                ? '#A5B4FC'
+                                : '#4F46E5'
+                              : isDark
+                                ? 'rgba(255, 255, 255, 0.09)'
+                                : '#DCE3F0',
+                            gap: 8,
+                          }}
+                        >
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                            }}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                              <Text style={{ fontSize: 18 }}>{getAccountEmoji(acc.type)}</Text>
+                              <View style={{ flex: 1 }}>
+                                <Text
+                                  style={{
+                                    fontSize: 14,
+                                    fontWeight: '700',
+                                    color: isDark ? '#FFFFFF' : '#0F172A',
+                                  }}
+                                  numberOfLines={1}
+                                >
+                                  {acc.name}
+                                </Text>
+                                <Text
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: isDark ? 'rgba(255, 255, 255, 0.52)' : '#64748B',
+                                  }}
+                                >
+                                  {acc.type} · {accTxs.length}{' '}
+                                  {accTxs.length === 1 ? 'txn' : 'txns'}
+                                </Text>
+                              </View>
+                            </View>
+                            <View style={{ alignItems: 'flex-end' }}>
+                              <Text
+                                style={{
+                                  fontSize: 14,
+                                  fontWeight: '800',
+                                  color: spent > 0 ? '#EF4444' : isDark ? '#FFFFFF' : '#0F172A',
+                                }}
+                              >
+                                -₹{Math.round(spent).toLocaleString('en-IN')}
+                              </Text>
+                              {inc > 0 ? (
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#16A34A' }}>
+                                  +₹{Math.round(inc).toLocaleString('en-IN')}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
+                          <View
+                            style={{
+                              height: 5,
+                              borderRadius: 999,
+                              backgroundColor: isDark
+                                ? 'rgba(255, 255, 255, 0.08)'
+                                : '#E2E8F0',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <View
+                              style={{
+                                width: `${sharePct}%`,
+                                height: '100%',
+                                borderRadius: 999,
+                                backgroundColor: isDark ? '#A5B4FC' : '#4F46E5',
+                              }}
+                            />
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    });
+                  })()}
+                </View>
+              )}
                 </>
               )}
             </View>
@@ -1956,22 +2228,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </Modal>
 
       {/* ======================================================== */}
-      {/* ALL EXPENSES MODAL (CURRENT DATE FROM RECENT ACTIVITY)   */}
+      {/* ALL TRANSACTIONS SHEET (SAME 88% WINDOW AS OTHER SHEETS) */}
       {/* ======================================================== */}
-      <Modal
+      <BottomSheetModal
         visible={allExpensesModalVisible}
-        animationType="slide"
-        onRequestClose={() => setAllExpensesModalVisible(false)}
+        onClose={() => setAllExpensesModalVisible(false)}
+        height="88%"
+        maxHeight="90%"
       >
         <HistoryScreen
           selectedDate={todayDate}
+          embeddedInSheet
+          initialShowAllDates
           onClose={() => setAllExpensesModalVisible(false)}
           onEditTransaction={(tx) => {
             setAllExpensesModalVisible(false);
             onEditTransaction?.(tx);
           }}
         />
-      </Modal>
+      </BottomSheetModal>
 
       {/* ======================================================== */}
       {/* NOTIFICATIONS FULL-SCREEN MODAL                         */}
@@ -2544,44 +2819,47 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     // 4 Circular Action Buttons
     actionCirclesRow: {
       flexDirection: 'row',
-      justifyContent: 'space-around',
-      alignItems: 'center',
-      marginBottom: 20,
-      paddingHorizontal: 4,
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      marginBottom: 18,
+      paddingHorizontal: 6,
+      gap: 10,
     },
     actionCircleItem: {
+      flex: 1,
       alignItems: 'center',
     },
     actionCircleBtn: {
-      width: 56,
-      height: 56,
-      borderRadius: 28,
+      width: 58,
+      height: 58,
+      borderRadius: 29,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 6,
+      marginBottom: 7,
     },
     actionCirclePrimary: {
-      backgroundColor: colors.bluePrimary,
-      shadowColor: colors.bluePrimary,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 8,
-      elevation: 4,
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+      shadowColor: isDark ? '#F58A07' : colors.navyPrimary,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: isDark ? 0.25 : 0.28,
+      shadowRadius: 12,
+      elevation: isDark ? 0 : 4,
     },
     actionCircleLight: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.05,
-      shadowRadius: 6,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      shadowColor: isDark ? '#000000' : '#334155',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0 : 0.08,
+      shadowRadius: 10,
       elevation: isDark ? 0 : 2,
     },
     actionCircleLabel: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: 11.5,
+      fontWeight: '700',
       color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#1E293B',
+      textAlign: 'center',
     },
 
     // Card Containers

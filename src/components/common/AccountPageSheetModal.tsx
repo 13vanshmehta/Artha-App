@@ -90,13 +90,12 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
   const contentRiseY = useRef(new Animated.Value(18)).current;
   const contentOpacity = useRef(new Animated.Value(0)).current;
 
-  // Top clearance leaves the Account header and profile card visible in the background,
-  // matching the reference screenshot design (~22-24% from the top).
+  // Match BottomSheetModal's 88% window height across the app
   const minClearance = isIOS
-    ? Math.max(insets.top, 44) + 165
-    : Math.max(insets.top, StatusBar.currentHeight ?? 28) + 165;
+    ? Math.max(insets.top, 44) + 12
+    : Math.max(insets.top, StatusBar.currentHeight ?? 28) + 12;
 
-  const topClearance = Math.max(Math.round(screenHeight * 0.225), minClearance);
+  const topClearance = Math.max(Math.round(screenHeight * 0.12), minClearance);
 
   const sheetHeight = Math.max(screenHeight - topClearance, 320);
 

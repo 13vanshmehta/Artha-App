@@ -26,6 +26,7 @@ import { toast } from '../context/ToastContext';
 import { alert } from '../context/AlertContext';
 import {
   Account,
+  AccountType,
   Transaction,
   TransactionFilters,
   TransactionSourceType,
@@ -45,6 +46,8 @@ import { TransactionActionMenuModal } from '../components/finance/TransactionAct
 
 interface HistoryScreenProps {
   selectedDate?: Date;
+  embeddedInSheet?: boolean;
+  initialShowAllDates?: boolean;
   onDateChange?: (date: Date) => void;
   onClose?: () => void;
   onEditTransaction?: (transaction: Transaction) => void;
@@ -55,6 +58,8 @@ interface HistoryScreenProps {
 
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   selectedDate,
+  embeddedInSheet = false,
+  initialShowAllDates = false,
   onDateChange,
   onClose,
   onEditTransaction,
@@ -124,14 +129,20 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   );
 
   // Filter State
+  const [showAllDates, setShowAllDates] = useState(Boolean(initialShowAllDates));
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState<TransactionType | undefined>(undefined);
   const [selectedSourceType, setSelectedSourceType] = useState<TransactionSourceType | undefined>(undefined);
+  const [selectedAccountType, setSelectedAccountType] = useState<AccountType | undefined>(undefined);
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string | undefined>(undefined);
   const [selectedSort, setSelectedSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
+
+  useEffect(() => {
+    setShowAllDates(Boolean(initialShowAllDates));
+  }, [initialShowAllDates]);
 
   // Accounts list for filters
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -173,8 +184,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       try {
         const filters: TransactionFilters = {
           limit: 50,
-          startDate: dateKey,
-          endDate: dateKey,
+          startDate: showAllDates ? undefined : dateKey,
+          endDate: showAllDates ? undefined : dateKey,
           search: debouncedSearch || undefined,
           type: selectedType,
           sourceType: selectedSourceType,
@@ -194,7 +205,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         setIsRefreshing(false);
       }
     },
-    [dateKey, debouncedSearch, selectedType, selectedSourceType, selectedAccountId, selectedPaymentMethod, selectedSort],
+    [showAllDates, dateKey, debouncedSearch, selectedType, selectedSourceType, selectedAccountId, selectedPaymentMethod, selectedSort],
   );
 
   // Reset & re-fetch when filters change
@@ -218,10 +229,11 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       const filters: TransactionFilters = {
         limit: 50,
         cursor: nextCursor,
-        startDate: dateKey,
-        endDate: dateKey,
+        startDate: showAllDates ? undefined : dateKey,
+        endDate: showAllDates ? undefined : dateKey,
         search: debouncedSearch || undefined,
         type: selectedType,
+        sourceType: selectedSourceType,
         accountId: selectedAccountId,
         paymentMethod: selectedPaymentMethod,
         sort: selectedSort,
@@ -322,11 +334,33 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     return chips;
   }, [debouncedSearch, selectedType, selectedAccountId, selectedPaymentMethod, selectedSort, accounts]);
 
+  const accountTypeMap = useMemo(() => {
+    const map = new Map<string, AccountType>();
+    for (const a of accounts) {
+      map.set(a.id, a.type);
+    }
+    return map;
+  }, [accounts]);
+
+  const visibleTransactions = useMemo(() => {
+    if (!selectedAccountType) return transactions;
+    return transactions.filter((tx) => {
+      const accType = tx.accountId ? accountTypeMap.get(tx.accountId) : undefined;
+      if (accType) return accType === selectedAccountType;
+      if (selectedAccountType === AccountType.CASH) return tx.paymentMethod === 'CASH';
+      if (selectedAccountType === AccountType.WALLET) return tx.paymentMethod === 'WALLET' || tx.paymentMethod === 'UPI';
+      if (selectedAccountType === AccountType.BANK) {
+        return tx.paymentMethod === 'BANK_TRANSFER' || tx.paymentMethod === 'DEBIT_CARD' || tx.paymentMethod === 'CREDIT_CARD';
+      }
+      return false;
+    });
+  }, [transactions, selectedAccountType, accountTypeMap]);
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       {/* 1. Header Bar with Safe Top Padding */}
-      <View style={[styles.header, { paddingTop: topPadding + 6 }]}>
+      <View style={[styles.header, { paddingTop: embeddedInSheet ? 8 : topPadding + 6 }]}>
         {/* Top Navigation Row */}
         <View style={styles.topNavRow}>
           <View style={styles.headerLeft}>
@@ -342,9 +376,11 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               </TouchableOpacity>
             )}
             <View style={styles.headerTitleBlock}>
-              <Text style={styles.headerCaption}>{dateHeaderLabel.toUpperCase()}</Text>
+              <Text style={styles.headerCaption}>
+                {showAllDates ? 'ALL DATES' : dateHeaderLabel.toUpperCase()}
+              </Text>
               <Text style={styles.headerTitle} numberOfLines={1}>
-                All Expenses
+                All Transactions
               </Text>
             </View>
           </View>
@@ -372,7 +408,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <View style={styles.searchBar}>
               <TextInput
                 style={styles.searchInput}
-                placeholder={`Search ${dateHeaderLabel}...`}
+                placeholder={showAllDates ? 'Search all transactions...' : `Search ${dateHeaderLabel}...`}
                 placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
                 value={searchQuery}
                 onChangeText={handleSearchChange}
@@ -403,10 +439,89 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               <AppIcon
                 name="SlidersHorizontal"
                 size={18}
-                color={showFilterDrawer || activeFilterChips.length > 0 ? '#FFFFFF' : isDark ? '#FFFFFF' : '#0F172A'}
+                color={
+                  showFilterDrawer || activeFilterChips.length > 0
+                    ? isDark
+                      ? '#000000'
+                      : '#FFFFFF'
+                    : isDark
+                      ? '#FFFFFF'
+                      : '#0F172A'
+                }
               />
             </TouchableOpacity>
           </View>
+
+          {/* Quick Account Type Filter Pills (All · Cash · Bank · Wallet) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, flexShrink: 0 }}
+            contentContainerStyle={{
+              paddingHorizontal: 20,
+              paddingTop: 4,
+              paddingBottom: 12,
+              gap: 8,
+              alignItems: 'center',
+            }}
+          >
+            {(
+              [
+                { key: undefined, label: 'All' },
+                { key: AccountType.CASH, label: 'Cash' },
+                { key: AccountType.BANK, label: 'Bank' },
+                { key: AccountType.WALLET, label: 'Wallet' },
+              ] as Array<{ key: AccountType | undefined; label: string }>
+            ).map((opt) => {
+              const active = selectedAccountType === opt.key && !selectedAccountId;
+              return (
+                <TouchableOpacity
+                  key={opt.label}
+                  onPress={() => {
+                    setSelectedAccountType(opt.key);
+                    setSelectedAccountId(undefined);
+                  }}
+                  activeOpacity={0.82}
+                  style={{
+                    paddingHorizontal: 15,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor: active
+                      ? isDark
+                        ? '#F58A07'
+                        : colors.navyPrimary
+                      : isDark
+                        ? '#000000'
+                        : '#F3F6FC',
+                    borderWidth: 1,
+                    borderColor: active
+                      ? isDark
+                        ? '#F58A07'
+                        : colors.navyPrimary
+                      : isDark
+                        ? 'rgba(255, 255, 255, 0.14)'
+                        : '#DCE3F0',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: active ? '700' : '600',
+                      color: active
+                        ? isDark
+                          ? '#000000'
+                          : '#FFFFFF'
+                        : isDark
+                          ? 'rgba(255, 255, 255, 0.78)'
+                          : '#475569',
+                    }}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
 
           {/* Filter Drawer if open */}
           {showFilterDrawer && (
@@ -493,6 +608,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                   setSearchQuery('');
                   setDebouncedSearch('');
                   setSelectedType(undefined);
+                  setSelectedAccountType(undefined);
                   setSelectedAccountId(undefined);
                   setSelectedPaymentMethod(undefined);
                   setSelectedSort('date_desc');
@@ -515,12 +631,12 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 <Text style={styles.retryBtnText}>Retry</Text>
               </TouchableOpacity>
             </View>
-          ) : transactions.length === 0 ? (
+          ) : visibleTransactions.length === 0 ? (
             <View style={styles.centerContainer}>
               <AppIcon name="ReceiptText" size={42} color={isDark ? '#3F3F46' : '#CBD5E1'} />
               <Text style={styles.emptyTitle}>No transactions found</Text>
               <Text style={styles.emptySubtitle}>
-                {debouncedSearch || selectedType
+                {debouncedSearch || selectedType || selectedAccountType || selectedAccountId
                   ? 'No records match your active search or filters.'
                   : 'Your financial journey starts here. Add your first transaction to begin tracking.'}
               </Text>
@@ -535,11 +651,11 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                   onRefresh={() => fetchTransactionsList(true)}
                   colors={[isDark ? '#FFFFFF' : '#4F46E5', colors.bluePrimary]}
                   tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
-                  progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
+                  progressBackgroundColor={isDark ? '#000000' : '#FFFFFF'}
                 />
               }
             >
-              {transactions.map((tx, txIdx) => {
+              {visibleTransactions.map((tx, txIdx) => {
                 const iconCfg = getCategoryIconConfig(tx.category, isDark);
                 const isIncome = tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
                 const isTransfer = tx.type === TransactionType.TRANSFER;
@@ -612,7 +728,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           )}
       </View>
 
-      {/* Floating Bottom Date Navbar (matching BottomTabBar) */}
+      {/* Floating Bottom Date Navbar (only when filtering By Day) */}
+      {!showAllDates && (
       <View style={[styles.bottomNavWrapper, { bottom: bottomMargin }]}>
         <View style={styles.bottomNavCapsule}>
           <TouchableOpacity
@@ -683,6 +800,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           </TouchableOpacity>
         </View>
       </View>
+      )}
 
       <CalendarPickerModal
         visible={calendarVisible}
@@ -830,16 +948,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     filterToggleBtn: {
       width: 48,
       height: 48,
-      borderRadius: 14,
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
+      borderRadius: 24,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
       alignItems: 'center',
       justifyContent: 'center',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
     },
     filterToggleBtnActive: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+      borderColor: isDark ? '#F58A07' : colors.navyPrimary,
     },
     filterDrawer: {
       backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',

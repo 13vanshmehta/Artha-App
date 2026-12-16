@@ -74,7 +74,7 @@ describe('HistoryScreen Component', () => {
     const textNodes = renderer.root.findAllByType(Text);
     const allText = textNodes.map((n) => n.props.children).flat().join(' ');
 
-    expect(allText).toContain('All Expenses');
+    expect(allText).toContain('All Transactions');
     expect(allText).toContain('Dominos Pizza');
     expect(allText).toContain('Load More Transactions');
   });
