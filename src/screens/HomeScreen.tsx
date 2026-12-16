@@ -2239,7 +2239,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <HistoryScreen
           selectedDate={todayDate}
           embeddedInSheet
-          initialShowAllDates
           onClose={() => setAllExpensesModalVisible(false)}
           onEditTransaction={(tx) => {
             setAllExpensesModalVisible(false);
