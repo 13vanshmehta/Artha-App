@@ -397,6 +397,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                   borderWidth: 1,
                   borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
                 }}
+                delayPressIn={0}
               >
                 <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
               </TouchableOpacity>
@@ -420,6 +421,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                   borderWidth: 1,
                   borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
                 }}
+                delayPressIn={0}
               >
                 <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
               </TouchableOpacity>
@@ -544,6 +546,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                       borderWidth: 1,
                       borderColor: 'rgba(255, 255, 255, 0.25)',
                     }}
+                    delayPressIn={0}
                   >
                     <AppIcon name="ChevronLeft" size={20} color="#FFFFFF" />
                   </TouchableOpacity>
@@ -640,6 +643,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                             borderRadius: 999,
                             backgroundColor: '#FFFFFF',
                           }}
+                          delayPressIn={0}
                         >
                           <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
                             Add Friend
@@ -682,6 +686,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                             borderRadius: 999,
                             backgroundColor: '#FFFFFF',
                           }}
+                          delayPressIn={0}
                         >
                           <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
                             Split
@@ -707,6 +712,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                     justifyContent: 'space-between',
                     marginTop: 2,
                   }}
+                  delayPressIn={0}
                 >
                   <View style={{ flex: 1, gap: 2 }}>
                     {(friend.netAcrossAllByCurrency ?? []).length === 0 ? (
@@ -859,6 +865,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                     borderWidth: 1,
                     borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Check" size={15} color={isDark ? '#E0E7FF' : '#312E81'} />
                   <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#E0E7FF' : '#312E81' }}>
@@ -880,6 +887,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                     borderWidth: 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Bell" size={15} color={c.textPrimary} />
                   <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
@@ -906,6 +914,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                     borderWidth: 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Plus" size={15} color={c.textPrimary} />
                   <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
@@ -958,6 +967,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                                 gap: 10,
                               },
                             ]}
+                            delayPressIn={0}
                           >
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
                               {/* Day column */}
@@ -1047,6 +1057,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                           s.card,
                           { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
                         ]}
+                        delayPressIn={0}
                       >
                         <View style={{ flex: 1 }}>
                           <Text style={{ fontSize: 15, fontWeight: '700', color: c.textPrimary }}>
@@ -1080,6 +1091,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                           s.card,
                           { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
                         ]}
+                        delayPressIn={0}
                       >
                         <View>
                           <Text style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary }}>

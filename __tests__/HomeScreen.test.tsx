@@ -120,5 +120,8 @@ describe('HomeScreen Component', () => {
     expect(allText).toContain('1,250');
     expect(allText).toContain('Haldiram Express');
     expect(allText).toContain('Food & Dining');
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 });

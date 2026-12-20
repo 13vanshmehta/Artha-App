@@ -198,6 +198,7 @@ export const PayPersonSheet: React.FC<{
                         borderRadius: 999,
                         backgroundColor: active ? c.accent : c.surfacePressed,
                       }}
+                      delayPressIn={0}
                     >
                       <Text style={{ fontSize: 13, fontWeight: '700', color: active ? c.onAccent : c.textPrimary }}>
                         {METHOD_LABEL[m]}
@@ -224,6 +225,7 @@ export const PayPersonSheet: React.FC<{
                   onPress={openUpiApp}
                   disabled={!amountValid}
                   style={[s.primaryBtn, { opacity: amountValid ? 1 : 0.5 }]}
+                  delayPressIn={0}
                 >
                   <Text style={s.primaryBtnText}>Pay {amountLabel} with a UPI app</Text>
                 </TouchableOpacity>
@@ -235,6 +237,7 @@ export const PayPersonSheet: React.FC<{
                   onPress={record}
                   disabled={!amountValid || busy}
                   style={s.secondaryBtn}
+                  delayPressIn={0}
                 >
                   <Text style={s.secondaryBtnText}>I've already paid, just record it</Text>
                 </TouchableOpacity>
@@ -245,6 +248,7 @@ export const PayPersonSheet: React.FC<{
                 onPress={record}
                 disabled={!amountValid || busy}
                 style={[s.primaryBtn, { opacity: amountValid && !busy ? 1 : 0.5 }]}
+                delayPressIn={0}
               >
                 {busy ? (
                   <ActivityIndicator color="#FFFFFF" />
@@ -265,7 +269,7 @@ export const PayPersonSheet: React.FC<{
               Check your UPI app. We'll only record it once you confirm.
             </Text>
             {error ? <Text style={{ color: c.negative, fontSize: 13 }}>{error}</Text> : null}
-            <TouchableOpacity testID="pay-confirm-upi" onPress={record} disabled={busy} style={s.primaryBtn}>
+            <TouchableOpacity testID="pay-confirm-upi" onPress={record} disabled={busy} style={s.primaryBtn} delayPressIn={0}>
               {busy ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
@@ -277,6 +281,7 @@ export const PayPersonSheet: React.FC<{
               onPress={() => setStep('form')}
               disabled={busy}
               style={s.secondaryBtn}
+              delayPressIn={0}
             >
               <Text style={s.secondaryBtnText}>No, it didn't go through</Text>
             </TouchableOpacity>

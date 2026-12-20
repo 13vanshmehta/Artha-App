@@ -77,6 +77,7 @@ export const SmartSettleWalkthrough: React.FC<SmartSettleWalkthroughProps> = ({
           alignItems: 'center',
           justifyContent: 'space-between',
         }}
+        delayPressIn={0}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
           <View
@@ -128,6 +129,7 @@ export const SmartSettleWalkthrough: React.FC<SmartSettleWalkthroughProps> = ({
             setIsPlaying(false);
             onStepIndexChange(null);
           }}
+          delayPressIn={0}
         >
           <Text style={{ fontSize: 12, fontWeight: '700', color: c.textMuted }}>Skip</Text>
         </TouchableOpacity>
@@ -175,6 +177,7 @@ export const SmartSettleWalkthrough: React.FC<SmartSettleWalkthroughProps> = ({
             backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
             opacity: activeStepIndex === 0 ? 0.4 : 1,
           }}
+          delayPressIn={0}
         >
           <Text style={{ fontSize: 12, fontWeight: '700', color: c.textPrimary }}>Prev</Text>
         </TouchableOpacity>
@@ -191,6 +194,7 @@ export const SmartSettleWalkthrough: React.FC<SmartSettleWalkthroughProps> = ({
               borderRadius: 10,
               backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
             }}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 12, fontWeight: '700', color: c.textPrimary }}>Replay</Text>
           </TouchableOpacity>
@@ -203,6 +207,7 @@ export const SmartSettleWalkthrough: React.FC<SmartSettleWalkthroughProps> = ({
               borderRadius: 10,
               backgroundColor: c.accent,
             }}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 12, fontWeight: '700', color: c.onAccent }}>
               {isPlaying ? 'Pause' : 'Play'}
@@ -225,6 +230,7 @@ export const SmartSettleWalkthrough: React.FC<SmartSettleWalkthroughProps> = ({
             borderRadius: 10,
             backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
           }}
+          delayPressIn={0}
         >
           <Text style={{ fontSize: 12, fontWeight: '700', color: c.textPrimary }}>
             {activeStepIndex >= steps.length - 1 ? 'Done' : 'Next'}

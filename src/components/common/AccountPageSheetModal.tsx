@@ -24,6 +24,7 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { colors } from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
 import { Icon } from './Icon';
+import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { useTheme } from '../../context/ThemeContext';
 
 interface AccountPageSheetModalProps {
@@ -33,6 +34,7 @@ interface AccountPageSheetModalProps {
   title?: string;
   subtitle?: string;
   rightActionLabel?: string;
+  rightActionIcon?: AppIconName;
   onRightActionPress?: () => void;
   rightActionDisabled?: boolean;
   rightActionTestID?: string;
@@ -69,6 +71,7 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
   title,
   subtitle,
   rightActionLabel,
+  rightActionIcon,
   onRightActionPress,
   rightActionDisabled,
   rightActionTestID,
@@ -233,19 +236,21 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
 
   useEffect(() => {
     if (visible && !isJest) {
-      contentRiseY.setValue(18);
-      contentOpacity.setValue(0.4);
+      contentRiseY.stopAnimation();
+      contentOpacity.stopAnimation();
+      contentRiseY.setValue(10);
+      contentOpacity.setValue(0.65);
       Animated.parallel([
         Animated.timing(contentOpacity, {
           toValue: 1,
-          duration: 210,
+          duration: 145,
           useNativeDriver: true,
         }),
         Animated.spring(contentRiseY, {
           toValue: 0,
-          damping: 22,
-          stiffness: 210,
-          mass: 0.8,
+          damping: 24,
+          stiffness: 300,
+          mass: 0.68,
           useNativeDriver: true,
         }),
       ]).start();
@@ -262,33 +267,37 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
     }
 
     if (visible) {
+      openProgress.stopAnimation();
+      sheetTranslateY.stopAnimation();
       setInternalVisible(true);
       openProgress.setValue(0);
       sheetTranslateY.setValue(screenHeight);
       Animated.parallel([
         Animated.timing(openProgress, {
           toValue: 1,
-          duration: 230,
+          duration: 165,
           useNativeDriver: true,
         }),
         Animated.spring(sheetTranslateY, {
           toValue: 0,
-          damping: 22,
-          stiffness: 215,
-          mass: 0.82,
+          damping: 24,
+          stiffness: 300,
+          mass: 0.68,
           useNativeDriver: true,
         }),
       ]).start();
     } else if (internalVisible) {
+      openProgress.stopAnimation();
+      sheetTranslateY.stopAnimation();
       Animated.parallel([
         Animated.timing(openProgress, {
           toValue: 0,
-          duration: 180,
+          duration: 145,
           useNativeDriver: true,
         }),
         Animated.timing(sheetTranslateY, {
           toValue: screenHeight,
-          duration: 200,
+          duration: 165,
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -321,11 +330,12 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
         />
       </View>
 
-      {/* Draggable Header & Navigation Row */}
+      {/* Draggable Simple Header (no dividing line or subtitle clutter) */}
       <View style={styles.headerWrap} {...headerPanResponder.panHandlers}>
         <View style={styles.headerTopBar}>
           <TouchableOpacity
             style={styles.backCircleBtn}
+            delayPressIn={0}
             onPress={onClose}
             activeOpacity={0.75}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -335,33 +345,35 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
           </TouchableOpacity>
 
           <Text style={styles.headerTopLabel} numberOfLines={1}>
-            {topLabel}
+            {title || topLabel}
           </Text>
 
           {rightActionLabel && onRightActionPress ? (
             <TouchableOpacity
-              style={styles.rightActionBtn}
+              style={[
+                styles.rightActionBtn,
+                rightActionDisabled && styles.rightActionTextDisabled,
+              ]}
+              delayPressIn={0}
               onPress={onRightActionPress}
               disabled={rightActionDisabled}
-              activeOpacity={0.75}
+              activeOpacity={0.78}
               testID={rightActionTestID}
             >
-              <Text
-                style={[
-                  styles.rightActionText,
-                  rightActionDisabled && styles.rightActionTextDisabled,
-                ]}
-              >
-                {rightActionLabel}
-              </Text>
+              {rightActionIcon ? (
+                <AppIcon
+                  name={rightActionIcon}
+                  size={15}
+                  color={isDark ? '#F9AB55' : colors.heroGradientStart}
+                  strokeWidth={2.5}
+                />
+              ) : null}
+              <Text style={styles.rightActionText}>{rightActionLabel}</Text>
             </TouchableOpacity>
           ) : (
             <View style={styles.headerSpacer} />
           )}
         </View>
-
-        {title ? <Text style={styles.headerTitle}>{title}</Text> : null}
-        {subtitle ? <Text style={styles.headerSub}>{subtitle}</Text> : null}
       </View>
 
       {/* Scrollable Body Container with bounded height for touch scrolling */}
@@ -394,9 +406,16 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
     </Animated.View>
   );
 
+  // Never mount sheet children, effects, or ToastHost while fully closed.
+  // Keeps mounted during the exit spring animation (`internalVisible === true`).
+  const isShown = isJest ? visible : internalVisible;
+  if (!visible && !isShown) {
+    return null;
+  }
+
   return (
     <Modal
-      visible={isJest ? visible : internalVisible}
+      visible={isShown}
       transparent
       animationType="none"
       statusBarTranslucent
@@ -494,14 +513,11 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingHorizontal: spacing.xl,
       paddingBottom: spacing.sm + 2,
       backgroundColor: isDark ? '#000000' : '#FAFCFF',
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(10, 40, 85, 0.08)',
     },
     headerTopBar: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: spacing.xs + 2,
     },
     backCircleBtn: {
       width: 36,
@@ -514,26 +530,38 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       justifyContent: 'center',
     },
     headerTopLabel: {
-      fontSize: 13.5,
+      flex: 1,
+      textAlign: 'center',
+      paddingHorizontal: 10,
+      fontSize: 17,
       fontWeight: '800',
       color: isDark ? '#FFFFFF' : colors.navyDeep,
-      letterSpacing: 1.2,
-      textTransform: 'uppercase',
+      letterSpacing: -0.3,
     },
     headerSpacer: {
       width: 36,
     },
     rightActionBtn: {
-      minWidth: 36,
-      alignItems: 'flex-end',
+      flexDirection: 'row',
+      alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 4,
-      paddingHorizontal: 4,
+      gap: 5,
+      height: 36,
+      paddingHorizontal: 14,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#000000' : '#EDF3FA',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+      shadowColor: isDark ? '#000000' : colors.heroGradientStart,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 8,
+      elevation: isDark ? 0 : 2,
     },
     rightActionText: {
-      fontSize: 15,
+      fontSize: 13.5,
       fontWeight: '700',
-      color: isDark ? '#F58A07' : colors.heroGradientStart,
+      color: isDark ? '#F9AB55' : colors.heroGradientStart,
     },
     rightActionTextDisabled: {
       opacity: 0.45,

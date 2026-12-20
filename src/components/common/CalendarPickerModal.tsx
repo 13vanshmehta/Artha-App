@@ -22,6 +22,8 @@ import { colors } from '../../theme/colors';
 import { isSameLocalDay, startOfLocalDay } from '../../utils/date';
 import { AppIcon } from '../icons/AppIcon';
 
+export type CalendarRangeMode = 'all' | 'day' | 'week' | 'month';
+
 interface CalendarPickerModalProps {
   visible: boolean;
   selectedDate: Date;
@@ -29,9 +31,32 @@ interface CalendarPickerModalProps {
   maxDate: Date;
   onSelectDate: (date: Date) => void;
   onClose: () => void;
+  /** Optional range mode controls (used by HistoryScreen bottom navbar capsule). */
+  rangeMode?: CalendarRangeMode;
+  onRangeModeChange?: (mode: CalendarRangeMode) => void;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+const RANGE_MODES: Array<{ key: CalendarRangeMode; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'day', label: 'Day' },
+  { key: 'week', label: 'Week' },
+  { key: 'month', label: 'Month' },
+];
+
+/** Monday–Sunday week start (matches Insights & History week ranges). */
+const startOfIsoWeek = (d: Date) => {
+  const dayOfWeek = (d.getDay() + 6) % 7;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - dayOfWeek);
+};
+const endOfIsoWeek = (d: Date) => {
+  const s = startOfIsoWeek(d);
+  return new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+};
 
 /** Horizontal travel (px) or flick speed (px/ms) that commits a month change. */
 const SWIPE_DISTANCE = 48;
@@ -49,15 +74,28 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
   maxDate,
   onSelectDate,
   onClose,
+  rangeMode,
+  onRangeModeChange,
 }) => {
   const { isDark } = useTheme();
   const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const hasRangeModes = Boolean(onRangeModeChange);
+  const [draftMode, setDraftMode] = useState<CalendarRangeMode>(rangeMode ?? 'day');
 
   const normalizedMin = useMemo(() => startOfLocalDay(minDate), [minDate]);
   const normalizedMax = useMemo(() => startOfLocalDay(maxDate), [maxDate]);
   const normalizedSelected = useMemo(
     () => startOfLocalDay(selectedDate),
     [selectedDate],
+  );
+
+  const selectedWeekStart = useMemo(
+    () => startOfIsoWeek(normalizedSelected).getTime(),
+    [normalizedSelected],
+  );
+  const selectedWeekEnd = useMemo(
+    () => endOfIsoWeek(normalizedSelected).getTime(),
+    [normalizedSelected],
   );
 
   const [displayIndex, setDisplayIndex] = useState(() =>
@@ -70,6 +108,8 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
   const maxIndex = monthIndexOf(normalizedMax);
   const canGoPrevMonth = displayIndex > minIndex;
   const canGoNextMonth = displayIndex < maxIndex;
+  const canGoPrevYear = displayYear > normalizedMin.getFullYear();
+  const canGoNextYear = displayYear < normalizedMax.getFullYear();
 
   // --- Swipe / slide animation -------------------------------------------
   const slideX = useRef(new Animated.Value(0)).current;
@@ -84,8 +124,9 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
       animatingRef.current = false;
       enteringFromRef.current = 0;
       setDisplayIndex(monthIndexOf(normalizedSelected));
+      setDraftMode(rangeMode ?? 'day');
     }
-  }, [visible, normalizedSelected, slideX]);
+  }, [visible, normalizedSelected, rangeMode, slideX]);
 
   /** Slide the current month out, switch, then slide the new one in. */
   const goToMonth = (delta: 1 | -1) => {
@@ -215,6 +256,60 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
   }, [normalizedMin]);
 
   const isSelectedToday = isSameLocalDay(normalizedSelected, normalizedMax);
+  const isMonthMode = hasRangeModes && draftMode === 'month';
+  const isWeekMode = hasRangeModes && draftMode === 'week';
+
+  const commitDate = (date: Date, mode: CalendarRangeMode) => {
+    if (hasRangeModes) {
+      onRangeModeChange?.(mode === 'all' ? 'day' : mode);
+    }
+    onSelectDate(date);
+    onClose();
+  };
+
+  const handleModePress = (next: CalendarRangeMode) => {
+    setDraftMode(next);
+    onRangeModeChange?.(next);
+    if (next === 'all') {
+      onClose();
+    }
+  };
+
+  const handlePrevHeader = () => {
+    if (isMonthMode) {
+      if (!canGoPrevYear) return;
+      setDisplayIndex((displayYear - 1) * 12 + displayMonth);
+      return;
+    }
+    handlePrevMonth();
+  };
+
+  const handleNextHeader = () => {
+    if (isMonthMode) {
+      if (!canGoNextYear) return;
+      setDisplayIndex((displayYear + 1) * 12 + displayMonth);
+      return;
+    }
+    handleNextMonth();
+  };
+
+  const shortcutLabel = isMonthMode
+    ? 'This Month'
+    : isWeekMode
+    ? 'This Week'
+    : 'Today';
+  const showShortcut = isMonthMode
+    ? normalizedSelected.getFullYear() !== normalizedMax.getFullYear() ||
+      normalizedSelected.getMonth() !== normalizedMax.getMonth() ||
+      (hasRangeModes && rangeMode !== 'month')
+    : isWeekMode
+    ? !(
+        normalizedMax.getTime() >= selectedWeekStart &&
+        normalizedMax.getTime() <= selectedWeekEnd
+      ) || (hasRangeModes && rangeMode !== 'week')
+    : !isSelectedToday || (hasRangeModes && rangeMode !== 'day');
+
+  if (!visible) return null;
 
   return (
     <Modal
@@ -225,19 +320,47 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
     >
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={e => e.stopPropagation()}>
+          {/* Optional Range Mode Switcher (All · Day · Week · Month) */}
+          {hasRangeModes && (
+            <View style={styles.modeTrack}>
+              {RANGE_MODES.map((opt) => {
+                const active = draftMode === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    delayPressIn={0}
+                    activeOpacity={0.8}
+                    onPress={() => handleModePress(opt.key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[styles.modeBtn, active && styles.modeBtnActive]}
+                  >
+                    <Text style={[styles.modeText, active && styles.modeTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
           {/* Month / Year Navigation Header */}
           <View style={styles.monthHeader}>
             <TouchableOpacity
-              onPress={handlePrevMonth}
-              disabled={!canGoPrevMonth}
-              style={[styles.navBtn, !canGoPrevMonth && styles.navBtnDisabled]}
-              accessibilityLabel="Previous month"
+              onPress={handlePrevHeader}
+              disabled={isMonthMode ? !canGoPrevYear : !canGoPrevMonth}
+              delayPressIn={0}
+              style={[
+                styles.navBtn,
+                (isMonthMode ? !canGoPrevYear : !canGoPrevMonth) && styles.navBtnDisabled,
+              ]}
+              accessibilityLabel={isMonthMode ? 'Previous year' : 'Previous month'}
             >
               <AppIcon
                 name="ChevronLeft"
                 size={18}
                 color={
-                  canGoPrevMonth
+                  (isMonthMode ? canGoPrevYear : canGoPrevMonth)
                     ? isDark
                       ? '#FFFFFF'
                       : '#0F172A'
@@ -248,19 +371,25 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
               />
             </TouchableOpacity>
 
-            <Text style={styles.monthTitle}>{monthLabel}</Text>
+            <Text style={styles.monthTitle}>
+              {isMonthMode ? String(displayYear) : monthLabel}
+            </Text>
 
             <TouchableOpacity
-              onPress={handleNextMonth}
-              disabled={!canGoNextMonth}
-              style={[styles.navBtn, !canGoNextMonth && styles.navBtnDisabled]}
-              accessibilityLabel="Next month"
+              onPress={handleNextHeader}
+              disabled={isMonthMode ? !canGoNextYear : !canGoNextMonth}
+              delayPressIn={0}
+              style={[
+                styles.navBtn,
+                (isMonthMode ? !canGoNextYear : !canGoNextMonth) && styles.navBtnDisabled,
+              ]}
+              accessibilityLabel={isMonthMode ? 'Next year' : 'Next month'}
             >
               <AppIcon
                 name="ChevronRight"
                 size={18}
                 color={
-                  canGoNextMonth
+                  (isMonthMode ? canGoNextYear : canGoNextMonth)
                     ? isDark
                       ? '#FFFFFF'
                       : '#0F172A'
@@ -272,98 +401,171 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Swipeable month body: weekdays + grid */}
-          <View
-            style={styles.swipeViewport}
-            onLayout={onGridLayout}
-            {...panResponder.panHandlers}
-          >
-            {/* Weekday Labels */}
-            <View style={styles.weekdaysRow}>
-              {WEEKDAYS.map(day => (
-                <Text key={day} style={styles.weekdayText}>
-                  {day}
-                </Text>
-              ))}
-            </View>
+          {isMonthMode ? (
+            <View style={styles.monthGrid}>
+              {SHORT_MONTHS.map((label, mIdx) => {
+                const idx = displayYear * 12 + mIdx;
+                const isDisabled = idx < minIndex || idx > maxIndex;
+                const isSelectedMonth =
+                  hasRangeModes &&
+                  rangeMode === 'month' &&
+                  displayYear === normalizedSelected.getFullYear() &&
+                  mIdx === normalizedSelected.getMonth();
+                const isCurrentMonth =
+                  displayYear === normalizedMax.getFullYear() &&
+                  mIdx === normalizedMax.getMonth();
 
-            <Animated.View
-              style={{
-                transform: [{ translateX: slideX }],
-                opacity: slideOpacity,
-              }}
-            >
-              {/* Calendar Grid */}
-              <View style={styles.grid}>
-                {calendarCells.map((cellDate, idx) => {
-                  if (!cellDate) {
-                    return <View key={`empty-${idx}`} style={styles.dayCell} />;
-                  }
-
-                  const time = cellDate.getTime();
-                  const isDisabled =
-                    time < normalizedMin.getTime() ||
-                    time > normalizedMax.getTime();
-                  const isSelected = isSameLocalDay(
-                    cellDate,
-                    normalizedSelected,
-                  );
-                  const isToday = isSameLocalDay(cellDate, normalizedMax);
-
-                  return (
-                    <View key={cellDate.toISOString()} style={styles.dayCell}>
-                      <TouchableOpacity
-                        disabled={isDisabled}
-                        activeOpacity={0.75}
-                        onPress={() => {
-                          onSelectDate(cellDate);
-                          onClose();
-                        }}
+                return (
+                  <View key={label} style={styles.monthCell}>
+                    <TouchableOpacity
+                      disabled={isDisabled}
+                      delayPressIn={0}
+                      activeOpacity={0.78}
+                      onPress={() => {
+                        const target = new Date(displayYear, mIdx, 1);
+                        const clamped =
+                          target.getTime() < normalizedMin.getTime()
+                            ? normalizedMin
+                            : target.getTime() > normalizedMax.getTime()
+                            ? normalizedMax
+                            : target;
+                        commitDate(clamped, 'month');
+                      }}
+                      style={[
+                        styles.monthPill,
+                        isCurrentMonth && !isSelectedMonth && styles.todayRing,
+                        isSelectedMonth && styles.selectedMonthPill,
+                      ]}
+                      accessibilityLabel={`${label} ${displayYear}`}
+                      accessibilityState={{
+                        disabled: isDisabled,
+                        selected: isSelectedMonth,
+                      }}
+                    >
+                      <Text
                         style={[
-                          styles.dayCircle,
-                          isToday && !isSelected && styles.todayRing,
-                          isSelected && styles.selectedCircle,
+                          styles.monthPillText,
+                          isDisabled && styles.dayTextDisabled,
+                          isCurrentMonth && !isSelectedMonth && styles.todayText,
+                          isSelectedMonth && styles.selectedText,
                         ]}
-                        accessibilityLabel={cellDate.toDateString()}
-                        accessibilityState={{
-                          disabled: isDisabled,
-                          selected: isSelected,
-                        }}
                       >
-                        <Text
-                          style={[
-                            styles.dayText,
-                            isDisabled && styles.dayTextDisabled,
-                            isToday && !isSelected && styles.todayText,
-                            isSelected && styles.selectedText,
-                          ]}
-                        >
-                          {cellDate.getDate()}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  );
-                })}
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            /* Swipeable month body: weekdays + grid */
+            <View
+              style={styles.swipeViewport}
+              onLayout={onGridLayout}
+              {...panResponder.panHandlers}
+            >
+              {/* Weekday Labels */}
+              <View style={styles.weekdaysRow}>
+                {WEEKDAYS.map(day => (
+                  <Text key={day} style={styles.weekdayText}>
+                    {day}
+                  </Text>
+                ))}
               </View>
-            </Animated.View>
-          </View>
 
-          {/* Footer: Joined date info + Today shortcut */}
+              <Animated.View
+                style={{
+                  transform: [{ translateX: slideX }],
+                  opacity: slideOpacity,
+                }}
+              >
+                {/* Calendar Grid */}
+                <View style={styles.grid}>
+                  {calendarCells.map((cellDate, idx) => {
+                    if (!cellDate) {
+                      return <View key={`empty-${idx}`} style={styles.dayCell} />;
+                    }
+
+                    const time = cellDate.getTime();
+                    const isDisabled =
+                      time < normalizedMin.getTime() ||
+                      time > normalizedMax.getTime();
+                    const isInSelectedWeek =
+                      isWeekMode &&
+                      time >= selectedWeekStart &&
+                      time <= selectedWeekEnd;
+                    const isSelected = isWeekMode
+                      ? isInSelectedWeek &&
+                        (time === selectedWeekStart ||
+                          time === selectedWeekEnd ||
+                          isSameLocalDay(cellDate, normalizedSelected))
+                      : hasRangeModes && rangeMode === 'all' && draftMode === 'all'
+                      ? false
+                      : isSameLocalDay(cellDate, normalizedSelected);
+                    const isToday = isSameLocalDay(cellDate, normalizedMax);
+
+                    return (
+                      <View
+                        key={cellDate.toISOString()}
+                        style={[
+                          styles.dayCell,
+                          isInSelectedWeek && !isDisabled && styles.weekHighlightCell,
+                        ]}
+                      >
+                        <TouchableOpacity
+                          disabled={isDisabled}
+                          delayPressIn={0}
+                          activeOpacity={0.75}
+                          onPress={() => commitDate(cellDate, draftMode)}
+                          style={[
+                            styles.dayCircle,
+                            isToday && !isSelected && styles.todayRing,
+                            isSelected && styles.selectedCircle,
+                          ]}
+                          accessibilityLabel={cellDate.toDateString()}
+                          accessibilityState={{
+                            disabled: isDisabled,
+                            selected: isSelected || isInSelectedWeek,
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.dayText,
+                              isDisabled && styles.dayTextDisabled,
+                              isInSelectedWeek && !isSelected && styles.weekHighlightText,
+                              isToday && !isSelected && styles.todayText,
+                              isSelected && styles.selectedText,
+                            ]}
+                          >
+                            {cellDate.getDate()}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+                </View>
+              </Animated.View>
+            </View>
+          )}
+
+          {/* Footer: Joined date info + Today/This Week/This Month shortcut */}
           <View style={styles.footer}>
             <Text style={styles.joinedHint}>Joined {joinedLabel}</Text>
             <View style={styles.footerActions}>
-              {!isSelectedToday && (
+              {showShortcut && (
                 <TouchableOpacity
                   style={styles.todayBtn}
-                  onPress={() => {
-                    onSelectDate(normalizedMax);
-                    onClose();
-                  }}
+                  delayPressIn={0}
+                  onPress={() => commitDate(normalizedMax, draftMode)}
                 >
-                  <Text style={styles.todayBtnText}>Today</Text>
+                  <Text style={styles.todayBtnText}>{shortcutLabel}</Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+              <TouchableOpacity
+                style={styles.closeBtn}
+                delayPressIn={0}
+                onPress={onClose}
+              >
                 <Text style={styles.closeBtnText}>Close</Text>
               </TouchableOpacity>
             </View>
@@ -386,11 +588,11 @@ const createStyles = (isDark: boolean) =>
     sheet: {
       width: '100%',
       maxWidth: 380,
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 24,
+      backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
+      borderRadius: 26,
       padding: 18,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
     },
     monthHeader: {
       flexDirection: 'row',
@@ -398,11 +600,74 @@ const createStyles = (isDark: boolean) =>
       justifyContent: 'space-between',
       marginBottom: 14,
     },
+    modeTrack: {
+      flexDirection: 'row',
+      backgroundColor: isDark ? '#141416' : '#E8EEF6',
+      borderRadius: 999,
+      padding: 4,
+      gap: 4,
+      marginBottom: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+    },
+    modeBtn: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 7,
+      borderRadius: 999,
+    },
+    modeBtnActive: {
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+    },
+    modeText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: isDark ? 'rgba(255, 255, 255, 0.72)' : '#475569',
+    },
+    modeTextActive: {
+      color: isDark ? '#000000' : '#FFFFFF',
+      fontWeight: '800',
+    },
+    monthGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      paddingVertical: 6,
+    },
+    monthCell: {
+      width: '33.3333%',
+      padding: 5,
+    },
+    monthPill: {
+      height: 44,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? '#27272A' : '#F3F6FC',
+    },
+    selectedMonthPill: {
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+    },
+    monthPillText: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      color: isDark ? '#F4F4F5' : '#0F172A',
+    },
+    weekHighlightCell: {
+      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.16)' : 'rgba(8, 72, 135, 0.10)',
+      borderRadius: 12,
+    },
+    weekHighlightText: {
+      color: isDark ? '#F9AB55' : colors.navyPrimary,
+      fontWeight: '700',
+    },
     navBtn: {
       width: 36,
       height: 36,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#27272A' : '#F1F5F9',
+      borderRadius: 18,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F3F6FC',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -448,10 +713,10 @@ const createStyles = (isDark: boolean) =>
     },
     todayRing: {
       borderWidth: 1.5,
-      borderColor: colors.bluePrimary,
+      borderColor: isDark ? '#F58A07' : colors.navyPrimary,
     },
     selectedCircle: {
-      backgroundColor: colors.bluePrimary,
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
     },
     dayText: {
       fontSize: 13.5,
@@ -463,11 +728,11 @@ const createStyles = (isDark: boolean) =>
       fontWeight: '500',
     },
     todayText: {
-      color: colors.bluePrimary,
+      color: isDark ? '#F58A07' : colors.navyPrimary,
       fontWeight: '800',
     },
     selectedText: {
-      color: '#FFFFFF',
+      color: isDark ? '#000000' : '#FFFFFF',
       fontWeight: '800',
     },
     footer: {
@@ -475,40 +740,49 @@ const createStyles = (isDark: boolean) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       marginTop: 14,
-      paddingTop: 12,
+      paddingTop: 14,
       borderTopWidth: 1,
-      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#E8EEF6',
+      gap: 10,
     },
     joinedHint: {
       fontSize: 11.5,
       fontWeight: '600',
-      color: isDark ? '#71717A' : '#94A3B8',
+      color: isDark ? 'rgba(255, 255, 255, 0.45)' : '#64748B',
+      flexShrink: 1,
     },
     footerActions: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+      flexShrink: 0,
     },
     todayBtn: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 12,
-      backgroundColor: isDark ? 'rgba(59, 130, 246, 0.18)' : '#EFF6FF',
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     todayBtnText: {
       fontSize: 12.5,
-      fontWeight: '700',
-      color: colors.bluePrimary,
+      fontWeight: '800',
+      color: isDark ? '#000000' : '#FFFFFF',
     },
     closeBtn: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#27272A' : '#F1F5F9',
+      paddingHorizontal: 15,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#141416' : '#F3F6FC',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     closeBtnText: {
       fontSize: 12.5,
       fontWeight: '700',
-      color: isDark ? '#E4E4E7' : '#334155',
+      color: isDark ? '#FFFFFF' : '#031D44',
     },
   });

@@ -561,6 +561,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         borderRadius: 999,
                         backgroundColor: 'rgba(0, 0, 0, 0.38)',
                       }}
+                      delayPressIn={0}
                     >
                       <AppIcon name="X" size={15} color="#FFFFFF" />
                       <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>Cancel</Text>
@@ -579,6 +580,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         justifyContent: 'center',
                         backgroundColor: 'rgba(0, 0, 0, 0.3)',
                       }}
+                      delayPressIn={0}
                     >
                       <AppIcon name="ChevronLeft" size={20} color="#FFFFFF" />
                     </TouchableOpacity>
@@ -598,6 +600,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                             justifyContent: 'center',
                             backgroundColor: 'rgba(0, 0, 0, 0.38)',
                           }}
+                          delayPressIn={0}
                         >
                           <AppIcon name="Trash2" size={15} color="#FFFFFF" />
                         </TouchableOpacity>
@@ -613,6 +616,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           borderRadius: 999,
                           backgroundColor: 'rgba(0, 0, 0, 0.38)',
                         }}
+                        delayPressIn={0}
                       >
                         <Camera size={14} color="#FFFFFF" />
                         <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
@@ -634,6 +638,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           borderColor: isDark ? 'rgba(232, 121, 249, 0.4)' : '#F0ABFC',
                           opacity: savingSettings ? 0.65 : 1,
                         }}
+                        delayPressIn={0}
                       >
                         <AppIcon name="Check" size={14} color={isDark ? '#F5D0FE' : '#86198F'} />
                         <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#F5D0FE' : '#86198F' }}>
@@ -653,6 +658,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         justifyContent: 'center',
                         backgroundColor: 'rgba(0, 0, 0, 0.3)',
                       }}
+                      delayPressIn={0}
                     >
                       <AppIcon name="Settings" size={18} color="#FFFFFF" />
                     </TouchableOpacity>
@@ -679,6 +685,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
+                      delayPressIn={0}
                     >
                       {(isEditingGroup ? editImageUrl.trim() : group.imageUrl) ? (
                         <Image
@@ -792,6 +799,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                               borderWidth: 1,
                               borderColor: active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.22)',
                             }}
+                            delayPressIn={0}
                           >
                             <AppIcon
                               name={meta.icon}
@@ -963,6 +971,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     borderWidth: activePanel === 'timeline' ? 0 : 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="Receipt"
@@ -999,6 +1008,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     borderWidth: activePanel === 'settle' ? 0 : 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="Check"
@@ -1037,6 +1047,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     borderWidth: activePanel === 'charts' ? 0 : 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="BarChart3"
@@ -1075,6 +1086,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     borderWidth: activePanel === 'balances' ? 0 : 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="Scale"
@@ -1113,6 +1125,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     borderWidth: activePanel === 'members' ? 0 : 1,
                     borderColor: c.border,
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="Users"
@@ -1205,6 +1218,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                 borderRadius: 999,
                                 backgroundColor: isSimplified ? c.accent : 'transparent',
                               }}
+                              delayPressIn={0}
                             >
                               <Text
                                 style={{
@@ -1230,6 +1244,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                     : c.navyPrimary
                                   : 'transparent',
                               }}
+                              delayPressIn={0}
                             >
                               <Text
                                 style={{
@@ -1312,6 +1327,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                     padding: 14,
                                   },
                                 ]}
+                                delayPressIn={0}
                               >
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
                                   <Avatar name={counterpartyName} size={40} />
@@ -1355,6 +1371,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                             <TouchableOpacity
                               onPress={() => setShowOtherGroupDebts((v) => !v)}
                               style={{ paddingVertical: 6, alignSelf: 'flex-start' }}
+                              delayPressIn={0}
                             >
                               <Text style={{ fontSize: 13, fontWeight: '700', color: c.accent }}>
                                 {showOtherGroupDebts ? 'Hide other balances' : 'More options'}
@@ -1680,6 +1697,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                   )
                                 }
                                 style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                                delayPressIn={0}
                               >
                                 <Avatar
                                   name={member.displayName}
@@ -1780,6 +1798,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                                   s.secondaryBtn,
                                                   { paddingVertical: 6, paddingHorizontal: 14 },
                                                 ]}
+                                                delayPressIn={0}
                                               >
                                                 <Text style={[s.secondaryBtnText, { fontSize: 12 }]}>
                                                   Remind
@@ -1797,6 +1816,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                                     borderColor: c.accent,
                                                   },
                                                 ]}
+                                                delayPressIn={0}
                                               >
                                                 <Text
                                                   style={[
@@ -1859,6 +1879,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                 }
                               }}
                               style={{ alignSelf: 'flex-end' }}
+                              delayPressIn={0}
                             >
                               <Text style={{ fontSize: 13, fontWeight: '800', color: c.accent }}>
                                 {enablingSimplify ? 'Turning on...' : 'Turn on now'}
@@ -1901,6 +1922,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                   <TouchableOpacity
                     onPress={() => onOpenMembers(group)}
                     style={s.secondaryBtn}
+                    delayPressIn={0}
                   >
                     <AppIcon name="UserPlus" size={16} color={c.accent} />
                     <Text style={[s.secondaryBtnText, { color: c.accent }]}>
@@ -1948,6 +1970,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     <TouchableOpacity
                       onPress={() => setSearch('')}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      delayPressIn={0}
                     >
                       <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                     </TouchableOpacity>
@@ -2090,6 +2113,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                 gap: 10,
                               },
                             ]}
+                            delayPressIn={0}
                           >
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
                               <View style={{ width: 32, alignItems: 'center' }}>
@@ -2168,6 +2192,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                       onPress={() => loadExpenses(nextCursor)}
                       disabled={loadingMore}
                       style={[s.secondaryBtn, { marginTop: 4 }]}
+                      delayPressIn={0}
                     >
                       <Text style={s.secondaryBtnText}>Load More Expenses</Text>
                     </TouchableOpacity>
@@ -2202,6 +2227,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                 shadowRadius: 12,
                 elevation: isDark ? 0 : 5,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="Receipt" size={17} color={isDark ? '#F5D0FE' : '#86198F'} />
               <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#F5D0FE' : '#86198F' }}>

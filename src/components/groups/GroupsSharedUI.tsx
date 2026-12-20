@@ -33,7 +33,8 @@ export const Avatar: React.FC<AvatarProps> = React.memo(({
 }) => {
   const { colors: c, isDark } = useTheme();
   const initials = useMemo(() => {
-    const parts = (name || '?').trim().split(/\s+/);
+    const cleaned = (name || '?').replace(/\s*\(You\)\s*$/i, '').trim() || '?';
+    const parts = cleaned.split(/\s+/);
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
   }, [name]);
@@ -60,10 +61,10 @@ export const Avatar: React.FC<AvatarProps> = React.memo(({
             ? 'rgba(245, 158, 11, 0.2)'
             : 'rgba(245, 158, 11, 0.14)'
           : isDark
-          ? c.navyPrimary
-          : c.bluePale,
+          ? '#2B1F17'
+          : '#EAF1FA',
         borderWidth: 1,
-        borderColor: isGuest ? c.warning : c.borderBlue,
+        borderColor: isGuest ? c.warning : isDark ? '#5C3B24' : '#CFE0F2',
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -71,7 +72,7 @@ export const Avatar: React.FC<AvatarProps> = React.memo(({
     >
       <Text
         style={{
-          color: isGuest ? c.warning : isDark ? c.textLight : c.navyDeep,
+          color: isGuest ? c.warning : isDark ? '#FFB774' : '#031D44',
           fontSize: Math.max(11, Math.round(size * 0.36)),
           fontWeight: '700',
         }}
@@ -95,7 +96,7 @@ export const GROUP_CATEGORY_META: Record<
   [GroupCategory.COUPLE]: { label: 'Couple', icon: 'Heart' },
   [GroupCategory.FRIENDS]: { label: 'Friends', icon: 'Users' },
   [GroupCategory.FAMILY]: { label: 'Family', icon: 'Users' },
-  [GroupCategory.EVENT]: { label: 'Event', icon: 'Sparkles' },
+  [GroupCategory.EVENT]: { label: 'Event', icon: 'Calendar' },
   [GroupCategory.OTHER]: { label: 'Other', icon: 'Tag' },
 };
 
@@ -132,7 +133,7 @@ export const BalanceSummaryText: React.FC<{
   compact?: boolean;
   variant?: 'default' | 'lentBorrowed';
 }> = React.memo(({ amountMinor, currency, direction, compact = false, variant = 'default' }) => {
-  const { colors: c } = useTheme();
+  const { colors: c, isDark } = useTheme();
   const sym = getCurrencySymbol(currency);
   const formatted = formatPaise(amountMinor.startsWith('-') ? amountMinor.slice(1) : amountMinor, {
     currencySymbol: sym,
@@ -142,7 +143,7 @@ export const BalanceSummaryText: React.FC<{
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <AppIcon name="CheckCircle2" size={14} color={c.textMuted} />
-        <Text style={{ fontSize: compact ? 12 : 13, fontWeight: '600', color: c.textMuted }}>
+        <Text style={{ fontSize: compact ? 12 : 12.5, fontWeight: '600', color: c.textMuted }}>
           {variant === 'lentBorrowed' ? 'settled up' : 'Settled up'}
         </Text>
       </View>
@@ -150,7 +151,13 @@ export const BalanceSummaryText: React.FC<{
   }
 
   const isOwed = direction === 'YOU_ARE_OWED';
-  const color = isOwed ? c.positive : c.negative;
+  const color = isOwed
+    ? isDark
+      ? '#6BDFB9'
+      : '#059669'
+    : isDark
+      ? '#FB7185'
+      : '#E11D48';
   const label =
     variant === 'lentBorrowed'
       ? isOwed
@@ -181,7 +188,6 @@ interface GroupsModalHeaderProps {
 
 export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
   title,
-  subtitle,
   onBack,
   rightElement,
 }) => {
@@ -191,48 +197,52 @@ export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
     <View
       style={{
         paddingTop: 8,
-        paddingBottom: 12,
+        paddingBottom: 10,
         paddingHorizontal: 16,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: c.border,
-        backgroundColor: isDark ? c.midnight : c.surface,
+        backgroundColor: isDark ? '#000000' : '#FAFCFF',
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 10 }}>
-        <TouchableOpacity
-          onPress={onBack}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 19,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
-          }}
-        >
-          <AppIcon name="ChevronLeft" size={20} color={c.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text
-            style={{ fontSize: 18, fontWeight: '700', color: c.textPrimary }}
-            numberOfLines={1}
-          >
-            {title}
-          </Text>
-          {subtitle ? (
-            <Text style={{ fontSize: 12, color: c.textMuted }} numberOfLines={1}>
-              {subtitle}
-            </Text>
-          ) : null}
-        </View>
-      </View>
-      {rightElement ? <View style={{ marginLeft: 8 }}>{rightElement}</View> : null}
+      <TouchableOpacity
+        delayPressIn={0}
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: isDark ? '#000000' : 'rgba(111, 181, 238, 0.16)',
+          borderWidth: 1,
+          borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+        }}
+      >
+        <AppIcon name="ChevronLeft" size={18} color={isDark ? '#FFFFFF' : c.navyPrimary} />
+      </TouchableOpacity>
+      <Text
+        style={{
+          flex: 1,
+          textAlign: 'center',
+          paddingHorizontal: 10,
+          fontSize: 17,
+          fontWeight: '800',
+          color: isDark ? '#FFFFFF' : c.navyDeep,
+          letterSpacing: -0.3,
+        }}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
+      {rightElement ? (
+        <View style={{ minWidth: 36, alignItems: 'flex-end' }}>{rightElement}</View>
+      ) : (
+        <View style={{ width: 36 }} />
+      )}
     </View>
   );
 };
@@ -281,17 +291,33 @@ export const GroupsEmptyState: React.FC<{
       </Text>
       {actionLabel && onAction ? (
         <TouchableOpacity
+          delayPressIn={0}
           onPress={onAction}
-          activeOpacity={0.85}
+          activeOpacity={0.78}
           style={{
             marginTop: 6,
             paddingHorizontal: 18,
             paddingVertical: 10,
-            borderRadius: 12,
-            backgroundColor: c.accent,
+            borderRadius: 999,
+            backgroundColor: isDark ? '#000000' : '#EDF3FA',
+            borderWidth: 1,
+            borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+            shadowColor: isDark ? '#000000' : c.navyPrimary,
+            shadowOffset: { width: 0, height: 3 },
+            shadowOpacity: isDark ? 0 : 0.1,
+            shadowRadius: 8,
+            elevation: isDark ? 0 : 2,
           }}
         >
-          <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 14 }}>{actionLabel}</Text>
+          <Text
+            style={{
+              color: isDark ? '#F9AB55' : c.navyPrimary,
+              fontWeight: '700',
+              fontSize: 13.5,
+            }}
+          >
+            {actionLabel}
+          </Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -320,46 +346,79 @@ export const GroupsErrorState: React.FC<{
         {message}
       </Text>
       <TouchableOpacity
+        delayPressIn={0}
         onPress={onRetry}
-        activeOpacity={0.85}
+        activeOpacity={0.78}
         style={{
-          paddingHorizontal: 16,
+          paddingHorizontal: 18,
           paddingVertical: 9,
-          borderRadius: 10,
-          backgroundColor: c.accent,
+          borderRadius: 999,
+          backgroundColor: isDark ? '#000000' : '#EDF3FA',
+          borderWidth: 1,
+          borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
         }}
       >
-        <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 13 }}>Retry</Text>
+        <Text
+          style={{
+            color: isDark ? '#F9AB55' : c.navyPrimary,
+            fontWeight: '700',
+            fontSize: 13.5,
+          }}
+        >
+          Retry
+        </Text>
       </TouchableOpacity>
     </View>
   );
 };
 
+const SKELETON_TITLE_WIDTHS: Array<`${number}%`> = ['58%', '46%', '62%', '50%'];
+
 export const GroupsSkeletonList: React.FC<{ count?: number }> = ({ count = 3 }) => {
-  const { colors: c, isDark } = useTheme();
+  const { isDark } = useTheme();
+  const cardBg = isDark ? '#141416' : '#FFFFFF';
+  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
   return (
-    <View style={{ gap: 10 }}>
+    <View
+      style={{
+        backgroundColor: cardBg,
+        borderRadius: 23,
+        borderWidth: 1,
+        borderColor: isDark ? '#29292C' : '#DCE3F0',
+        paddingHorizontal: 17,
+        overflow: 'hidden',
+      }}
+    >
       {Array.from({ length: count }).map((_, idx) => (
         <View
           key={idx}
           style={{
-            padding: 14,
-            borderRadius: 18,
-            backgroundColor: isDark ? c.midnightCard : c.surface,
-            borderWidth: 1,
-            borderColor: c.border,
+            paddingVertical: 14,
             flexDirection: 'row',
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: 12,
+            gap: 11,
+            ...(idx > 0
+              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }
+              : {}),
           }}
         >
-          <SkeletonBox width={40} height={40} borderRadius={20} />
-          <View style={{ gap: 8, flex: 1 }}>
-            <SkeletonBox width="58%" height={14} borderRadius={6} />
-            <SkeletonBox width="36%" height={11} borderRadius={5} />
+          <SkeletonBox width={42} height={42} borderRadius={13} />
+          <View style={{ gap: 6, flex: 1 }}>
+            <SkeletonBox
+              width={SKELETON_TITLE_WIDTHS[idx % SKELETON_TITLE_WIDTHS.length]}
+              height={15}
+              borderRadius={6}
+            />
+            <SkeletonBox width="38%" height={11} borderRadius={5} />
           </View>
-          <SkeletonBox width={56} height={16} borderRadius={6} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ alignItems: 'flex-end', gap: 4 }}>
+              <SkeletonBox width={50} height={10} borderRadius={4} />
+              <SkeletonBox width={58} height={15} borderRadius={5} />
+            </View>
+            <SkeletonBox width={8} height={13} borderRadius={3} />
+          </View>
         </View>
       ))}
     </View>
@@ -515,9 +574,9 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
       elevation: isDark ? 0 : 2,
     },
     primaryBtn: {
-      backgroundColor: isDark ? '#000000' : '#EDEFFD',
+      backgroundColor: isDark ? '#000000' : '#EDF3FA',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
+      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
       borderRadius: 999,
       paddingVertical: 13,
       paddingHorizontal: 20,
@@ -525,21 +584,21 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
       justifyContent: 'center',
       flexDirection: 'row',
       gap: 8,
-      shadowColor: isDark ? '#000000' : '#4F46E5',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: isDark ? 0 : 0.12,
-      shadowRadius: 10,
+      shadowColor: isDark ? '#000000' : c.navyPrimary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 8,
       elevation: isDark ? 0 : 2,
     },
     primaryBtnText: {
-      color: isDark ? '#E0E7FF' : '#312E81',
+      color: isDark ? '#F9AB55' : c.navyPrimary,
       fontWeight: '700',
-      fontSize: 14.5,
+      fontSize: 14,
     },
     secondaryBtn: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
       borderRadius: 999,
       paddingVertical: 13,
       paddingHorizontal: 18,

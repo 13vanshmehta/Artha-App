@@ -5,6 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  FlatList,
   TextInput,
   ActivityIndicator,
   RefreshControl,
@@ -18,6 +19,7 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
 import { HistorySkeleton, LoadMoreSkeleton } from '../components/common/Skeleton';
 import { StaggerReveal } from '../components/common/StaggerReveal';
+import { useSkeletonTransition } from '../hooks/useSkeletonTransition';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -41,7 +43,7 @@ import {
   startOfLocalDay,
   toLocalDateKey,
 } from '../utils/date';
-import { CalendarPickerModal } from '../components/common/CalendarPickerModal';
+import { CalendarPickerModal, CalendarRangeMode } from '../components/common/CalendarPickerModal';
 import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
 
 interface HistoryScreenProps {
@@ -56,10 +58,12 @@ interface HistoryScreenProps {
   onOpenCollaborativeSource?: (transaction: Transaction) => void;
 }
 
+type RangeMode = CalendarRangeMode;
+
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   selectedDate,
   embeddedInSheet = false,
-  initialShowAllDates = false,
+  initialShowAllDates = true,
   onDateChange,
   onClose,
   onEditTransaction,
@@ -101,35 +105,21 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   const updateActiveDate = useCallback(
     (nextDate: Date) => {
       const normalized = startOfLocalDay(nextDate);
-      setActiveDate(normalized);
-      onDateChange?.(normalized);
+      const clampedTime = Math.min(
+        Math.max(normalized.getTime(), minJoinDate.getTime()),
+        todayDate.getTime(),
+      );
+      const clamped = new Date(clampedTime);
+      setActiveDate(clamped);
+      onDateChange?.(clamped);
     },
-    [onDateChange],
-  );
-
-  const canGoPrevDay = activeDate.getTime() > minJoinDate.getTime();
-  const canGoNextDay = activeDate.getTime() < todayDate.getTime();
-
-  const handlePrevDay = () => {
-    if (!canGoPrevDay) return;
-    const prev = new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() - 1);
-    updateActiveDate(prev);
-  };
-
-  const handleNextDay = () => {
-    if (!canGoNextDay) return;
-    const next = new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() + 1);
-    updateActiveDate(next);
-  };
-
-  const dateKey = useMemo(() => toLocalDateKey(activeDate), [activeDate]);
-  const dateHeaderLabel = useMemo(
-    () => formatCurrentHeaderDate(activeDate),
-    [activeDate],
+    [onDateChange, minJoinDate, todayDate],
   );
 
   // Filter State
-  const [showAllDates, setShowAllDates] = useState(Boolean(initialShowAllDates));
+  const [rangeMode, setRangeMode] = useState<RangeMode>(() =>
+    initialShowAllDates ? 'all' : 'day',
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState<TransactionType | undefined>(undefined);
@@ -139,13 +129,156 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string | undefined>(undefined);
   const [selectedSort, setSelectedSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
+  const filterTransition = useSkeletonTransition(170);
 
   useEffect(() => {
-    setShowAllDates(Boolean(initialShowAllDates));
+    setRangeMode(initialShowAllDates ? 'all' : 'day');
   }, [initialShowAllDates]);
 
-  // Accounts list for filters
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const dateHeaderLabel = useMemo(
+    () => formatCurrentHeaderDate(activeDate),
+    [activeDate],
+  );
+
+  const rangeInfo = useMemo(() => {
+    if (rangeMode === 'all') {
+      return {
+        startDateKey: undefined as string | undefined,
+        endDateKey: undefined as string | undefined,
+        headerCaption: 'ALL DATES',
+        navLabel: 'All Dates',
+        searchPlaceholder: 'Search all transactions...',
+        canGoPrev: false,
+        canGoNext: false,
+      };
+    }
+
+    if (rangeMode === 'week') {
+      const dayOfWeek = (activeDate.getDay() + 6) % 7; // Monday = 0
+      const rawStart = new Date(
+        activeDate.getFullYear(),
+        activeDate.getMonth(),
+        activeDate.getDate() - dayOfWeek,
+      );
+      const rawEnd = new Date(
+        rawStart.getFullYear(),
+        rawStart.getMonth(),
+        rawStart.getDate() + 6,
+      );
+      const clampedStart =
+        rawStart.getTime() < minJoinDate.getTime() ? minJoinDate : rawStart;
+      const clampedEnd =
+        rawEnd.getTime() > todayDate.getTime() ? todayDate : rawEnd;
+
+      const sameMonth =
+        rawStart.getMonth() === rawEnd.getMonth() &&
+        rawStart.getFullYear() === rawEnd.getFullYear();
+      const shortRange = sameMonth
+        ? `${rawStart.getDate()} – ${rawEnd.getDate()} ${rawEnd.toLocaleDateString('en-IN', { month: 'short' })}`
+        : `${rawStart.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} – ${rawEnd.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`;
+      const fullRange = sameMonth
+        ? `${rawStart.getDate()} – ${rawEnd.getDate()} ${rawEnd.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`
+        : `${rawStart.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} – ${rawEnd.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+      const isCurrentWeek =
+        todayDate.getTime() >= rawStart.getTime() &&
+        todayDate.getTime() <= rawEnd.getTime();
+
+      return {
+        startDateKey: toLocalDateKey(clampedStart),
+        endDateKey: toLocalDateKey(clampedEnd),
+        headerCaption: fullRange.toUpperCase(),
+        navLabel: isCurrentWeek ? `This Week · ${shortRange}` : fullRange,
+        searchPlaceholder: `Search ${shortRange}...`,
+        canGoPrev: rawStart.getTime() > minJoinDate.getTime(),
+        canGoNext: rawEnd.getTime() < todayDate.getTime(),
+      };
+    }
+
+    if (rangeMode === 'month') {
+      const rawStart = new Date(activeDate.getFullYear(), activeDate.getMonth(), 1);
+      const rawEnd = new Date(activeDate.getFullYear(), activeDate.getMonth() + 1, 0);
+      const clampedStart =
+        rawStart.getTime() < minJoinDate.getTime() ? minJoinDate : rawStart;
+      const clampedEnd =
+        rawEnd.getTime() > todayDate.getTime() ? todayDate : rawEnd;
+
+      const fullMonth = activeDate.toLocaleDateString('en-IN', {
+        month: 'long',
+        year: 'numeric',
+      });
+      const shortMonth = activeDate.toLocaleDateString('en-IN', {
+        month: 'short',
+        year: 'numeric',
+      });
+      const isCurrentMonth =
+        activeDate.getFullYear() === todayDate.getFullYear() &&
+        activeDate.getMonth() === todayDate.getMonth();
+
+      return {
+        startDateKey: toLocalDateKey(clampedStart),
+        endDateKey: toLocalDateKey(clampedEnd),
+        headerCaption: fullMonth.toUpperCase(),
+        navLabel: isCurrentMonth ? `This Month · ${shortMonth}` : fullMonth,
+        searchPlaceholder: `Search ${fullMonth}...`,
+        canGoPrev: rawStart.getTime() > minJoinDate.getTime(),
+        canGoNext: rawEnd.getTime() < todayDate.getTime(),
+      };
+    }
+
+    // rangeMode === 'day'
+    const dayKey = toLocalDateKey(activeDate);
+    return {
+      startDateKey: dayKey,
+      endDateKey: dayKey,
+      headerCaption: dateHeaderLabel.toUpperCase(),
+      navLabel: isSameLocalDay(activeDate, todayDate)
+        ? `Today · ${dateHeaderLabel}`
+        : dateHeaderLabel,
+      searchPlaceholder: `Search ${dateHeaderLabel}...`,
+      canGoPrev: activeDate.getTime() > minJoinDate.getTime(),
+      canGoNext: activeDate.getTime() < todayDate.getTime(),
+    };
+  }, [rangeMode, activeDate, minJoinDate, todayDate, dateHeaderLabel]);
+
+  const handlePrevPeriod = () => {
+    if (!rangeInfo.canGoPrev) return;
+    if (rangeMode === 'week') {
+      updateActiveDate(
+        new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() - 7),
+      );
+      return;
+    }
+    if (rangeMode === 'month') {
+      updateActiveDate(new Date(activeDate.getFullYear(), activeDate.getMonth() - 1, 1));
+      return;
+    }
+    updateActiveDate(
+      new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() - 1),
+    );
+  };
+
+  const handleNextPeriod = () => {
+    if (!rangeInfo.canGoNext) return;
+    if (rangeMode === 'week') {
+      updateActiveDate(
+        new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() + 7),
+      );
+      return;
+    }
+    if (rangeMode === 'month') {
+      updateActiveDate(new Date(activeDate.getFullYear(), activeDate.getMonth() + 1, 1));
+      return;
+    }
+    updateActiveDate(
+      new Date(activeDate.getFullYear(), activeDate.getMonth(), activeDate.getDate() + 1),
+    );
+  };
+
+  // Accounts list for filters — hydrate synchronously from cache for instant open
+  const [accounts, setAccounts] = useState<Account[]>(() => {
+    const cached = queryClient.getEntry<Account[]>(['accounts']);
+    return Array.isArray(cached?.data) ? cached.data : [];
+  });
 
   // Transactions State (Cursor Pagination)
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -166,9 +299,20 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     }, 350);
   };
 
-  // Fetch Accounts for filter options
+  // Fetch Accounts for filter options (cached)
   useEffect(() => {
-    accountsApi.getAccounts().then(setAccounts).catch(() => {});
+    let active = true;
+    queryClient
+      .fetchQuery<Account[]>(['accounts'], () => accountsApi.getAccounts(), {
+        staleTime: 60_000,
+      })
+      .then((next) => {
+        if (active && Array.isArray(next)) setAccounts(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Fetch Transactions List (Initial or Filter Change)
@@ -184,8 +328,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       try {
         const filters: TransactionFilters = {
           limit: 50,
-          startDate: showAllDates ? undefined : dateKey,
-          endDate: showAllDates ? undefined : dateKey,
+          startDate: rangeInfo.startDateKey,
+          endDate: rangeInfo.endDateKey,
           search: debouncedSearch || undefined,
           type: selectedType,
           sourceType: selectedSourceType,
@@ -205,7 +349,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         setIsRefreshing(false);
       }
     },
-    [showAllDates, dateKey, debouncedSearch, selectedType, selectedSourceType, selectedAccountId, selectedPaymentMethod, selectedSort],
+    [rangeInfo.startDateKey, rangeInfo.endDateKey, debouncedSearch, selectedType, selectedSourceType, selectedAccountId, selectedPaymentMethod, selectedSort],
   );
 
   // Reset & re-fetch when filters change
@@ -229,8 +373,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       const filters: TransactionFilters = {
         limit: 50,
         cursor: nextCursor,
-        startDate: showAllDates ? undefined : dateKey,
-        endDate: showAllDates ? undefined : dateKey,
+        startDate: rangeInfo.startDateKey,
+        endDate: rangeInfo.endDateKey,
         search: debouncedSearch || undefined,
         type: selectedType,
         sourceType: selectedSourceType,
@@ -359,44 +503,38 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   return (
     <View style={styles.container}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      {/* 1. Header Bar with Safe Top Padding */}
-      <View style={[styles.header, { paddingTop: embeddedInSheet ? 8 : topPadding + 6 }]}>
-        {/* Top Navigation Row */}
-        <View style={styles.topNavRow}>
-          <View style={styles.headerLeft}>
-            {onClose && (
-              <TouchableOpacity
-                style={styles.backBtn}
-                onPress={onClose}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-              >
-                <AppIcon name="ChevronLeft" size={22} color={isDark ? '#FFFFFF' : '#0F172A'} />
-              </TouchableOpacity>
-            )}
-            <View style={styles.headerTitleBlock}>
-              <Text style={styles.headerCaption}>
-                {showAllDates ? 'ALL DATES' : dateHeaderLabel.toUpperCase()}
-              </Text>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                All Transactions
-              </Text>
+      {/* 1. Header Bar — matches AccountPageSheetModal when embedded in a sheet */}
+      <View
+        style={[
+          styles.header,
+          embeddedInSheet
+            ? styles.sheetHeader
+            : { paddingTop: topPadding + 6 },
+        ]}
+      >
+        {embeddedInSheet ? (
+          <>
+            <Text style={styles.sheetTopLabel} numberOfLines={1}>
+              {rangeInfo.headerCaption}
+            </Text>
+            <Text style={styles.sheetTitle} numberOfLines={1}>
+              All Transactions
+            </Text>
+          </>
+        ) : (
+          <View style={styles.topNavRow}>
+            <View style={styles.headerLeft}>
+              <View style={styles.headerTitleBlock}>
+                <Text style={styles.headerCaption}>
+                  {rangeInfo.headerCaption}
+                </Text>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  All Transactions
+                </Text>
+              </View>
             </View>
           </View>
-
-          {onClose && (
-            <TouchableOpacity
-              style={styles.closeBtn}
-              onPress={onClose}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-            >
-              <AppIcon name="X" size={18} color={isDark ? '#A1A1AA' : '#64748B'} />
-            </TouchableOpacity>
-          )}
-        </View>
+        )}
       </View>
 
       {/* ======================================================== */}
@@ -408,7 +546,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <View style={styles.searchBar}>
               <TextInput
                 style={styles.searchInput}
-                placeholder={showAllDates ? 'Search all transactions...' : `Search ${dateHeaderLabel}...`}
+                placeholder={rangeInfo.searchPlaceholder}
                 placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
                 value={searchQuery}
                 onChangeText={handleSearchChange}
@@ -417,6 +555,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 <TouchableOpacity
                   onPress={() => handleSearchChange('')}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                 </TouchableOpacity>
@@ -435,6 +574,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 (showFilterDrawer || activeFilterChips.length > 0) && styles.filterToggleBtnActive,
               ]}
               onPress={() => setShowFilterDrawer((prev) => !prev)}
+              delayPressIn={0}
             >
               <AppIcon
                 name="SlidersHorizontal"
@@ -452,18 +592,12 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Quick Account Type Filter Pills (All · Cash · Bank · Wallet) */}
+          {/* Quick Account Type Filter Pills (Centered: All · Cash · Bank · Wallet) */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={{ flexGrow: 0, flexShrink: 0 }}
-            contentContainerStyle={{
-              paddingHorizontal: 20,
-              paddingTop: 4,
-              paddingBottom: 12,
-              gap: 8,
-              alignItems: 'center',
-            }}
+            contentContainerStyle={styles.accountPillsContent}
           >
             {(
               [
@@ -478,43 +612,24 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 <TouchableOpacity
                   key={opt.label}
                   onPress={() => {
-                    setSelectedAccountType(opt.key);
-                    setSelectedAccountId(undefined);
+                    if (selectedAccountType === opt.key && !selectedAccountId) return;
+                    filterTransition.trigger(() => {
+                      setSelectedAccountType(opt.key);
+                      setSelectedAccountId(undefined);
+                    });
                   }}
                   activeOpacity={0.82}
-                  style={{
-                    paddingHorizontal: 15,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor: active
-                      ? isDark
-                        ? '#F58A07'
-                        : colors.navyPrimary
-                      : isDark
-                        ? '#000000'
-                        : '#F3F6FC',
-                    borderWidth: 1,
-                    borderColor: active
-                      ? isDark
-                        ? '#F58A07'
-                        : colors.navyPrimary
-                      : isDark
-                        ? 'rgba(255, 255, 255, 0.14)'
-                        : '#DCE3F0',
-                  }}
+                  delayPressIn={0}
+                  style={[
+                    styles.accountPill,
+                    active && styles.accountPillActive,
+                  ]}
                 >
                   <Text
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: active ? '700' : '600',
-                      color: active
-                        ? isDark
-                          ? '#000000'
-                          : '#FFFFFF'
-                        : isDark
-                          ? 'rgba(255, 255, 255, 0.78)'
-                          : '#475569',
-                    }}
+                    style={[
+                      styles.accountPillText,
+                      active && styles.accountPillTextActive,
+                    ]}
                   >
                     {opt.label}
                   </Text>
@@ -533,6 +648,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     key={t || 'ALL'}
                     style={[styles.drawerChip, selectedType === t && styles.drawerChipActive]}
                     onPress={() => setSelectedType(t)}
+                    delayPressIn={0}
                   >
                     <Text style={[styles.drawerChipText, selectedType === t && styles.drawerChipTextActive]}>
                       {t ? transactionTypeLabel(t) : 'All Types'}
@@ -557,6 +673,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     key={src || 'ALL_SRC'}
                     style={[styles.drawerChip, selectedSourceType === src && styles.drawerChipActive]}
                     onPress={() => setSelectedSourceType(src)}
+                    delayPressIn={0}
                   >
                     <Text
                       style={[
@@ -582,6 +699,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     key={s.key}
                     style={[styles.drawerChip, selectedSort === s.key && styles.drawerChipActive]}
                     onPress={() => setSelectedSort(s.key as any)}
+                    delayPressIn={0}
                   >
                     <Text style={[styles.drawerChipText, selectedSort === s.key && styles.drawerChipTextActive]}>
                       {s.label}
@@ -598,21 +716,24 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               {activeFilterChips.map((chip) => (
                 <View key={chip.id} style={styles.removableChip}>
                   <Text style={styles.removableChipText}>{chip.label}</Text>
-                  <TouchableOpacity onPress={chip.onRemove} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                  <TouchableOpacity onPress={chip.onRemove} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} delayPressIn={0}>
                     <AppIcon name="X" size={12} color="#FFFFFF" />
                   </TouchableOpacity>
                 </View>
               ))}
               <TouchableOpacity
-                onPress={() => {
-                  setSearchQuery('');
-                  setDebouncedSearch('');
-                  setSelectedType(undefined);
-                  setSelectedAccountType(undefined);
-                  setSelectedAccountId(undefined);
-                  setSelectedPaymentMethod(undefined);
-                  setSelectedSort('date_desc');
-                }}
+                onPress={() =>
+                  filterTransition.trigger(() => {
+                    setSearchQuery('');
+                    setDebouncedSearch('');
+                    setSelectedType(undefined);
+                    setSelectedAccountType(undefined);
+                    setSelectedAccountId(undefined);
+                    setSelectedPaymentMethod(undefined);
+                    setSelectedSort('date_desc');
+                  })
+                }
+                delayPressIn={0}
               >
                 <Text style={styles.clearAllText}>Clear All</Text>
               </TouchableOpacity>
@@ -620,14 +741,14 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           )}
 
           {/* Transactions List */}
-          {isLoadingInitial ? (
+          {isLoadingInitial || filterTransition.transitioning ? (
             <HistorySkeleton />
           ) : txError ? (
             <View style={styles.centerContainer}>
               <AppIcon name="CircleAlert" size={36} color="#EF4444" />
               <Text style={styles.errorTitle}>Unable to load transactions</Text>
               <Text style={styles.errorSubtitle}>{txError}</Text>
-              <TouchableOpacity style={styles.retryBtn} onPress={() => fetchTransactionsList()}>
+              <TouchableOpacity style={styles.retryBtn} onPress={() => fetchTransactionsList()} delayPressIn={0}>
                 <Text style={styles.retryBtnText}>Retry</Text>
               </TouchableOpacity>
             </View>
@@ -642,108 +763,118 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               </Text>
             </View>
           ) : (
-            <ScrollView
+            <FlatList
+              data={visibleTransactions}
+              keyExtractor={(tx) => tx.id}
               style={{ flex: 1 }}
               contentContainerStyle={styles.listContent}
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={12}
+              maxToRenderPerBatch={10}
+              windowSize={5}
+              removeClippedSubviews={Platform.OS === 'android'}
               refreshControl={
                 <RefreshControl
                   refreshing={isRefreshing}
                   onRefresh={() => fetchTransactionsList(true)}
-                  colors={[isDark ? '#FFFFFF' : '#4F46E5', colors.bluePrimary]}
-                  tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
+                  colors={[isDark ? '#F58A07' : colors.navyPrimary, colors.bluePrimary]}
+                  tintColor={isDark ? '#F58A07' : colors.navyPrimary}
                   progressBackgroundColor={isDark ? '#000000' : '#FFFFFF'}
                 />
               }
-            >
-              {visibleTransactions.map((tx, txIdx) => {
+              renderItem={({ item: tx, index: txIdx }) => {
                 const iconCfg = getCategoryIconConfig(tx.category, isDark);
                 const isIncome = tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
                 const isTransfer = tx.type === TransactionType.TRANSFER;
 
                 return (
-                  <StaggerReveal key={tx.id} index={txIdx}>
-                  <TouchableOpacity
-                    style={styles.txCard}
-                    activeOpacity={0.85}
-                    onLongPress={() => setActionMenuTx(tx)}
-                    delayLongPress={320}
-                  >
-                    <View style={[styles.catIconCircle, { backgroundColor: iconCfg.backgroundColor }]}>
-                      <AppIcon name={iconCfg.iconName} size={18} color={iconCfg.iconColor} />
-                    </View>
+                  <StaggerReveal index={txIdx}>
+                    <TouchableOpacity
+                      style={styles.txCard}
+                      activeOpacity={0.85}
+                      delayPressIn={0}
+                      onLongPress={() => setActionMenuTx(tx)}
+                      delayLongPress={320}
+                    >
+                      <View style={[styles.catIconCircle, { backgroundColor: iconCfg.backgroundColor }]}>
+                        <AppIcon name={iconCfg.iconName} size={18} color={iconCfg.iconColor} />
+                      </View>
 
-                    <View style={styles.txInfo}>
-                      <Text style={styles.txMerchant} numberOfLines={1}>
-                        {tx.merchant || tx.category}
-                      </Text>
-                      <Text style={styles.txMeta} numberOfLines={1}>
-                        {transactionMetaLine(tx, {
-                          title: tx.merchant || tx.category,
-                          showAccount: true,
-                          showNotes: true,
-                        })}
-                      </Text>
-                    </View>
+                      <View style={styles.txInfo}>
+                        <Text style={styles.txMerchant} numberOfLines={1}>
+                          {tx.merchant || tx.category}
+                        </Text>
+                        <Text style={styles.txMeta} numberOfLines={1}>
+                          {transactionMetaLine(tx, {
+                            title: tx.merchant || tx.category,
+                            showAccount: true,
+                            showNotes: true,
+                          })}
+                        </Text>
+                      </View>
 
-                    <View style={styles.txRight}>
-                      <Text
-                        style={[
-                          styles.txAmount,
-                          isIncome
-                            ? styles.txAmountIncome
+                      <View style={styles.txRight}>
+                        <Text
+                          style={[
+                            styles.txAmount,
+                            isIncome
+                              ? styles.txAmountIncome
+                              : isTransfer
+                              ? styles.txAmountTransfer
+                              : styles.txAmountExpense,
+                          ]}
+                        >
+                          {isIncome
+                            ? `+₹${tx.amount.toLocaleString('en-IN')}`
                             : isTransfer
-                            ? styles.txAmountTransfer
-                            : styles.txAmountExpense,
-                        ]}
-                      >
-                        {isIncome
-                          ? `+₹${tx.amount.toLocaleString('en-IN')}`
-                          : isTransfer
-                          ? `₹${tx.amount.toLocaleString('en-IN')}`
-                          : `-₹${tx.amount.toLocaleString('en-IN')}`}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
+                            ? `₹${tx.amount.toLocaleString('en-IN')}`
+                            : `-₹${tx.amount.toLocaleString('en-IN')}`}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
                   </StaggerReveal>
                 );
-              })}
-
-              {/* Cursor Load More Trigger */}
-              {hasMore && (
-                isLoadingMore ? (
-                  <LoadMoreSkeleton count={2} />
-                ) : (
-                  <TouchableOpacity
-                    style={styles.loadMoreBtn}
-                    onPress={handleLoadMore}
-                    disabled={isLoadingMore}
-                  >
-                    <Text style={styles.loadMoreBtnText}>Load More Transactions</Text>
-                  </TouchableOpacity>
-                )
-              )}
-
-              <View style={{ height: 100 }} />
-            </ScrollView>
+              }}
+              ListFooterComponent={
+                <View>
+                  {hasMore ? (
+                    isLoadingMore ? (
+                      <LoadMoreSkeleton count={2} />
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.loadMoreBtn}
+                        delayPressIn={0}
+                        onPress={handleLoadMore}
+                        disabled={isLoadingMore}
+                      >
+                        <Text style={styles.loadMoreBtnText}>Load More Transactions</Text>
+                      </TouchableOpacity>
+                    )
+                  ) : null}
+                  <View style={{ height: 100 }} />
+                </View>
+              }
+            />
           )}
       </View>
 
-      {/* Floating Bottom Date Navbar (only when filtering By Day) */}
-      {!showAllDates && (
+      {/* Floating Bottom Date / Week / Month Navbar Capsule (defaults to All Dates) */}
       <View style={[styles.bottomNavWrapper, { bottom: bottomMargin }]}>
         <View style={styles.bottomNavCapsule}>
           <TouchableOpacity
-            style={[styles.bottomNavArrow, !canGoPrevDay && styles.bottomNavArrowDisabled]}
-            onPress={handlePrevDay}
-            disabled={!canGoPrevDay}
+            style={[styles.bottomNavArrow, !rangeInfo.canGoPrev && styles.bottomNavArrowDisabled]}
+            onPress={handlePrevPeriod}
+            disabled={!rangeInfo.canGoPrev}
             activeOpacity={0.7}
-            accessibilityLabel="Previous day"
+            delayPressIn={0}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel={rangeMode === 'all' ? 'Previous period unavailable in all dates' : `Previous ${rangeMode}`}
           >
             <AppIcon
               name="ChevronLeft"
               size={18}
               color={
-                canGoPrevDay
+                rangeInfo.canGoPrev
                   ? isDark
                     ? '#FFFFFF'
                     : colors.navyDeep
@@ -758,17 +889,16 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             style={styles.bottomNavDateBtn}
             onPress={() => setCalendarVisible(true)}
             activeOpacity={0.75}
-            accessibilityLabel="Select date from calendar"
+            delayPressIn={0}
+            accessibilityLabel="Choose date, week, month, or all dates"
           >
             <AppIcon
               name="Calendar"
               size={15}
-              color={isDark ? '#FFFFFF' : colors.bluePrimary}
+              color={isDark ? '#F58A07' : colors.navyPrimary}
             />
-            <Text style={styles.bottomNavDateText}>
-              {isSameLocalDay(activeDate, todayDate)
-                ? `Today · ${dateHeaderLabel}`
-                : dateHeaderLabel}
+            <Text style={styles.bottomNavDateText} numberOfLines={1}>
+              {rangeInfo.navLabel}
             </Text>
             <AppIcon
               name="ChevronUp"
@@ -778,17 +908,19 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.bottomNavArrow, !canGoNextDay && styles.bottomNavArrowDisabled]}
-            onPress={handleNextDay}
-            disabled={!canGoNextDay}
+            style={[styles.bottomNavArrow, !rangeInfo.canGoNext && styles.bottomNavArrowDisabled]}
+            onPress={handleNextPeriod}
+            disabled={!rangeInfo.canGoNext}
             activeOpacity={0.7}
-            accessibilityLabel="Next day"
+            delayPressIn={0}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel={rangeMode === 'all' ? 'Next period unavailable in all dates' : `Next ${rangeMode}`}
           >
             <AppIcon
               name="ChevronRight"
               size={18}
               color={
-                canGoNextDay
+                rangeInfo.canGoNext
                   ? isDark
                     ? '#FFFFFF'
                     : colors.navyDeep
@@ -800,13 +932,14 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           </TouchableOpacity>
         </View>
       </View>
-      )}
 
       <CalendarPickerModal
         visible={calendarVisible}
         selectedDate={activeDate}
         minDate={minJoinDate}
         maxDate={todayDate}
+        rangeMode={rangeMode}
+        onRangeModeChange={setRangeMode}
         onSelectDate={updateActiveDate}
         onClose={() => setCalendarVisible(false)}
       />
@@ -831,10 +964,27 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     header: {
       paddingHorizontal: 20,
-      paddingBottom: 14,
+      paddingBottom: 12,
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+    },
+    sheetHeader: {
+      paddingTop: 6,
+      paddingHorizontal: 20,
+      paddingBottom: 10,
+      backgroundColor: isDark ? '#000000' : '#FAFCFF',
+    },
+    sheetTopLabel: {
+      fontSize: 10.5,
+      fontWeight: '800',
+      letterSpacing: 1.2,
+      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
+      marginBottom: 2,
+    },
+    sheetTitle: {
+      fontSize: 26,
+      fontWeight: '900',
+      color: isDark ? '#FFFFFF' : '#031D44',
+      letterSpacing: -0.6,
     },
     topNavRow: {
       flexDirection: 'row',
@@ -848,12 +998,12 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flex: 1,
     },
     backBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#EDF3FA',
     },
     closeBtn: {
       width: 34,
@@ -958,6 +1108,36 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     filterToggleBtnActive: {
       backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
       borderColor: isDark ? '#F58A07' : colors.navyPrimary,
+    },
+    accountPillsContent: {
+      flexGrow: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+      paddingTop: 2,
+      paddingBottom: 12,
+      gap: 8,
+    },
+    accountPill: {
+      paddingHorizontal: 16,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+    },
+    accountPillActive: {
+      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+      borderColor: isDark ? '#F58A07' : colors.navyPrimary,
+    },
+    accountPillText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: isDark ? 'rgba(255, 255, 255, 0.78)' : '#475569',
+    },
+    accountPillTextActive: {
+      fontWeight: '700',
+      color: isDark ? '#000000' : '#FFFFFF',
     },
     filterDrawer: {
       backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
@@ -1348,8 +1528,10 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     bottomNavDateBtn: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 1,
       gap: 7,
-      paddingHorizontal: 14,
+      paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 20,
     },

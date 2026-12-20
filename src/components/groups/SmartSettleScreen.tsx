@@ -400,6 +400,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                   onPress={handleOpenAudit}
                   accessibilityLabel="Audit history"
                   style={{ padding: 8 }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="ListChecks" size={18} color={c.textPrimary} />
                 </TouchableOpacity>
@@ -407,6 +408,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                   onPress={handleShareSummary}
                   accessibilityLabel="Share settlement summary"
                   style={{ padding: 8 }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Share2" size={18} color={c.textPrimary} />
                 </TouchableOpacity>
@@ -442,6 +444,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                         ? c.midnightCard
                         : c.backgroundSecondary,
                     }}
+                    delayPressIn={0}
                   >
                     <Text
                       style={{
@@ -488,6 +491,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                       loadPreview();
                     }}
                     style={[s.primaryBtn, { paddingVertical: 9 }]}
+                    delayPressIn={0}
                   >
                     <Text style={s.primaryBtnText}>Refresh</Text>
                   </TouchableOpacity>
@@ -652,6 +656,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                               borderRadius: 999,
                               backgroundColor: isSimplified ? c.accent : 'transparent',
                             }}
+                            delayPressIn={0}
                           >
                             <Text
                               style={{
@@ -676,6 +681,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                                   : c.navyPrimary
                                 : 'transparent',
                             }}
+                            delayPressIn={0}
                           >
                             <Text
                               style={{
@@ -720,6 +726,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                       activeOpacity={0.85}
                       onPress={() => setExplainingEdge(edge)}
                       style={[s.card, { gap: 10, padding: 14 }]}
+                      delayPressIn={0}
                     >
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                         <Avatar name={edge.fromDisplayName} size={32} />
@@ -748,6 +755,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                                 onPress={() => handleConfirmReceipt(edge, pc.settlementId, pc.amountMinor, true)}
                                 disabled={busy}
                                 style={[s.primaryBtn, { flex: 1, paddingVertical: 8 }]}
+                                delayPressIn={0}
                               >
                                 <Text style={s.primaryBtnText}>I received it</Text>
                               </TouchableOpacity>
@@ -755,6 +763,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                                 onPress={() => handleConfirmReceipt(edge, pc.settlementId, pc.amountMinor, false)}
                                 disabled={busy}
                                 style={[s.secondaryBtn, { flex: 1, paddingVertical: 8 }]}
+                                delayPressIn={0}
                               >
                                 <Text style={[s.secondaryBtnText, { color: c.negative }]}>Not received</Text>
                               </TouchableOpacity>
@@ -767,6 +776,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                         <TouchableOpacity
                           onPress={() => handleRecordEdgePayment(edge)}
                           style={[s.primaryBtn, { paddingVertical: 9 }]}
+                          delayPressIn={0}
                         >
                           <Text style={s.primaryBtnText}>Record Paid</Text>
                         </TouchableOpacity>
@@ -801,6 +811,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
               <TouchableOpacity
                 onPress={() => setShowDetails((v) => !v)}
                 style={{ alignItems: 'center', paddingVertical: 8 }}
+                delayPressIn={0}
               >
                 <Text style={{ fontSize: 13, fontWeight: '700', color: c.accent }}>
                   {showDetails
@@ -823,6 +834,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                           justifyContent: 'space-between',
                         },
                       ]}
+                      delayPressIn={0}
                     >
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={{ fontSize: 14, fontWeight: '700', color: c.positive }}>
@@ -877,12 +889,14 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                       <TouchableOpacity
                         onPress={() => setSimModalOpen(true)}
                         style={[s.secondaryBtn, { flex: 1, paddingVertical: 8 }]}
+                        delayPressIn={0}
                       >
                         <Text style={[s.secondaryBtnText, { fontSize: 12 }]}>Simulate</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         onPress={handleOpenAudit}
                         style={[s.secondaryBtn, { flex: 1, paddingVertical: 8 }]}
+                        delayPressIn={0}
                       >
                         <Text style={[s.secondaryBtnText, { fontSize: 12 }]}>Audit Log</Text>
                       </TouchableOpacity>

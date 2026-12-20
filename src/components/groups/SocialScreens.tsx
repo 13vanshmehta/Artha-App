@@ -10,6 +10,7 @@ import {
   Share,
   StyleSheet,
   Animated,
+  Easing,
   PermissionsAndroid,
   Platform,
   Linking,
@@ -17,16 +18,24 @@ import {
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { BottomSheetModal } from '../common/BottomSheetModal';
+import { FriendsListSkeleton, FriendsScreenSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
 import { describeApiError } from '../../utils/apiErrors';
+import { formatPaise } from '../../utils/money';
+import { getCurrencySymbol } from '../../utils/splitCalculator';
 import { socialApi } from '../../api/social';
 import {
+  ConnectionRequestView,
   ConnectionStatus,
+  ConnectionView,
+  PersonBalanceView,
   PrivacySettings,
   PublicUserProfile,
   PublicUserSummary,
@@ -36,7 +45,9 @@ import {
   useConnectionRequests,
   useConnections,
   useMySocialProfile,
+  usePeopleBalances,
 } from '../../hooks/useGroupsQueries';
+import { useSkeletonTransition } from '../../hooks/useSkeletonTransition';
 import {
   Avatar,
   GroupsEmptyState,
@@ -60,6 +71,352 @@ interface FriendsAndConnectionsModalProps {
   onSelectFriend: (userId: string) => void;
 }
 
+type FriendFilter = 'ALL' | 'OWES_YOU' | 'YOU_OWE' | 'SETTLED';
+type FriendSort = 'BALANCE' | 'NAME';
+
+function parseFriendMinor(value?: string): bigint {
+  if (!value) return 0n;
+  try {
+    return BigInt(value);
+  } catch {
+    return 0n;
+  }
+}
+
+function absBigInt(v: bigint): bigint {
+  return v < 0n ? -v : v;
+}
+
+function formatConnectedSince(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Connected';
+  return `Since ${d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`;
+}
+
+interface EnrichedFriendItem {
+  connection: ConnectionView;
+  person: PersonBalanceView | null;
+  primaryCurrency: string;
+  primaryNetMinor: bigint;
+  absNetMinor: bigint;
+  otherCurrencies: string[];
+  sharedContextLabel: string | null;
+  status: 'OWES_YOU' | 'YOU_OWE' | 'SETTLED';
+}
+
+interface FriendsRadialFabProps {
+  visible: boolean;
+  isDark: boolean;
+  incomingCount: number;
+  onOpenRequests: () => void;
+  onOpenDiscover: () => void;
+  onOpenQrScanner: () => void;
+}
+
+const FriendsRadialFab: React.FC<FriendsRadialFabProps> = React.memo(
+  ({ visible, isDark, incomingCount, onOpenRequests, onOpenDiscover, onOpenQrScanner }) => {
+    const [expanded, setExpanded] = useState(false);
+    const expandedRef = useRef(false);
+    const anim = useRef(new Animated.Value(0)).current;
+
+    const runToggle = useCallback(
+      (nextState?: boolean) => {
+        const target = typeof nextState === 'boolean' ? nextState : !expandedRef.current;
+        expandedRef.current = target;
+        setExpanded(target);
+        anim.stopAnimation();
+        Animated.timing(anim, {
+          toValue: target ? 1 : 0,
+          duration: target ? 165 : 120,
+          easing: target ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
+      },
+      [anim],
+    );
+
+    useEffect(() => {
+      if (!visible && expandedRef.current) {
+        expandedRef.current = false;
+        setExpanded(false);
+        anim.stopAnimation();
+        anim.setValue(0);
+      }
+    }, [visible, anim]);
+
+    const rose = isDark ? '#FB7185' : '#E11D48';
+    const fabBg = isDark ? '#000000' : '#EDF3FA';
+    const fabBorder = isDark ? 'rgba(245, 138, 7, 0.45)' : '#CFE0F2';
+    const fabTint = isDark ? '#F9AB55' : '#084887';
+    const badgeBorder = isDark ? '#000000' : '#F2F3F7';
+
+    const items = useMemo(
+      () => [
+        {
+          key: 'requests',
+          testID: 'friends-fab-requests',
+          label:
+            incomingCount > 0
+              ? `Friend requests, ${incomingCount} pending`
+              : 'Friend requests',
+          icon: 'Bell' as const,
+          tx: 0,
+          ty: -82,
+          badge: incomingCount > 0 ? incomingCount : 0,
+          onPress: onOpenRequests,
+        },
+        {
+          key: 'contacts',
+          testID: 'friends-fab-contacts',
+          label: 'Find by Contacts',
+          icon: 'BookUser' as const,
+          tx: -58,
+          ty: -58,
+          badge: 0,
+          onPress: onOpenDiscover,
+        },
+        {
+          key: 'qr',
+          testID: 'friends-fab-qr',
+          label: 'Add via QR Code',
+          icon: 'QrCode' as const,
+          tx: -82,
+          ty: 0,
+          badge: 0,
+          onPress: onOpenQrScanner,
+        },
+      ],
+      [incomingCount, onOpenRequests, onOpenDiscover, onOpenQrScanner],
+    );
+
+    return (
+      <>
+        <View
+          pointerEvents={expanded ? 'auto' : 'none'}
+          style={StyleSheet.absoluteFill}
+        >
+          <TouchableOpacity
+            testID="friends-fab-backdrop"
+            activeOpacity={1}
+            onPress={() => runToggle(false)}
+            style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent' }]}
+                      delayPressIn={0}
+/>
+        </View>
+
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            right: 20,
+            bottom: 20,
+            width: 56,
+            height: 56,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {items.map((opt) => (
+            <Animated.View
+              key={opt.key}
+              pointerEvents={expanded ? 'auto' : 'none'}
+              style={{
+                position: 'absolute',
+                left: 4,
+                top: 4,
+                opacity: anim.interpolate({
+                  inputRange: [0, 0.2, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    translateX: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0, opt.tx],
+                    }),
+                  },
+                  {
+                    translateY: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0, opt.ty],
+                    }),
+                  },
+                  {
+                    scale: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.3, 1],
+                    }),
+                  },
+                ],
+              }}
+            >
+              <TouchableOpacity
+                testID={opt.testID}
+                delayPressIn={0}
+                activeOpacity={0.82}
+                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                accessibilityRole="button"
+                accessibilityLabel={opt.label}
+                onPress={() => {
+                  runToggle(false);
+                  opt.onPress();
+                }}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: fabBg,
+                  borderWidth: 1,
+                  borderColor: fabBorder,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  shadowColor: isDark ? '#000000' : '#084887',
+                  shadowOffset: { width: 0, height: 4 },
+                  shadowOpacity: isDark ? 0.3 : 0.14,
+                  shadowRadius: 8,
+                  elevation: 5,
+                }}
+              >
+                <AppIcon name={opt.icon} size={20} color={fabTint} strokeWidth={2.1} />
+                {opt.badge > 0 ? (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      top: -4,
+                      right: -4,
+                      minWidth: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      paddingHorizontal: 5,
+                      backgroundColor: rose,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderWidth: 2,
+                      borderColor: badgeBorder,
+                    }}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>
+                      {opt.badge > 99 ? '99+' : opt.badge}
+                    </Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            </Animated.View>
+          ))}
+
+          <TouchableOpacity
+            testID="friends-actions-fab"
+            delayPressIn={0}
+            activeOpacity={0.88}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+            onPress={() => runToggle()}
+            accessibilityRole="button"
+            accessibilityLabel={
+              expanded
+                ? 'Close add friend options'
+                : incomingCount > 0
+                  ? `Add friends and requests, ${incomingCount} pending`
+                  : 'Add friends and requests'
+            }
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 28,
+              backgroundColor: fabBg,
+              borderWidth: 1,
+              borderColor: fabBorder,
+              alignItems: 'center',
+              justifyContent: 'center',
+              shadowColor: isDark ? '#000000' : '#084887',
+              shadowOffset: { width: 0, height: 5 },
+              shadowOpacity: isDark ? 0.34 : 0.16,
+              shadowRadius: 10,
+              elevation: 7,
+            }}
+          >
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  borderRadius: 28,
+                  backgroundColor: '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: isDark ? '#FFFFFF' : '#DCE3F0',
+                  opacity: anim,
+                },
+              ]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                opacity: anim.interpolate({
+                  inputRange: [0, 0.45, 1],
+                  outputRange: [1, 0, 0],
+                }),
+                transform: [
+                  {
+                    scale: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [1, 0.72],
+                    }),
+                  },
+                ],
+              }}
+            >
+              <AppIcon name="UserPlus" size={22} color={fabTint} strokeWidth={2.2} />
+            </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                opacity: anim.interpolate({
+                  inputRange: [0, 0.35, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    rotate: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: ['-45deg', '0deg'],
+                    }),
+                  },
+                ],
+              }}
+            >
+              <AppIcon name="X" size={22} color="#0F172A" strokeWidth={2.4} />
+            </Animated.View>
+            {!expanded && incomingCount > 0 ? (
+              <View
+                testID="friends-requests-badge"
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  minWidth: 22,
+                  height: 22,
+                  borderRadius: 11,
+                  paddingHorizontal: 6,
+                  backgroundColor: rose,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderWidth: 2,
+                  borderColor: badgeBorder,
+                }}
+              >
+                <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' }}>
+                  {incomingCount > 99 ? '99+' : incomingCount}
+                </Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
+        </View>
+      </>
+    );
+  },
+);
+
 export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProps> = ({
   visible,
   onClose,
@@ -69,427 +426,1073 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
   onSelectFriend,
 }) => {
   const { colors: c, isDark } = useTheme();
-  const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
+  const { user } = useAuth();
   const [search, setSearch] = useState('');
-  const [fabExpanded, setFabExpanded] = useState(false);
-  const fabAnim = useRef(new Animated.Value(0)).current;
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [filter, setFilter] = useState<FriendFilter>('ALL');
+  const [sortMode, setSortMode] = useState<FriendSort>('BALANCE');
+  const [refreshing, setRefreshing] = useState(false);
+  const listTransition = useSkeletonTransition(170);
+
   const { data, isLoading, isError, error, refetch } = useConnections();
-  const { data: requestsData } = useConnectionRequests();
+  const { data: requestsData, refetch: refetchRequests } = useConnectionRequests();
+  const { data: peopleData, refetch: refetchPeople } = usePeopleBalances();
+  const { data: myProfile } = useMySocialProfile();
 
-  const toggleFab = useCallback(
-    (nextState?: boolean) => {
-      const target = typeof nextState === 'boolean' ? nextState : !fabExpanded;
-      setFabExpanded(target);
-      Animated.spring(fabAnim, {
-        toValue: target ? 1 : 0,
-        friction: 7,
-        tension: 65,
-        useNativeDriver: true,
-      }).start();
-    },
-    [fabExpanded, fabAnim],
-  );
-
-  useEffect(() => {
-    if (!visible && fabExpanded) {
-      setFabExpanded(false);
-      fabAnim.setValue(0);
-    }
-  }, [visible, fabExpanded, fabAnim]);
-
-  // Real-time refresh on app foreground and while Friends sheet is open
+  // Refresh after active frame when app foregrounds or on interval (never stall sheet open!)
   useEffect(() => {
     if (!visible) return;
-    invalidateAllSocialViews();
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let rafId: number | null = null;
+    const cancelPending = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+    const scheduleRefresh = () => {
+      cancelPending();
+      timerId = setTimeout(() => {
+        timerId = null;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          invalidateAllSocialViews();
+        });
+      }, 120);
+    };
     const interval = setInterval(() => {
       if (AppState.currentState === 'active') {
-        invalidateAllSocialViews();
+        scheduleRefresh();
       }
     }, 30000);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        invalidateAllSocialViews();
+        scheduleRefresh();
       }
     });
     return () => {
+      cancelPending();
       clearInterval(interval);
       sub.remove();
     };
   }, [visible]);
 
-  const incomingCount = requestsData?.incoming?.length ?? 0;
-  const filteredConnections = useMemo(() => {
-    const list = data?.items ?? [];
-    const q = search.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (item) =>
-        item.displayName.toLowerCase().includes(q) ||
-        (item.username && item.username.toLowerCase().includes(q)),
-    );
-  }, [data?.items, search]);
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.allSettled([refetch(), refetchRequests(), refetchPeople()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refetch, refetchRequests, refetchPeople]);
 
-  return (
-    <BottomSheetModal visible={visible} onClose={onClose} height="80%" maxHeight="88%">
-      <View style={{ flex: 1 }}>
-        {/* Sheet Header (no settings icon) */}
+  const handleInviteShare = useCallback(async () => {
+    const profileLink =
+      myProfile?.shareUrl ||
+      myProfile?.qrPayload ||
+      (myProfile?.username
+        ? `artha://u/${myProfile.username}`
+        : user?.id
+          ? `artha://u/${user.id}`
+          : 'artha://');
+    const senderName = user?.displayName || 'me';
+    try {
+      await Share.share({
+        title: 'Join me on Artha',
+        message: [
+          `Hey! Add ${senderName} on Artha — Know. Spend. Grow.`,
+          `Split group trips, bills, and track balances effortlessly.`,
+          ``,
+          `Connect here: ${profileLink}`,
+        ].join('\n'),
+      });
+    } catch {
+      // Share sheet dismissed
+    }
+  }, [myProfile?.qrPayload, myProfile?.shareUrl, myProfile?.username, user?.displayName, user?.id]);
+
+  const rawConnections = data?.items ?? [];
+  const incomingCount = requestsData?.incoming?.length ?? 0;
+
+  const peopleByUserId = useMemo(() => {
+    const map = new Map<string, PersonBalanceView>();
+    for (const p of peopleData?.people ?? []) {
+      if (p.userId) map.set(p.userId, p);
+    }
+    return map;
+  }, [peopleData?.people]);
+
+  const primaryCircleCurrency = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const conn of rawConnections) {
+      const p = peopleByUserId.get(conn.userId);
+      if (!p) continue;
+      for (const b of p.balancesByCurrency ?? []) {
+        if (parseFriendMinor(b.netMinor) !== 0n) {
+          counts.set(b.currency, (counts.get(b.currency) ?? 0) + 1);
+        }
+      }
+    }
+    if (counts.has('INR') || counts.size === 0) return 'INR';
+    let best = 'INR';
+    let bestCount = -1;
+    for (const [cur, count] of counts.entries()) {
+      if (count > bestCount) {
+        best = cur;
+        bestCount = count;
+      }
+    }
+    return best;
+  }, [rawConnections, peopleByUserId]);
+
+  const enrichedFriends = useMemo<EnrichedFriendItem[]>(() => {
+    return rawConnections.map((conn) => {
+      const person = peopleByUserId.get(conn.userId) ?? null;
+      const nonZero = (person?.balancesByCurrency ?? []).filter(
+        (b) => parseFriendMinor(b.netMinor) !== 0n,
+      );
+      const preferred =
+        nonZero.find((b) => b.currency === primaryCircleCurrency) ?? nonZero[0] ?? null;
+      const primaryNetMinor = preferred ? parseFriendMinor(preferred.netMinor) : 0n;
+      const otherCurrencies = preferred
+        ? nonZero.filter((b) => b.currency !== preferred.currency).map((b) => b.currency)
+        : [];
+
+      let sharedContextLabel: string | null = null;
+      const breakdown = person?.breakdown ?? [];
+      if (breakdown.length > 0) {
+        const groupNames = new Set<string>();
+        let hasDirect = false;
+        for (const ctx of breakdown) {
+          if (ctx.contextType === 'DIRECT') hasDirect = true;
+          else groupNames.add(ctx.groupName ?? 'Group');
+        }
+        const gCount = groupNames.size;
+        if (gCount === 1) {
+          const singleName = Array.from(groupNames)[0];
+          sharedContextLabel = hasDirect ? `${singleName} · Direct` : singleName;
+        } else if (gCount > 1) {
+          sharedContextLabel = hasDirect ? `${gCount} groups · Direct` : `${gCount} shared groups`;
+        } else if (hasDirect) {
+          sharedContextLabel = 'Direct splits';
+        }
+      }
+
+      const status: EnrichedFriendItem['status'] =
+        primaryNetMinor > 0n ? 'OWES_YOU' : primaryNetMinor < 0n ? 'YOU_OWE' : 'SETTLED';
+
+      return {
+        connection: conn,
+        person,
+        primaryCurrency: preferred?.currency ?? primaryCircleCurrency,
+        primaryNetMinor,
+        absNetMinor: absBigInt(primaryNetMinor),
+        otherCurrencies,
+        sharedContextLabel,
+        status,
+      };
+    });
+  }, [rawConnections, peopleByUserId, primaryCircleCurrency]);
+
+  const circleStats = useMemo(() => {
+    let totalOwedToYou = 0n;
+    let totalYouOwe = 0n;
+    let owesYouCount = 0;
+    let youOweCount = 0;
+    let settledCount = 0;
+    const otherCurrencySet = new Set<string>();
+
+    for (const item of enrichedFriends) {
+      if (item.status === 'OWES_YOU') owesYouCount += 1;
+      else if (item.status === 'YOU_OWE') youOweCount += 1;
+      else settledCount += 1;
+
+      const balances = item.person?.balancesByCurrency ?? [];
+      for (const b of balances) {
+        const net = parseFriendMinor(b.netMinor);
+        if (net === 0n) continue;
+        if (b.currency === primaryCircleCurrency) {
+          if (net > 0n) totalOwedToYou += net;
+          else totalYouOwe += -net;
+        } else {
+          otherCurrencySet.add(b.currency);
+        }
+      }
+    }
+
+    return {
+      totalOwedToYou,
+      totalYouOwe,
+      owesYouCount,
+      youOweCount,
+      settledCount,
+      openCount: owesYouCount + youOweCount,
+      otherCurrenciesCount: otherCurrencySet.size,
+    };
+  }, [enrichedFriends, primaryCircleCurrency]);
+
+  const filteredFriends = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = enrichedFriends.filter((item) => {
+      if (filter !== 'ALL' && item.status !== filter) return false;
+      if (!q) return true;
+      return (
+        item.connection.displayName.toLowerCase().includes(q) ||
+        Boolean(item.connection.username?.toLowerCase().includes(q)) ||
+        Boolean(item.sharedContextLabel?.toLowerCase().includes(q))
+      );
+    });
+
+    return filtered.sort((a, b) => {
+      if (sortMode === 'NAME') {
+        return a.connection.displayName.localeCompare(b.connection.displayName);
+      }
+      // Balance mode: open balances first (largest abs amount desc), then A-Z
+      const aOpen = a.absNetMinor > 0n ? 1 : 0;
+      const bOpen = b.absNetMinor > 0n ? 1 : 0;
+      if (aOpen !== bOpen) return bOpen - aOpen;
+      if (a.absNetMinor !== b.absNetMinor) return b.absNetMinor > a.absNetMinor ? 1 : -1;
+      return a.connection.displayName.localeCompare(b.connection.displayName);
+    });
+  }, [enrichedFriends, filter, search, sortMode]);
+
+  const cardBg = isDark ? '#141416' : '#FFFFFF';
+  const heroBg = isDark ? '#141416' : '#FFFFFF';
+  const cardBorder = isDark ? '#29292C' : '#DCE3F0';
+  const heroBorder = isDark ? '#36302D' : '#DCE3F0';
+  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
+  const textPrimary = isDark ? '#F8F8FA' : '#031D44';
+  const textMuted = isDark ? '#8F8F9A' : '#64748B';
+  const accent = isDark ? '#FF9D43' : '#084887';
+  const green = isDark ? '#6BDFB9' : '#059669';
+  const rose = isDark ? '#FB7185' : '#E11D48';
+  const periwinkle = isDark ? '#B8B9FC' : '#4338CA';
+  const sym = getCurrencySymbol(primaryCircleCurrency);
+
+  const bothBalanceSides = circleStats.totalOwedToYou > 0n && circleStats.totalYouOwe > 0n;
+  const owedFlex = bothBalanceSides
+    ? Math.max(
+        10,
+        Math.min(
+          90,
+          Number(
+            (circleStats.totalOwedToYou * 100n) /
+              (circleStats.totalOwedToYou + circleStats.totalYouOwe),
+          ),
+        ),
+      )
+    : 50;
+
+  const sheetSubtitle =
+    isLoading && rawConnections.length === 0
+      ? 'Loading your circle...'
+      : rawConnections.length === 0
+        ? 'Connect & split effortlessly'
+        : `${rawConnections.length} connected · ${
+            circleStats.openCount > 0
+              ? `${circleStats.openCount} open ${circleStats.openCount === 1 ? 'balance' : 'balances'}`
+              : 'All settled'
+          }`;
+
+  const previewAvatars = rawConnections.slice(0, 4);
+  const overflowCount = Math.max(0, rawConnections.length - 4);
+  const hasActiveFilter = search.trim().length > 0 || filter !== 'ALL';
+
+  const headerNode = (
+    <View style={{ gap: 14, paddingBottom: 10 }}>
+      {/* 1. Friends Overview Hero Card */}
+      <View
+        style={{
+          borderRadius: 24,
+          paddingHorizontal: 18,
+          paddingVertical: 16,
+          backgroundColor: heroBg,
+          borderWidth: 1,
+          borderColor: heroBorder,
+          gap: 13,
+        }}
+      >
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
+        >
+          <Svg
+            style={StyleSheet.absoluteFill}
+            width="100%"
+            height="100%"
+            preserveAspectRatio="none"
+            viewBox="0 0 100 100"
+          >
+            <Defs>
+              <LinearGradient id="friendsHeroGrad" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
+                <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
+              </LinearGradient>
+              <RadialGradient
+                id="friendsHeroGlow"
+                cx="98"
+                cy="0"
+                r="82"
+                fx="98"
+                fy="0"
+                gradientUnits="userSpaceOnUse"
+              >
+                <Stop
+                  offset="0"
+                  stopColor={isDark ? '#4A2C19' : '#FFEAD1'}
+                  stopOpacity={isDark ? '0.62' : '0.78'}
+                />
+                <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100" height="100" fill="url(#friendsHeroGrad)" />
+            <Rect x="0" y="0" width="100" height="100" fill="url(#friendsHeroGlow)" />
+          </Svg>
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <View style={{ gap: 2 }}>
+            <Text
+              style={{
+                fontSize: 10.5,
+                fontWeight: '700',
+                letterSpacing: 0.9,
+                color: textMuted,
+              }}
+            >
+              YOUR CIRCLE
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
+              <Text
+                style={{
+                  fontSize: 32,
+                  fontWeight: '800',
+                  color: textPrimary,
+                  letterSpacing: -1.1,
+                  includeFontPadding: false,
+                  fontVariant: ['tabular-nums'],
+                }}
+              >
+                {rawConnections.length}
+              </Text>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: textMuted }}>
+                {rawConnections.length === 1 ? 'friend' : 'friends'}
+              </Text>
+            </View>
+          </View>
+
+          {previewAvatars.length > 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {previewAvatars.map((item, idx) => (
+                <View
+                  key={item.userId}
+                  style={{
+                    marginLeft: idx === 0 ? 0 : -11,
+                    borderRadius: 20,
+                    borderWidth: 2,
+                    borderColor: isDark ? '#1A1716' : '#FFFFFF',
+                  }}
+                >
+                  <Avatar name={item.displayName} avatarUrl={item.avatarUrl} size={34} />
+                </View>
+              ))}
+              {overflowCount > 0 ? (
+                <View
+                  style={{
+                    marginLeft: -10,
+                    minWidth: 34,
+                    height: 34,
+                    borderRadius: 17,
+                    paddingHorizontal: 7,
+                    borderWidth: 2,
+                    borderColor: isDark ? '#1A1716' : '#FFFFFF',
+                    backgroundColor: isDark ? '#2B1F17' : '#EAF1FA',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '800',
+                      color: isDark ? '#FFB774' : '#031D44',
+                    }}
+                  >
+                    +{overflowCount}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 15,
+                backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <AppIcon name="Users" size={21} color={accent} />
+            </View>
+          )}
+        </View>
+
+        {bothBalanceSides ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              height: 5,
+              borderRadius: 3,
+              gap: 3,
+              overflow: 'hidden',
+            }}
+          >
+            <View style={{ flex: owedFlex, backgroundColor: green, borderRadius: 2 }} />
+            <View style={{ flex: 100 - owedFlex, backgroundColor: rose, borderRadius: 2 }} />
+          </View>
+        ) : null}
+
+        <View
+          style={{
+            flexDirection: 'row',
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: hairline,
+            paddingTop: 12,
+          }}
+        >
+          <View style={{ flex: 1, paddingRight: 8, gap: 2 }}>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>Get back</Text>
+            <Text
+              style={{
+                fontSize: 15.5,
+                fontWeight: '800',
+                color: circleStats.totalOwedToYou > 0n ? green : textPrimary,
+                fontVariant: ['tabular-nums'],
+              }}
+              numberOfLines={1}
+            >
+              {formatPaise(circleStats.totalOwedToYou.toString(), { currencySymbol: sym })}
+            </Text>
+          </View>
+          <View
+            style={{
+              flex: 1,
+              paddingHorizontal: 10,
+              borderLeftWidth: StyleSheet.hairlineWidth,
+              borderLeftColor: hairline,
+              gap: 2,
+            }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>Need to pay</Text>
+            <Text
+              style={{
+                fontSize: 15.5,
+                fontWeight: '800',
+                color: circleStats.totalYouOwe > 0n ? rose : textPrimary,
+                fontVariant: ['tabular-nums'],
+              }}
+              numberOfLines={1}
+            >
+              {formatPaise(circleStats.totalYouOwe.toString(), { currencySymbol: sym })}
+            </Text>
+          </View>
+          <View
+            style={{
+              flex: 0.78,
+              paddingLeft: 10,
+              borderLeftWidth: StyleSheet.hairlineWidth,
+              borderLeftColor: hairline,
+              gap: 2,
+            }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>Settled</Text>
+            <Text
+              style={{
+                fontSize: 15.5,
+                fontWeight: '800',
+                color: textPrimary,
+                fontVariant: ['tabular-nums'],
+              }}
+              numberOfLines={1}
+            >
+              {circleStats.settledCount}
+              <Text style={{ fontSize: 12, fontWeight: '600', color: textMuted }}>
+                /{rawConnections.length}
+              </Text>
+            </Text>
+          </View>
+        </View>
+
+        {circleStats.otherCurrenciesCount > 0 ? (
+          <Text style={{ fontSize: 11, color: textMuted }}>
+            +{circleStats.otherCurrenciesCount} other{' '}
+            {circleStats.otherCurrenciesCount === 1 ? 'currency' : 'currencies'} across friends
+          </Text>
+        ) : null}
+      </View>
+
+      {/* 2. Search Pill + Compact Filter Chips */}
+      {rawConnections.length > 0 ? (
+        <View style={{ gap: 10 }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              height: 44,
+              paddingHorizontal: 15,
+              borderRadius: 999,
+              backgroundColor: cardBg,
+              borderWidth: 1,
+              borderColor: searchFocused ? accent : cardBorder,
+              gap: 9,
+            }}
+          >
+            <AppIcon name="Search" size={16} color={searchFocused ? accent : textMuted} />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              placeholder="Search name, @username, or group"
+              placeholderTextColor={isDark ? 'rgba(255,255,255,0.42)' : '#8E99A9'}
+              style={{ flex: 1, fontSize: 13.5, color: textPrimary, paddingVertical: 0 }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            {search.length > 0 ? (
+              <TouchableOpacity
+                delayPressIn={0}
+                onPress={() => setSearch('')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Clear search"
+              >
+                <AppIcon name="X" size={15} color={textMuted} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 7, paddingRight: 4 }}
+          >
+            {(
+              [
+                { key: 'ALL', label: 'All', count: rawConnections.length, dot: null },
+                {
+                  key: 'OWES_YOU',
+                  label: 'Owes you',
+                  count: circleStats.owesYouCount,
+                  dot: green,
+                },
+                {
+                  key: 'YOU_OWE',
+                  label: 'You owe',
+                  count: circleStats.youOweCount,
+                  dot: rose,
+                },
+                {
+                  key: 'SETTLED',
+                  label: 'Settled',
+                  count: circleStats.settledCount,
+                  dot: null,
+                },
+              ] as const
+            ).map((chip) => {
+              const active = filter === chip.key;
+              return (
+                <TouchableOpacity
+                  key={chip.key}
+                  testID={`friends-filter-${chip.key}`}
+                  delayPressIn={0}
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    if (chip.key === filter) return;
+                    listTransition.trigger(() => setFilter(chip.key));
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor: active
+                      ? isDark
+                        ? 'rgba(255,157,67,0.16)'
+                        : 'rgba(8,72,135,0.10)'
+                      : cardBg,
+                    borderWidth: 1,
+                    borderColor: active ? accent : cardBorder,
+                  }}
+                >
+                  {chip.dot ? (
+                    <View
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: 3,
+                        backgroundColor: chip.dot,
+                      }}
+                    />
+                  ) : null}
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: active ? '700' : '600',
+                      color: active ? (isDark ? '#FFB774' : accent) : textPrimary,
+                    }}
+                  >
+                    {chip.label}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: active ? (isDark ? '#FF9D43' : accent) : textMuted,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {chip.count}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* 5. Section Header + Instant Sort Toggle */}
           <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              paddingHorizontal: 20,
-              paddingVertical: 12,
-              borderBottomWidth: StyleSheet.hairlineWidth,
-              borderBottomColor: c.border,
+              paddingHorizontal: 2,
+              marginTop: 2,
             }}
           >
-            <View>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: c.textPrimary }}>
-                Friends
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
+              <Text
+                style={{
+                  fontSize: 18,
+                  fontWeight: '700',
+                  color: textPrimary,
+                  letterSpacing: -0.35,
+                }}
+              >
+                Your Friends
               </Text>
-              <Text style={{ fontSize: 12, color: c.textMuted }}>
-                {data?.items?.length ?? 0}{' '}
-                {(data?.items?.length ?? 0) === 1 ? 'friend' : 'friends'} connected
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '600',
+                  color: textMuted,
+                  fontVariant: ['tabular-nums'],
+                }}
+              >
+                {filteredFriends.length}
               </Text>
             </View>
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityLabel="Close friends"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 17,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
-              }}
-            >
-              <AppIcon name="X" size={18} color={c.textPrimary} />
-            </TouchableOpacity>
-          </View>
 
-          <View style={{ padding: 16, gap: 10, flex: 1 }}>
-            {/* Search bar — rounded frosted/glass pill with icon on the right */}
-            <View
-              style={[
-                s.input,
-                {
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  height: 48,
-                  paddingHorizontal: 18,
-                  paddingVertical: 0,
-                  borderRadius: 999,
-                  gap: 10,
-                },
-              ]}
-            >
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search friends by name or @username"
-                placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.5)' : '#8E99A9'}
-                style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 0 }}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              {search.length > 0 ? (
-                <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
-                </TouchableOpacity>
-              ) : (
-                <AppIcon name="Search" size={17} color={isDark ? 'rgba(255, 255, 255, 0.6)' : '#7C8798'} />
-              )}
-            </View>
-
-            {/* Requests button right after search bar with request count */}
             <TouchableOpacity
+              testID="friends-sort-toggle"
+              delayPressIn={0}
+              activeOpacity={0.8}
+              onPress={() =>
+                listTransition.trigger(() =>
+                  setSortMode((prev) => (prev === 'BALANCE' ? 'NAME' : 'BALANCE')),
+                )
+              }
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                paddingHorizontal: 16,
-                paddingVertical: 13,
-                borderRadius: 20,
-                backgroundColor: isDark ? '#000000' : '#F3F6FC',
+                gap: 5,
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: cardBg,
                 borderWidth: 1,
-                borderColor:
-                  incomingCount > 0
-                    ? c.accent
-                    : isDark
-                      ? 'rgba(255, 255, 255, 0.09)'
-                      : '#DCE3F0',
-              }}
-              onPress={onOpenRequests}
-              activeOpacity={0.85}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <AppIcon
-                  name="UserPlus"
-                  size={16}
-                  color={incomingCount > 0 ? c.accent : c.textMuted}
-                />
-                <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>
-                  Friend Requests
-                </Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View
-                  style={{
-                    minWidth: 24,
-                    height: 24,
-                    borderRadius: 12,
-                    paddingHorizontal: 7,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: incomingCount > 0 ? c.accent : isDark ? c.midnightSubtle : c.border,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '800',
-                      color: incomingCount > 0 ? c.onAccent : c.textMuted,
-                    }}
-                  >
-                    {incomingCount}
-                  </Text>
-                </View>
-                <AppIcon name="ChevronRight" size={16} color={c.textMuted} />
-              </View>
-            </TouchableOpacity>
-
-            {/* Friends list */}
-            {isLoading ? (
-              <GroupsLoadingBlock label="Loading friends..." />
-            ) : isError ? (
-              <GroupsErrorState
-                message={error?.message || 'Unable to load friends.'}
-                onRetry={() => refetch()}
-              />
-            ) : filteredConnections.length === 0 ? (
-              <GroupsEmptyState
-                icon="Users"
-                title={search ? 'No matching friends' : 'No friends yet'}
-                description={
-                  search
-                    ? 'Try a different name or @username.'
-                    : 'Tap Discover People below to find friends by @username.'
-                }
-              />
-            ) : (
-              <FlatList
-                data={filteredConnections}
-                keyExtractor={(item) => item.userId}
-                showsVerticalScrollIndicator={false}
-                initialNumToRender={12}
-                maxToRenderPerBatch={10}
-                windowSize={5}
-                removeClippedSubviews={Platform.OS === 'android'}
-                contentContainerStyle={{ gap: 10, paddingBottom: 84 }}
-                renderItem={({ item }) => (
-                  <TouchableOpacity
-                    onPress={() => onSelectFriend(item.userId)}
-                    activeOpacity={0.85}
-                    style={[
-                      s.card,
-                      {
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: 12,
-                      },
-                    ]}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-                      <Avatar name={item.displayName} avatarUrl={item.avatarUrl} size={44} />
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={{ fontSize: 15, fontWeight: '700', color: c.textPrimary }}
-                          numberOfLines={1}
-                        >
-                          {item.displayName}
-                        </Text>
-                        {item.username ? (
-                          <Text style={{ fontSize: 13, color: c.textMuted }} numberOfLines={1}>
-                            @{item.username}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-                    <AppIcon name="ChevronRight" size={18} color={c.textMuted} />
-                  </TouchableOpacity>
-                )}
-              />
-            )}
-          </View>
-
-          {/* Expandable Floating Action Button (icon-only, animated 2 circles) */}
-          {fabExpanded ? (
-            <TouchableOpacity
-              activeOpacity={1}
-              onPress={() => toggleFab(false)}
-              style={{
-                position: 'absolute',
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 0,
-                backgroundColor: 'rgba(0, 0, 0, 0.22)',
-              }}
-            />
-          ) : null}
-
-          <View
-            pointerEvents="box-none"
-            style={{
-              position: 'absolute',
-              right: 20,
-              bottom: 35,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {/* Diagonally Up Mini Circle: Add by Contacts */}
-            <Animated.View
-              pointerEvents={fabExpanded ? 'auto' : 'none'}
-              style={{
-                position: 'absolute',
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: fabAnim,
-                transform: [
-                  {
-                    translateX: fabAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, -24],
-                    }),
-                  },
-                  {
-                    translateY: fabAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, -66],
-                    }),
-                  },
-                  {
-                    scale: fabAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.4, 1],
-                    }),
-                  },
-                ],
+                borderColor: cardBorder,
               }}
             >
-              <TouchableOpacity
-                onPress={() => {
-                  toggleFab(false);
-                  onOpenDiscover();
-                }}
-                activeOpacity={0.88}
-                accessibilityLabel="Add by Contacts"
-                style={{
-                  width: 46,
-                  height: 46,
-                  borderRadius: 23,
-                  backgroundColor: c.accent,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  shadowColor: '#000',
-                  shadowOffset: { width: 0, height: 5 },
-                  shadowOpacity: 0.25,
-                  shadowRadius: 8,
-                  elevation: 7,
-                }}
-              >
-                <AppIcon name="Users" size={20} color={c.onAccent} />
-              </TouchableOpacity>
-            </Animated.View>
-
-            {/* Diagonally Left Mini Circle: Add via QR Code */}
-            <Animated.View
-              pointerEvents={fabExpanded ? 'auto' : 'none'}
-              style={{
-                position: 'absolute',
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: fabAnim,
-                transform: [
-                  {
-                    translateX: fabAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, -68],
-                    }),
-                  },
-                  {
-                    translateY: fabAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, -20],
-                    }),
-                  },
-                  {
-                    scale: fabAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.4, 1],
-                    }),
-                  },
-                ],
-              }}
-            >
-              <TouchableOpacity
-                onPress={() => {
-                  toggleFab(false);
-                  onOpenQrScanner();
-                }}
-                activeOpacity={0.88}
-                accessibilityLabel="Add via QR Code"
-                style={{
-                  width: 46,
-                  height: 46,
-                  borderRadius: 23,
-                  backgroundColor: c.accent,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  shadowColor: '#000',
-                  shadowOffset: { width: 0, height: 5 },
-                  shadowOpacity: 0.25,
-                  shadowRadius: 8,
-                  elevation: 7,
-                }}
-              >
-                <AppIcon name="QrCode" size={20} color={c.onAccent} />
-              </TouchableOpacity>
-            </Animated.View>
-
-            {/* Main Icon-Only Floating Button (Accent UserPlus -> White X) */}
-            <TouchableOpacity
-              onPress={() => toggleFab()}
-              activeOpacity={0.9}
-              accessibilityLabel={fabExpanded ? 'Close add friend options' : 'Discover people'}
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: 28,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: fabExpanded ? '#FFFFFF' : c.accent,
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 6 },
-                shadowOpacity: 0.28,
-                shadowRadius: 10,
-                elevation: 9,
-              }}
-            >
-              <AppIcon
-                name={fabExpanded ? 'X' : 'UserPlus'}
-                size={22}
-                color={fabExpanded ? '#0F172A' : c.onAccent}
-              />
+              <AppIcon name="ArrowUpDown" size={12} color={textMuted} />
+              <Text style={{ fontSize: 11.5, fontWeight: '600', color: textMuted }}>
+                {sortMode === 'BALANCE' ? 'By balance' : 'A–Z'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
-    </BottomSheetModal>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <AccountPageSheetModal
+      visible={visible}
+      onClose={onClose}
+      topLabel="FRIENDS"
+      title="Friends"
+      subtitle={sheetSubtitle}
+      rightActionLabel="Invite"
+      rightActionIcon="Share2"
+      onRightActionPress={handleInviteShare}
+      closeButtonTestID="friends-close-btn"
+      rightActionTestID="friends-invite-btn"
+      testID="friends-screen-sheet"
+    >
+      <View style={{ flex: 1 }}>
+      {isLoading && rawConnections.length === 0 ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 32 }}
+        >
+          <FriendsScreenSkeleton />
+        </ScrollView>
+      ) : isError && rawConnections.length === 0 ? (
+        <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
+          <GroupsErrorState
+            message={error?.message || 'Unable to load friends.'}
+            onRetry={() => refetch()}
+          />
+        </View>
+      ) : (
+        <FlatList
+          data={listTransition.transitioning ? [] : filteredFriends}
+          keyExtractor={(item) => item.connection.userId}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={6}
+          removeClippedSubviews={Platform.OS === 'android'}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 96 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              colors={[accent, green]}
+              tintColor={accent}
+              progressBackgroundColor={isDark ? '#141416' : '#FFFFFF'}
+            />
+          }
+          ListHeaderComponent={headerNode}
+          ListEmptyComponent={
+            listTransition.transitioning ? (
+              <FriendsListSkeleton count={filteredFriends.length || 3} />
+            ) : rawConnections.length === 0 ? (
+              <View
+                testID="friends-empty-state"
+                style={{
+                  backgroundColor: cardBg,
+                  borderRadius: 23,
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                  paddingVertical: 28,
+                  paddingHorizontal: 22,
+                  alignItems: 'center',
+                  gap: 10,
+                }}
+              >
+                <View
+                  style={{
+                    width: 54,
+                    height: 54,
+                    borderRadius: 18,
+                    backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <AppIcon name="Users" size={26} color={accent} />
+                </View>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: textPrimary }}>
+                  Your circle starts here
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 13,
+                    color: textMuted,
+                    textAlign: 'center',
+                    lineHeight: 19,
+                  }}
+                >
+                  Find friends from your contacts or scan their Artha QR code to split expenses and track balances.
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 9, marginTop: 6, width: '100%' }}>
+                  <TouchableOpacity
+                    delayPressIn={0}
+                    activeOpacity={0.78}
+                    onPress={onOpenDiscover}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 11,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? '#000000' : '#EDF3FA',
+                      borderWidth: 1,
+                      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexDirection: 'row',
+                      gap: 6,
+                    }}
+                  >
+                    <AppIcon
+                      name="Users"
+                      size={15}
+                      color={isDark ? '#F9AB55' : '#084887'}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: '700',
+                        color: isDark ? '#F9AB55' : '#084887',
+                      }}
+                    >
+                      Find contacts
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    delayPressIn={0}
+                    activeOpacity={0.78}
+                    onPress={onOpenQrScanner}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 11,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+                      borderWidth: 1,
+                      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexDirection: 'row',
+                      gap: 6,
+                    }}
+                  >
+                    <AppIcon name="QrCode" size={15} color={textPrimary} />
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: textPrimary }}>
+                      Scan QR
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <View
+                style={{
+                  backgroundColor: cardBg,
+                  borderRadius: 23,
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                  paddingVertical: 24,
+                  paddingHorizontal: 20,
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <AppIcon name="Search" size={24} color={textMuted} />
+                <Text style={{ fontSize: 15.5, fontWeight: '700', color: textPrimary }}>
+                  No matching friends
+                </Text>
+                <Text style={{ fontSize: 12.5, color: textMuted, textAlign: 'center' }}>
+                  Try another name, @username, or clear your filter.
+                </Text>
+                {hasActiveFilter ? (
+                  <TouchableOpacity
+                    delayPressIn={0}
+                    activeOpacity={0.85}
+                    onPress={() =>
+                      listTransition.trigger(() => {
+                        setSearch('');
+                        setFilter('ALL');
+                      })
+                    }
+                    style={{
+                      marginTop: 4,
+                      paddingHorizontal: 14,
+                      paddingVertical: 8,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? 'rgba(255,157,67,0.16)' : 'rgba(8,72,135,0.10)',
+                      borderWidth: 1,
+                      borderColor: accent,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: accent }}>
+                      Reset filters
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )
+          }
+          renderItem={({ item, index }) => {
+            const isFirst = index === 0;
+            const isLast = index === filteredFriends.length - 1;
+            const metaParts: string[] = [];
+            if (item.connection.username) metaParts.push(`@${item.connection.username}`);
+            if (item.sharedContextLabel) metaParts.push(item.sharedContextLabel);
+            else if (!item.connection.username) {
+              metaParts.push(formatConnectedSince(item.connection.connectedAt));
+            }
+            const metaLine = metaParts.join(' · ');
+            const rowColor =
+              item.status === 'OWES_YOU' ? green : item.status === 'YOU_OWE' ? rose : textMuted;
+            const rowSym = getCurrencySymbol(item.primaryCurrency);
+
+            return (
+              <TouchableOpacity
+                testID={`friend-row-${item.connection.userId}`}
+                delayPressIn={0}
+                activeOpacity={0.78}
+                onPress={() => onSelectFriend(item.connection.userId)}
+                style={{
+                  backgroundColor: cardBg,
+                  borderLeftWidth: 1,
+                  borderRightWidth: 1,
+                  borderColor: cardBorder,
+                  paddingHorizontal: 16,
+                  ...(isFirst
+                    ? {
+                        borderTopWidth: 1,
+                        borderTopLeftRadius: 23,
+                        borderTopRightRadius: 23,
+                      }
+                    : {}),
+                  ...(isLast
+                    ? {
+                        borderBottomWidth: 1,
+                        borderBottomLeftRadius: 23,
+                        borderBottomRightRadius: 23,
+                      }
+                    : {}),
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    paddingVertical: 13,
+                    ...(isFirst
+                      ? {}
+                      : {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: hairline,
+                        }),
+                  }}
+                >
+                  <View style={{ position: 'relative' }}>
+                    <Avatar
+                      name={item.connection.displayName}
+                      avatarUrl={item.connection.avatarUrl}
+                      size={44}
+                    />
+                    {item.status !== 'SETTLED' ? (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          bottom: -1,
+                          right: -1,
+                          width: 12,
+                          height: 12,
+                          borderRadius: 6,
+                          backgroundColor: rowColor,
+                          borderWidth: 2,
+                          borderColor: cardBg,
+                        }}
+                      />
+                    ) : null}
+                  </View>
+
+                  <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
+                    <Text
+                      style={{
+                        fontSize: 15,
+                        fontWeight: '700',
+                        color: textPrimary,
+                        letterSpacing: -0.2,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {item.connection.displayName}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: textMuted }} numberOfLines={1}>
+                      {metaLine}
+                    </Text>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {item.status === 'SETTLED' ? (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: isDark
+                            ? 'rgba(255,255,255,0.06)'
+                            : '#F1F5FA',
+                        }}
+                      >
+                        <AppIcon name="CheckCircle2" size={11} color={textMuted} />
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>
+                          Settled
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={{ alignItems: 'flex-end', gap: 1 }}>
+                        <Text style={{ fontSize: 10.5, fontWeight: '600', color: rowColor }}>
+                          {item.status === 'OWES_YOU' ? 'Owes you' : 'You owe'}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 14.5,
+                            fontWeight: '800',
+                            color: rowColor,
+                            fontVariant: ['tabular-nums'],
+                          }}
+                        >
+                          {formatPaise(item.absNetMinor.toString(), { currencySymbol: rowSym })}
+                        </Text>
+                        {item.otherCurrencies.length > 0 ? (
+                          <Text style={{ fontSize: 10, color: textMuted }}>
+                            +{item.otherCurrencies.join(', ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                    )}
+                    <AppIcon
+                      name="ChevronRight"
+                      size={15}
+                      color={isDark ? '#71717A' : '#94A3B8'}
+                    />
+                  </View>
+                </View>
+              </TouchableOpacity>
+            );
+          }}
+        />
+      )}
+
+      {/* Isolated Memoized Radial Floating Action Button (zero parent re-renders) */}
+      {!(isLoading && rawConnections.length === 0) ? (
+        <FriendsRadialFab
+          visible={visible}
+          isDark={isDark}
+          incomingCount={incomingCount}
+          onOpenRequests={onOpenRequests}
+          onOpenDiscover={onOpenDiscover}
+          onOpenQrScanner={onOpenQrScanner}
+        />
+      ) : null}
+      </View>
+    </AccountPageSheetModal>
   );
 };
 
@@ -819,6 +1822,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
               borderRadius: 10,
               backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
             }}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 12, fontWeight: '600', color: c.textMuted }}>
               {isBusy ? '...' : 'Requested'}
@@ -835,6 +1839,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
               borderRadius: 10,
               backgroundColor: c.accent,
             }}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 12, fontWeight: '700', color: c.onAccent }}>Respond</Text>
           </TouchableOpacity>
@@ -854,6 +1859,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
               borderRadius: 10,
               backgroundColor: c.accent,
             }}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 12, fontWeight: '700', color: c.onAccent }}>
               {isBusy ? '...' : 'Connect'}
@@ -873,19 +1879,12 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               paddingHorizontal: 20,
-              paddingVertical: 12,
-              borderBottomWidth: StyleSheet.hairlineWidth,
-              borderBottomColor: c.border,
+              paddingVertical: 10,
             }}
           >
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: c.textPrimary }}>
-                Find by Contacts
-              </Text>
-              <Text style={{ fontSize: 12, color: c.textMuted }} numberOfLines={1}>
-                Add friends from your contacts or invite them to Artha
-              </Text>
-            </View>
+            <Text style={{ flex: 1, paddingRight: 10, fontSize: 18, fontWeight: '800', color: c.textPrimary }}>
+              Find by Contacts
+            </Text>
             <TouchableOpacity
               onPress={onClose}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -898,6 +1897,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                 justifyContent: 'center',
                 backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="X" size={18} color={c.textPrimary} />
             </TouchableOpacity>
@@ -933,6 +1933,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                   onPress={() => setQuery('')}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityLabel="Clear search"
+                  delayPressIn={0}
                 >
                   <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
                 </TouchableOpacity>
@@ -964,6 +1965,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                           padding: 12,
                         },
                       ]}
+                      delayPressIn={0}
                     >
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                         <Avatar name={item.displayName} avatarUrl={item.avatarUrl} size={38} />
@@ -1017,6 +2019,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                 data={filteredContacts}
                 keyExtractor={(item) => item.recordID}
                 showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
                 initialNumToRender={15}
                 maxToRenderPerBatch={12}
                 windowSize={5}
@@ -1097,6 +2100,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                             borderWidth: matched ? 0 : 1,
                             borderColor: matched ? 'transparent' : c.accent,
                           }}
+                          delayPressIn={0}
                         >
                           <Text
                             style={{
@@ -1281,6 +2285,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               borderRadius: 999,
               backgroundColor: 'rgba(255,255,255,0.14)',
             }}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>Close</Text>
           </TouchableOpacity>
@@ -1381,6 +2386,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             }}
             accessibilityLabel="Toggle flashlight"
             accessibilityState={{ selected: torchOn }}
+            delayPressIn={0}
           >
             <AppIcon
               name={torchOn ? 'Flashlight' : 'FlashlightOff'}
@@ -1399,6 +2405,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               justifyContent: 'center',
             }}
             accessibilityLabel="Close camera"
+            delayPressIn={0}
           >
             <AppIcon name="X" size={16} color="#FFFFFF" />
           </TouchableOpacity>
@@ -1417,19 +2424,12 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               paddingHorizontal: 20,
-              paddingVertical: 12,
-              borderBottomWidth: StyleSheet.hairlineWidth,
-              borderBottomColor: c.border,
+              paddingVertical: 10,
             }}
           >
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: c.textPrimary }}>
-                Scan & Add via QR
-              </Text>
-              <Text style={{ fontSize: 12, color: c.textMuted }}>
-                Connect instantly with a friend&apos;s Artha QR
-              </Text>
-            </View>
+            <Text style={{ flex: 1, paddingRight: 10, fontSize: 18, fontWeight: '800', color: c.textPrimary }}>
+              Scan & Add via QR
+            </Text>
             <TouchableOpacity
               onPress={onClose}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -1441,6 +2441,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 justifyContent: 'center',
                 backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="X" size={18} color={c.textPrimary} />
             </TouchableOpacity>
@@ -1470,6 +2471,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   activeOpacity={0.85}
                   accessibilityLabel="Tap to open QR camera scanner"
                   style={{ alignItems: 'center', gap: 12, width: '100%' }}
+                  delayPressIn={0}
                 >
                   <View
                     style={{
@@ -1518,6 +2520,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                       borderRadius: 999,
                       backgroundColor: c.accent,
                     }}
+                    delayPressIn={0}
                   >
                     <AppIcon name="QrCode" size={14} color={c.onAccent} />
                     <Text style={{ fontSize: 12, fontWeight: '800', color: c.onAccent }}>
@@ -1548,6 +2551,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   disabled={resolving}
                   activeOpacity={0.85}
                   style={[s.primaryBtn, { paddingHorizontal: 18, borderRadius: 12 }]}
+                  delayPressIn={0}
                 >
                   <Text style={s.primaryBtnText}>{resolving ? '...' : 'Find'}</Text>
                 </TouchableOpacity>
@@ -1794,6 +2798,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                     paddingVertical: 10,
                     borderRadius: 999,
                   }}
+                  delayPressIn={0}
                 >
                   <Text
                     style={{
@@ -1906,6 +2911,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                       onPress={() => onOpenUserProfile(person.id)}
                       activeOpacity={0.8}
                       style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                      delayPressIn={0}
                     >
                       <Avatar name={person.displayName} avatarUrl={person.avatarUrl} size={48} />
                       <View style={{ flex: 1, gap: 2 }}>
@@ -1956,6 +2962,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                             borderWidth: 1,
                             borderColor: isDark ? 'rgba(74, 222, 128, 0.38)' : '#BFE8D6',
                           }}
+                          delayPressIn={0}
                         >
                           {isBusy ? (
                             <ActivityIndicator size="small" color={isDark ? '#4ADE80' : '#059669'} />
@@ -1996,6 +3003,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                             borderWidth: 1,
                             borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
                           }}
+                          delayPressIn={0}
                         >
                           <AppIcon
                             name="X"
@@ -2058,6 +3066,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                             borderWidth: 1,
                             borderColor: isDark ? 'rgba(248, 113, 113, 0.32)' : '#FECACA',
                           }}
+                          delayPressIn={0}
                         >
                           {isBusy ? (
                             <ActivityIndicator size="small" color={isDark ? '#FCA5A5' : '#DC2626'} />
@@ -2194,6 +3203,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 }
                 accessibilityLabel="Share profile"
                 style={{ padding: 8 }}
+                delayPressIn={0}
               >
                 <AppIcon name="Share2" size={18} color={c.textPrimary} />
               </TouchableOpacity>
@@ -2232,6 +3242,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       onOpenFriendDetail(profile.id);
                     }}
                     style={s.primaryBtn}
+                    delayPressIn={0}
                   >
                     <AppIcon name="Wallet" size={18} color={c.onAccent} />
                     <Text style={s.primaryBtnText}>View Shared Balances</Text>
@@ -2240,6 +3251,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onPress={() => handleAction('remove')}
                     disabled={busy}
                     style={s.secondaryBtn}
+                    delayPressIn={0}
                   >
                     <AppIcon name="UserX" size={16} color={c.negative} />
                     <Text style={[s.secondaryBtnText, { color: c.negative }]}>
@@ -2252,6 +3264,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   onPress={() => handleAction('connect')}
                   disabled={busy}
                   style={s.primaryBtn}
+                  delayPressIn={0}
                 >
                   <AppIcon name="UserPlus" size={18} color={c.onAccent} />
                   <Text style={s.primaryBtnText}>Send Connection Request</Text>
@@ -2261,6 +3274,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   onPress={() => handleAction('cancel')}
                   disabled={busy}
                   style={s.secondaryBtn}
+                  delayPressIn={0}
                 >
                   <Text style={s.secondaryBtnText}>Cancel Connection Request</Text>
                 </TouchableOpacity>
@@ -2270,6 +3284,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onPress={() => handleAction('accept')}
                     disabled={busy}
                     style={[s.primaryBtn, { flex: 1 }]}
+                    delayPressIn={0}
                   >
                     <Text style={s.primaryBtnText}>Accept Request</Text>
                   </TouchableOpacity>
@@ -2277,6 +3292,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onPress={() => handleAction('decline')}
                     disabled={busy}
                     style={[s.secondaryBtn, { flex: 1 }]}
+                    delayPressIn={0}
                   >
                     <Text style={s.secondaryBtnText}>Decline</Text>
                   </TouchableOpacity>
@@ -2291,6 +3307,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 }
                 disabled={busy}
                 style={[s.secondaryBtn, { marginTop: 8 }]}
+                delayPressIn={0}
               >
                 <AppIcon name="Ban" size={16} color={c.textMuted} />
                 <Text style={s.secondaryBtnText}>
@@ -2403,6 +3420,7 @@ export const PrivacyAndSocialSettingsModal: React.FC<PrivacyAndSocialSettingsMod
                     onPress={handleSaveUsername}
                     disabled={saving}
                     style={[s.primaryBtn, { paddingHorizontal: 16, paddingVertical: 12 }]}
+                    delayPressIn={0}
                   >
                     <Text style={s.primaryBtnText}>{saving ? '...' : 'Save'}</Text>
                   </TouchableOpacity>
@@ -2433,6 +3451,7 @@ export const PrivacyAndSocialSettingsModal: React.FC<PrivacyAndSocialSettingsMod
                       })
                     }
                     style={[s.secondaryBtn, { paddingVertical: 8, paddingHorizontal: 12 }]}
+                    delayPressIn={0}
                   >
                     <AppIcon name="Share2" size={15} color={c.textPrimary} />
                     <Text style={s.secondaryBtnText}>Share</Text>

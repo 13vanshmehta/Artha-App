@@ -57,7 +57,7 @@ const TAB_ORDER: TabKey[] = ['Home', 'PE Tracker', 'Groups', 'Account'];
 function AppContent() {
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
-  const { status, user } = useAuth();
+  const { status, user, refreshProfile } = useAuth();
   const { isDark } = useTheme();
 
   // Default launch screen: brand lockup only, no buttons. Shown until the
@@ -104,14 +104,19 @@ function AppContent() {
         ...prev,
         [tab]: prev[tab] + 1,
       }));
-      // Reload fresh data whenever the user visits a tab
-      if (tab === 'Home') {
+      // Refresh in background only when cached data is stale (>30s old) so tab taps feel instant
+      const STALE_MS = 30_000;
+      const shouldRefresh = (key: readonly unknown[]) => {
+        const entry = queryClient.getEntry(key);
+        return !entry.data || entry.isStale || Date.now() - entry.updatedAt > STALE_MS;
+      };
+      if (tab === 'Home' && shouldRefresh(['home'])) {
         queryClient.invalidateQueries(['home']);
-      } else if (tab === 'PE Tracker') {
+      } else if (tab === 'PE Tracker' && shouldRefresh(['transactions'])) {
         queryClient.invalidateQueries(['transactions']);
       } else if (tab === 'Groups') {
-        queryClient.invalidateQueries(['groups']);
-        queryClient.invalidateQueries(['overallBalances']);
+        if (shouldRefresh(['groups'])) queryClient.invalidateQueries(['groups']);
+        if (shouldRefresh(['overallBalances'])) queryClient.invalidateQueries(['overallBalances']);
       }
     }
   }, []);
@@ -220,18 +225,82 @@ function AppContent() {
   // Day a new entry is recorded on: the day picked in PE Tracker, else today.
   const [modalDefaultDate, setModalDefaultDate] = useState<Date | undefined>(undefined);
 
-  const handleOpenAdd = (type: TransactionType = TransactionType.EXPENSE, date?: Date) => {
+  const handleOpenAdd = useCallback((type: TransactionType = TransactionType.EXPENSE, date?: Date) => {
     setEditingTransaction(null);
     setModalDefaultType(type);
     setModalDefaultDate(date);
     setModalVisible(true);
-  };
+  }, []);
 
-  const handleOpenEdit = (item: Transaction) => {
+  const handleOpenEdit = useCallback((item: Transaction) => {
     setEditingTransaction(item);
     setModalDefaultType(item.type || TransactionType.EXPENSE);
     setModalVisible(true);
-  };
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    setModalVisible(false);
+  }, []);
+
+  const handleHorizontalScrollLock = useCallback((locked: boolean) => {
+    setPagerScrollEnabled(!locked);
+  }, []);
+
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
+  }, []);
+
+  // Centralized app-wide pull-to-refresh: refreshes profile, notifications, and
+  // marks other tabs' caches stale so pulling down anywhere reloads the whole app.
+  const handleAppRefresh = useCallback(
+    async (sourceTab?: TabKey) => {
+      const isTest =
+        (globalThis as { process?: { env?: { NODE_ENV?: string } } }).process
+          ?.env?.NODE_ENV === 'test';
+      const minSkeletonDelay = isTest
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => setTimeout(resolve, 350));
+
+      const tasks: Promise<unknown>[] = [
+        minSkeletonDelay,
+        refreshProfile().catch(() => {}),
+        notificationService.syncFromBackend().catch(() => {}),
+      ];
+
+      if (sourceTab !== 'Home') {
+        queryClient.invalidateQueries(['home']);
+        queryClient.invalidateQueries(['accounts']);
+        queryClient.invalidateQueries(['home-month-spend']);
+      }
+      if (sourceTab !== 'PE Tracker') {
+        queryClient.invalidateQueries(['transactions']);
+      }
+      if (sourceTab !== 'Groups') {
+        queryClient.invalidateQueries(['groups']);
+        queryClient.invalidateQueries(['overallBalances']);
+      }
+
+      await Promise.allSettled(tasks);
+    },
+    [refreshProfile],
+  );
+
+  const handleHomeRefresh = useCallback(
+    () => handleAppRefresh('Home'),
+    [handleAppRefresh],
+  );
+  const handleTrackerRefresh = useCallback(
+    () => handleAppRefresh('PE Tracker'),
+    [handleAppRefresh],
+  );
+  const handleGroupsRefresh = useCallback(
+    () => handleAppRefresh('Groups'),
+    [handleAppRefresh],
+  );
+  const handleAccountRefresh = useCallback(
+    () => handleAppRefresh('Account'),
+    [handleAppRefresh],
+  );
 
   // ---- Opening an activity from a notification (system tray, in-app or shortcut)
   // PE Tracker jumps to this day when `key` changes.
@@ -417,7 +486,15 @@ function AppContent() {
     [handleSelectTab],
   );
 
-  const handleDuplicateTransaction = (item: Transaction) => {
+  const handleOpenScannedUser = useCallback(
+    (userId: string) => {
+      setGroupsDeepLink({ key: Date.now(), kind: 'friendId', id: userId });
+      handleSelectTab('Groups');
+    },
+    [handleSelectTab],
+  );
+
+  const handleDuplicateTransaction = useCallback((item: Transaction) => {
     // Pre-fill fields but strip ID and idempotency key so it records as a brand new transaction
     setEditingTransaction({
       ...item,
@@ -427,16 +504,16 @@ function AppContent() {
     setModalDefaultType(item.type || TransactionType.EXPENSE);
     setModalVisible(true);
     toast.info('Review and save duplicate transaction.', 'Duplicate Ready');
-  };
+  }, []);
 
   /** Everything that shows ledger data (home, tracker, history, balances) refetches. */
-  const refreshLedgerViews = () => {
+  const refreshLedgerViews = useCallback(() => {
     queryClient.invalidateQueries(['transactions']);
     queryClient.invalidateQueries(['home']);
     queryClient.invalidateQueries(['accounts']);
-  };
+  }, []);
 
-  const handleSaveTransaction = async (
+  const handleSaveTransaction = useCallback(async (
     data: CreateTransactionDto | UpdateTransactionDto,
     existingId?: string,
   ) => {
@@ -532,9 +609,9 @@ function AppContent() {
     } catch (err) {
       if (__DEV__) console.warn('Post-save feedback failed', err);
     }
-  };
+  }, [refreshLedgerViews]);
 
-  const handleDeleteTransaction = async (id: string, merchant?: string) => {
+  const handleDeleteTransaction = useCallback(async (id: string, merchant?: string) => {
     try {
       await transactionsApi.deleteTransaction(id);
       refreshLedgerViews();
@@ -544,228 +621,235 @@ function AppContent() {
       toast.error(message, title);
       throw err;
     }
-  };
+  }, [refreshLedgerViews]);
 
-  // 0. Default launch splash — logo + wordmark + tagline only, no buttons.
-  if (showSplash) {
-    return (
-      <View style={[styles.rootContainer, { backgroundColor: isDark ? '#000000' : '#F7F5FB' }]}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-        <SplashScreen onFinish={() => setShowSplash(false)} />
-      </View>
-    );
-  }
+  // Render the resolved app tree IMMEDIATELY behind the SplashScreen overlay so
+  // fading out the splash reveals a painted, ready screen with ZERO black-screen gap.
+  const isAuthReady = status !== 'initializing';
+  const splashBg = isDark ? '#000000' : '#F7F5FB';
 
-  // 0a. Safety net: the local auth check is normally near-instant, but if it
-  // somehow outlasts the splash's fixed duration, hold a plain branded
-  // background rather than falling through to the wrong screen.
-  if (status === 'initializing') {
-    return <View style={[styles.rootContainer, { backgroundColor: isDark ? '#000000' : '#F7F5FB' }]} />;
-  }
+  let activeScreen: React.ReactNode;
 
-  // 1a. Locked -> require PIN / biometric unlock before showing anything else
-  if (status === 'locked') {
-    return (
+  if (!isAuthReady) {
+    activeScreen = <View style={[styles.rootContainer, { backgroundColor: splashBg }]} />;
+  } else if (status === 'locked') {
+    activeScreen = (
       <View style={[styles.rootContainer, isDark && { backgroundColor: '#000000' }]}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <AppLockScreen />
         <ToastHost />
         <AlertHost />
       </View>
     );
-  }
-
-  // 1. Unauthenticated or verifying email -> Show Auth Flow Navigator (Welcome Screen)
-  if (status === 'unauthenticated' || status === 'pending_verification') {
-    return (
+  } else if (status === 'unauthenticated' || status === 'pending_verification') {
+    activeScreen = (
       <View style={[styles.rootContainer, isDark && { backgroundColor: '#000000' }]}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <AuthFlowNavigator />
         <ToastHost />
         <AlertHost />
       </View>
     );
-  }
-
-  // 3. First-time Biometric Onboarding
-  if (status === 'onboarding_biometrics') {
-    return (
+  } else if (status === 'onboarding_biometrics') {
+    activeScreen = (
       <View style={[styles.rootContainer, isDark && { backgroundColor: '#000000' }]}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <BiometricOnboardingScreen />
         <ToastHost />
         <AlertHost />
       </View>
     );
-  }
-
-  // 4. Authenticated -> Primary 4-Tab Experience
-  return (
-    <View
-      style={[
-        styles.rootContainer,
-        isDark && { backgroundColor: '#000000' },
-        {
-          paddingTop:
-            Platform.OS === 'ios'
-              ? insets.top
-              : Math.max(insets.top, StatusBar.currentHeight ?? 28) + 6,
-        },
-      ]}
-    >
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-
-      {/* 4 Primary Navigation Sections (Paging ScrollView synced with bottom navbar) */}
-      <Animated.ScrollView
-        key={`primary-nav-scroll-${user?.id || 'guest'}`}
-        ref={scrollViewRef}
-        horizontal
-        pagingEnabled
-        scrollEnabled={pagerScrollEnabled}
-        showsHorizontalScrollIndicator={false}
-        bounces={false}
-        overScrollMode="never"
-        contentOffset={{ x: 0, y: 0 }}
-        scrollEventThrottle={16}
-        decelerationRate="fast"
-        onScroll={handleScroll}
-        onMomentumScrollEnd={(e) => {
-          isProgrammaticScrollRef.current = false;
-          const offsetX = e?.nativeEvent?.contentOffset?.x ?? 0;
-          syncScrollState(offsetX);
-          if (windowWidth > 0) {
-            const targetIdx = Math.min(
-              Math.max(Math.round(offsetX / windowWidth), 0),
-              TAB_ORDER.length - 1,
-            );
-            const targetTab = TAB_ORDER[targetIdx];
-            if (targetTab) {
-              currentTabRef.current = targetTab;
-              setCurrentTab(targetTab);
-              markTabVisited(targetTab);
-            }
-          }
-          const targetIndex = TAB_ORDER.indexOf(currentTabRef.current);
-          if (targetIndex !== -1) {
-            scrollProgress.setValue(targetIndex);
-          }
-        }}
-        style={{ flex: 1, width: windowWidth }}
-        contentContainerStyle={{ width: windowWidth * 4 }}
+  } else {
+    activeScreen = (
+      <View
+        style={[
+          styles.rootContainer,
+          isDark && { backgroundColor: '#000000' },
+          {
+            paddingTop:
+              Platform.OS === 'ios'
+                ? insets.top
+                : Math.max(insets.top, StatusBar.currentHeight ?? 28) + 6,
+          },
+        ]}
       >
-        {/* 1. Home Dashboard */}
-        <View style={{ width: windowWidth, height: '100%' }}>
-          <TabTransitionView
-            visitCount={tabVisits.Home}
-            skeleton={
-              <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 18 }}>
-                <OverviewSkeleton />
-              </View>
+        {/* 4 Primary Navigation Sections (Paging ScrollView synced with bottom navbar) */}
+        <Animated.ScrollView
+          key={`primary-nav-scroll-${user?.id || 'guest'}`}
+          ref={scrollViewRef}
+          horizontal
+          pagingEnabled
+          scrollEnabled={pagerScrollEnabled}
+          showsHorizontalScrollIndicator={false}
+          bounces={false}
+          overScrollMode="never"
+          contentOffset={{ x: 0, y: 0 }}
+          scrollEventThrottle={16}
+          decelerationRate="fast"
+          keyboardShouldPersistTaps="handled"
+          onScroll={handleScroll}
+          onMomentumScrollEnd={(e) => {
+            isProgrammaticScrollRef.current = false;
+            const offsetX = e?.nativeEvent?.contentOffset?.x ?? 0;
+            syncScrollState(offsetX);
+            if (windowWidth > 0) {
+              const targetIdx = Math.min(
+                Math.max(Math.round(offsetX / windowWidth), 0),
+                TAB_ORDER.length - 1,
+              );
+              const targetTab = TAB_ORDER[targetIdx];
+              if (targetTab) {
+                currentTabRef.current = targetTab;
+                setCurrentTab(targetTab);
+                markTabVisited(targetTab);
+              }
             }
-            backgroundColor={isDark ? '#000000' : '#F4F7FC'}
-          >
-            <HomeScreen
-              userName={user?.displayName || 'User'}
-              userAvatarUrl={user?.avatarUrl}
-              tabVisitCount={tabVisits.Home}
-              onScrollingChange={setIsScrolling}
-              onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
-              onNavigateToTab={handleSelectTab}
-              onOpenAddTransaction={handleOpenAdd}
-              onEditTransaction={handleOpenEdit}
-              onOpenNotificationActivity={handleOpenNotificationActivity}
-              onOpenCollaborativeSource={handleOpenCollaborativeSource}
-            />
-          </TabTransitionView>
-        </View>
-
-        {/* 2. PE Tracker (Lazy-mounted on first visit) */}
-        <View style={{ width: windowWidth, height: '100%' }}>
-          {visitedTabs.has('PE Tracker') ? (
+            const targetIndex = TAB_ORDER.indexOf(currentTabRef.current);
+            if (targetIndex !== -1) {
+              scrollProgress.setValue(targetIndex);
+            }
+          }}
+          style={{ flex: 1, width: windowWidth }}
+          contentContainerStyle={{ width: windowWidth * 4 }}
+        >
+          {/* 1. Home Dashboard */}
+          <View style={{ width: windowWidth, height: '100%' }}>
             <TabTransitionView
-              visitCount={tabVisits['PE Tracker']}
-              skeleton={<TrackerTabSkeleton />}
+              visitCount={tabVisits.Home}
+              skipInitialSkeleton
+              skeleton={
+                <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 12 }}>
+                  <OverviewSkeleton />
+                </View>
+              }
               backgroundColor={isDark ? '#000000' : '#F4F7FC'}
             >
-              <TrackerScreen
-                focusRequest={trackerFocus}
+              <HomeScreen
+                userName={user?.displayName || 'User'}
+                userAvatarUrl={user?.avatarUrl}
+                tabVisitCount={tabVisits.Home}
+                onRefresh={handleHomeRefresh}
                 onScrollingChange={setIsScrolling}
+                onHorizontalScrollLock={handleHorizontalScrollLock}
+                onNavigateToTab={handleSelectTab}
                 onOpenAddTransaction={handleOpenAdd}
                 onEditTransaction={handleOpenEdit}
-                onDuplicateTransaction={handleDuplicateTransaction}
-                onDeleteTransaction={handleDeleteTransaction}
+                onOpenNotificationActivity={handleOpenNotificationActivity}
                 onOpenCollaborativeSource={handleOpenCollaborativeSource}
+                onOpenUserProfile={handleOpenScannedUser}
               />
             </TabTransitionView>
-          ) : (
-            <TrackerTabSkeleton />
-          )}
+          </View>
+
+          {/* 2. PE Tracker (Lazy-mounted on first visit) */}
+          <View style={{ width: windowWidth, height: '100%' }}>
+            {visitedTabs.has('PE Tracker') ? (
+              <TabTransitionView
+                visitCount={tabVisits['PE Tracker']}
+                skipInitialSkeleton
+                skeleton={<TrackerTabSkeleton />}
+                backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+              >
+                <TrackerScreen
+                  focusRequest={trackerFocus}
+                  onRefresh={handleTrackerRefresh}
+                  onScrollingChange={setIsScrolling}
+                  onOpenAddTransaction={handleOpenAdd}
+                  onEditTransaction={handleOpenEdit}
+                  onDuplicateTransaction={handleDuplicateTransaction}
+                  onDeleteTransaction={handleDeleteTransaction}
+                  onOpenCollaborativeSource={handleOpenCollaborativeSource}
+                />
+              </TabTransitionView>
+            ) : (
+              <TrackerTabSkeleton />
+            )}
+          </View>
+
+          {/* 3. Groups (Bill Splitting, Lazy-mounted on first visit) */}
+          <View style={{ width: windowWidth, height: '100%' }}>
+            {visitedTabs.has('Groups') ? (
+              <TabTransitionView
+                visitCount={tabVisits.Groups}
+                skipInitialSkeleton
+                skeleton={<GroupsTabSkeleton />}
+                backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+              >
+                <GroupsScreen
+                  onRefresh={handleGroupsRefresh}
+                  onScrollingChange={setIsScrolling}
+                  onHorizontalScrollLock={handleHorizontalScrollLock}
+                  deepLinkRequest={groupsDeepLink}
+                />
+              </TabTransitionView>
+            ) : (
+              <GroupsTabSkeleton />
+            )}
+          </View>
+
+          {/* 4. Account Screen (Lazy-mounted on first visit) */}
+          <View style={{ width: windowWidth, height: '100%' }}>
+            {visitedTabs.has('Account') ? (
+              <TabTransitionView
+                visitCount={tabVisits.Account}
+                skipInitialSkeleton
+                skeleton={<AccountTabSkeleton />}
+                backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+              >
+                <AccountScreen
+                  onRefresh={handleAccountRefresh}
+                  onScrollingChange={setIsScrolling}
+                />
+              </TabTransitionView>
+            ) : (
+              <AccountTabSkeleton />
+            )}
+          </View>
+        </Animated.ScrollView>
+
+        {/* Floating 4-Tab Bottom Navigation Bar — Active tab expands with page name label */}
+        <BottomTabBar
+          currentTab={currentTab}
+          onSelectTab={handleSelectTab}
+          isScrolling={isScrolling}
+          scrollProgress={scrollProgress}
+          pageWidth={windowWidth}
+          userAvatarUrl={user?.avatarUrl ?? undefined}
+          userName={user?.displayName}
+        />
+
+        {/* Global Add & Edit Transaction Bottom Sheet Modal (lazy-mounted on open) */}
+        {modalVisible ? (
+          <TransactionModal
+            visible={modalVisible}
+            onClose={handleCloseModal}
+            onSave={handleSaveTransaction}
+            onDelete={handleDeleteTransaction}
+            initialData={editingTransaction}
+            defaultType={modalDefaultType}
+            defaultDate={modalDefaultDate}
+            minDate={user?.createdAt ? new Date(user.createdAt) : undefined}
+          />
+        ) : null}
+
+        {/* Global Toast Notification Host */}
+        <ToastHost />
+
+        {/* Global In-App Confirmation Alert Host */}
+        <AlertHost />
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.rootContainer, { backgroundColor: splashBg }]}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+      {activeScreen}
+      {showSplash && (
+        <View style={styles.splashOverlay} pointerEvents="auto">
+          <SplashScreen
+            ready={isAuthReady}
+            onFinish={handleSplashFinish}
+          />
         </View>
-
-        {/* 3. Groups (Bill Splitting, Lazy-mounted on first visit) */}
-        <View style={{ width: windowWidth, height: '100%' }}>
-          {visitedTabs.has('Groups') ? (
-            <TabTransitionView
-              visitCount={tabVisits.Groups}
-              skeleton={<GroupsTabSkeleton />}
-              backgroundColor={isDark ? '#000000' : '#F4F7FC'}
-            >
-              <GroupsScreen
-                onScrollingChange={setIsScrolling}
-                onHorizontalScrollLock={(locked) => setPagerScrollEnabled(!locked)}
-                deepLinkRequest={groupsDeepLink}
-              />
-            </TabTransitionView>
-          ) : (
-            <GroupsTabSkeleton />
-          )}
-        </View>
-
-        {/* 4. Account Screen (Lazy-mounted on first visit) */}
-        <View style={{ width: windowWidth, height: '100%' }}>
-          {visitedTabs.has('Account') ? (
-            <TabTransitionView
-              visitCount={tabVisits.Account}
-              skeleton={<AccountTabSkeleton />}
-              backgroundColor={isDark ? '#000000' : '#F4F7FC'}
-            >
-              <AccountScreen onScrollingChange={setIsScrolling} />
-            </TabTransitionView>
-          ) : (
-            <AccountTabSkeleton />
-          )}
-        </View>
-      </Animated.ScrollView>
-
-      {/* Floating 4-Tab Bottom Navigation Bar — Active tab expands with page name label */}
-      <BottomTabBar
-        currentTab={currentTab}
-        onSelectTab={handleSelectTab}
-        isScrolling={isScrolling}
-        scrollProgress={scrollProgress}
-        pageWidth={windowWidth}
-        userAvatarUrl={user?.avatarUrl ?? undefined}
-        userName={user?.displayName}
-      />
-
-      {/* Global Add & Edit Transaction Bottom Sheet Modal */}
-      <TransactionModal
-        visible={modalVisible}
-        onClose={() => setModalVisible(false)}
-        onSave={handleSaveTransaction}
-        onDelete={handleDeleteTransaction}
-        initialData={editingTransaction}
-        defaultType={modalDefaultType}
-        defaultDate={modalDefaultDate}
-        minDate={user?.createdAt ? new Date(user.createdAt) : undefined}
-      />
-
-      {/* Global Toast Notification Host */}
-      <ToastHost />
-
-      {/* Global In-App Confirmation Alert Host */}
-      <AlertHost />
-
+      )}
     </View>
   );
 }
@@ -802,6 +886,15 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     height: '100%',
+  },
+  splashOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 9999,
+    elevation: 9999,
   },
 });
 

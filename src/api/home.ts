@@ -1,6 +1,7 @@
 import { apiClient } from '../services/apiClient';
 import { paiseMinorToDecimal } from '../utils/money';
 import { normalizeTransaction } from './transactions';
+import { normalizeSpendGoal } from './spendGoal';
 import { HomeDashboardData } from './types';
 
 export function normalizeHomeData(raw: any): HomeDashboardData {
@@ -137,6 +138,7 @@ export function normalizeHomeData(raw: any): HomeDashboardData {
       totalBalance,
       accountCount,
     },
+    spendGoal: normalizeSpendGoal(raw.spendGoal),
   };
 }
 

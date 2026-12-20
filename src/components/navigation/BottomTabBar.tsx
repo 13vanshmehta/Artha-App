@@ -478,12 +478,12 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
       Animated.parallel([
         Animated.timing(translateY, {
           toValue: 90,
-          duration: 220,
+          duration: 160,
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
           toValue: 0,
-          duration: 180,
+          duration: 130,
           useNativeDriver: true,
         }),
       ]).start();
@@ -491,13 +491,14 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
       Animated.parallel([
         Animated.spring(translateY, {
           toValue: 0,
-          friction: 8,
-          tension: 45,
+          damping: 20,
+          stiffness: 240,
+          mass: 0.7,
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
           toValue: 1,
-          duration: 220,
+          duration: 140,
           useNativeDriver: true,
         }),
       ]).start();
@@ -584,6 +585,8 @@ const BottomTabBarComponent: React.FC<BottomTabBarProps> = ({
               key={tab.key}
               style={styles.tabTouchArea}
               activeOpacity={0.7}
+              delayPressIn={0}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               onPress={() => onSelectTab(tab.key)}
               accessibilityRole="button"
               accessibilityState={{ selected: isActive }}

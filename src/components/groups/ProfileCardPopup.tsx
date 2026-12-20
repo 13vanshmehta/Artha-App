@@ -165,6 +165,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                     onPress={onRetry}
                     activeOpacity={0.85}
                     style={styles.whitePillBtn}
+                    delayPressIn={0}
                   >
                     <Text style={styles.whitePillBtnText}>Retry</Text>
                   </TouchableOpacity>
@@ -217,6 +218,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                     accessibilityRole="button"
                     accessibilityLabel="Share profile"
                     style={styles.circleGlassBtn}
+                    delayPressIn={0}
                   >
                     <AppIcon name="Share2" size={16} color="#FFFFFF" />
                   </TouchableOpacity>
@@ -226,6 +228,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                     accessibilityRole="button"
                     accessibilityLabel="Close profile card"
                     style={styles.circleGlassBtn}
+                    delayPressIn={0}
                   >
                     <AppIcon name="X" size={17} color="#FFFFFF" />
                   </TouchableOpacity>
@@ -262,6 +265,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                         disabled={busy}
                         onPress={() => onAction('connect')}
                         style={styles.whitePillBtn}
+                        delayPressIn={0}
                       >
                         {busy ? (
                           <ActivityIndicator size="small" color="#0F172A" />
@@ -278,6 +282,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                         disabled={busy}
                         onPress={() => onAction('cancel')}
                         style={styles.frostedPillBtn}
+                        delayPressIn={0}
                       >
                         {busy ? (
                           <ActivityIndicator size="small" color="#FFFFFF" />
@@ -296,6 +301,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                           onPress={() => onAction('decline')}
                           accessibilityLabel="Decline request"
                           style={styles.circleGlassBtn}
+                          delayPressIn={0}
                         >
                           <AppIcon name="X" size={15} color="#FFFFFF" />
                         </TouchableOpacity>
@@ -304,6 +310,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                           disabled={busy}
                           onPress={() => onAction('accept')}
                           style={styles.whitePillBtn}
+                          delayPressIn={0}
                         >
                           {busy ? (
                             <ActivityIndicator size="small" color="#0F172A" />
@@ -321,6 +328,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
                         disabled={busy}
                         onPress={() => onAction('unblock')}
                         style={styles.dangerPillBtn}
+                        delayPressIn={0}
                       >
                         <Text style={styles.dangerPillBtnText}>Unblock</Text>
                       </TouchableOpacity>
@@ -343,6 +351,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
               disabled={busy}
               activeOpacity={0.84}
               style={styles.whitePillBtn}
+              delayPressIn={0}
             >
               <Text style={styles.whitePillBtnText}>View Profile</Text>
               <AppIcon name="ArrowRight" size={14} color="#0F172A" strokeWidth={2.5} />
@@ -353,6 +362,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
               disabled={busy}
               activeOpacity={0.78}
               style={styles.subtleFooterAction}
+              delayPressIn={0}
             >
               <AppIcon name="Ban" size={13} color="rgba(255, 255, 255, 0.72)" />
               <Text style={styles.subtleFooterText}>Block user</Text>

@@ -190,6 +190,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             accessibilityLabel="Go Back"
             accessibilityRole="button"
+            delayPressIn={0}
           >
             <AppIcon name="ChevronLeft" size={26} color={c.textPrimary} strokeWidth={2.2} />
           </TouchableOpacity>
@@ -207,6 +208,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             activeOpacity={0.7}
             accessibilityLabel="Clear All Notifications"
             accessibilityRole="button"
+            delayPressIn={0}
           >
             <AppIcon
               name="Trash2"
@@ -283,6 +285,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               onOpenNotification?.(item);
                             }}
                             onLongPress={() => handleToggleDelete(item.id)}
+                            delayPressIn={0}
                           >
                             {/* Category Icon */}
                             <View
@@ -325,6 +328,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               onPress={() => handleDeleteSingle(item.id)}
                               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                               accessibilityLabel="Delete notification"
+                              delayPressIn={0}
                             >
                               <AppIcon
                                 name="Trash2"
@@ -359,8 +363,6 @@ const makeStyles = (c: Palette, isDark: boolean) =>
       justifyContent: 'space-between',
       paddingHorizontal: 16,
       paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: c.border,
       backgroundColor: c.background,
     },
     backBtn: {

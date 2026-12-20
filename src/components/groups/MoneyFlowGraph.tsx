@@ -299,6 +299,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                   ? c.midnightSubtle
                   : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <Text
                 style={{
@@ -339,6 +340,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                       : c.bluePale
                     : 'transparent',
                 }}
+                delayPressIn={0}
               >
                 <Text
                   style={{
@@ -379,6 +381,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                     ? c.midnightSubtle
                     : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <Text
                 style={{
@@ -404,6 +407,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                 borderRadius: 8,
                 backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="Minus" size={14} color={c.textPrimary} />
             </TouchableOpacity>
@@ -416,6 +420,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                 borderRadius: 8,
                 backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="Plus" size={14} color={c.textPrimary} />
             </TouchableOpacity>
@@ -428,6 +433,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                 borderRadius: 8,
                 backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="RotateCcw" size={14} color={c.textPrimary} />
             </TouchableOpacity>
@@ -552,6 +558,7 @@ export const MoneyFlowGraph: React.FC<MoneyFlowGraphProps> = ({
                     alignItems: 'center',
                     justifyContent: 'space-between',
                   }}
+                  delayPressIn={0}
                 >
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>

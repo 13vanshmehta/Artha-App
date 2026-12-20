@@ -175,6 +175,7 @@ export const ExplainPaymentModal: React.FC<{
                 onRecordPayment(edge);
               }}
               style={s.primaryBtn}
+              delayPressIn={0}
             >
               <AppIcon name="Check" size={18} color={c.onAccent} />
               <Text style={s.primaryBtnText}>Record Payment</Text>
@@ -338,6 +339,7 @@ export const SmartSettleSimulationModal: React.FC<{
               onPress={handleRunSimulation}
               disabled={running}
               style={s.primaryBtn}
+              delayPressIn={0}
             >
               <Text style={s.primaryBtnText}>{running ? 'Simulating...' : 'Run Simulation'}</Text>
             </TouchableOpacity>

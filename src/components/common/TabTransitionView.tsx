@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
 const isTestEnv = () =>
@@ -8,71 +8,43 @@ const isTestEnv = () =>
 interface TabTransitionViewProps {
   /** Incremented every time the user switches TO this tab. */
   visitCount: number;
-  /** Skeleton component rendered briefly while the tab refreshes on revisit. */
+  /** Skeleton component kept for compatibility; screens render their own skeletons when empty. */
   skeleton: React.ReactNode;
   backgroundColor: string;
+  /** When true, skips the initial overlay so the screen renders immediately without a double skeleton. */
+  skipInitialSkeleton?: boolean;
   children: React.ReactNode;
 }
 
 /**
- * Keeps the screen mounted (preserving state/scroll) while replaying a smooth
- * fade + upward slide and showing a brief skeleton shimmer on every tab visit.
+ * Keeps the screen mounted (preserving state/scroll) and runs a snappy
+ * GPU-only fade-in on tab revisits — never hiding already-loaded content
+ * behind a blocking skeleton overlay.
  */
 export const TabTransitionView: React.FC<TabTransitionViewProps> = ({
   visitCount,
-  skeleton,
-  backgroundColor,
   children,
 }) => {
-  // Start at 0 so the FIRST visit (visitCount=1) also plays the skeleton & entrance animation
-  const prevVisitRef = useRef(0);
-  const [showSkeleton, setShowSkeleton] = useState(
-    () => !isTestEnv() && visitCount > 0,
-  );
-  const contentAnim = useRef(new Animated.Value(isTestEnv() ? 1 : 0)).current;
-  const skeletonOpacity = useRef(
-    new Animated.Value(isTestEnv() ? 0 : visitCount > 0 ? 1 : 0),
-  ).current;
+  const prevVisitRef = useRef(visitCount);
+  const contentAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     if (isTestEnv()) return;
     if (visitCount <= 0 || visitCount === prevVisitRef.current) return;
     prevVisitRef.current = visitCount;
 
-    setShowSkeleton(true);
-    skeletonOpacity.setValue(1);
-    contentAnim.setValue(0);
-
-    let active = true;
-    const timer = setTimeout(() => {
-      if (!active) return;
-      Animated.parallel([
-        Animated.timing(skeletonOpacity, {
-          toValue: 0,
-          duration: 140,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(contentAnim, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
-        if (active) setShowSkeleton(false);
-      });
-    }, 140);
-
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [visitCount, contentAnim, skeletonOpacity]);
+    contentAnim.setValue(0.92);
+    Animated.timing(contentAnim, {
+      toValue: 1,
+      duration: 140,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [visitCount, contentAnim]);
 
   const scale = contentAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.965, 1],
+    inputRange: [0.92, 1],
+    outputRange: [0.992, 1],
   });
 
   return (
@@ -85,19 +57,6 @@ export const TabTransitionView: React.FC<TabTransitionViewProps> = ({
       >
         {children}
       </Animated.View>
-
-      {showSkeleton && (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            styles.skeletonOverlay,
-            { backgroundColor, opacity: skeletonOpacity },
-          ]}
-        >
-          {skeleton}
-        </Animated.View>
-      )}
     </View>
   );
 };

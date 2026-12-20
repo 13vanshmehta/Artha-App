@@ -12,6 +12,9 @@ interface SmartInsightsSectionProps {
   charts: AnalyticsChartsData | null;
   timeRange: 'week' | 'month' | 'year';
   daysInPeriod: number;
+  periodLabel?: string;
+  accountCount?: number;
+  totalInAccounts?: number;
   isDark: boolean;
 }
 
@@ -54,6 +57,9 @@ export const SmartInsightsSection: React.FC<SmartInsightsSectionProps> = ({
   charts,
   timeRange,
   daysInPeriod,
+  periodLabel,
+  accountCount = 0,
+  totalInAccounts = 0,
   isDark,
 }) => {
   const report = useMemo(
@@ -91,7 +97,9 @@ export const SmartInsightsSection: React.FC<SmartInsightsSectionProps> = ({
       {/* Header + Financial Health Score Pill */}
       <View style={styles.headerRow}>
         <View>
-          <Text style={styles.eyebrow}>DATA INSIGHTS</Text>
+          <Text style={styles.eyebrow}>
+            DATA INSIGHTS{periodLabel ? ` · ${periodLabel.toUpperCase()}` : ''}
+          </Text>
           <Text style={styles.title}>Smart Analysis</Text>
         </View>
         {report.hasData ? (
@@ -200,6 +208,50 @@ export const SmartInsightsSection: React.FC<SmartInsightsSectionProps> = ({
             </View>
           );
         })}
+        {summary && (summary.income > 0 || accountCount > 0) ? (
+          <View
+            style={[
+              styles.signalCard,
+              {
+                backgroundColor: isDark ? '#000000' : '#FFFFFF',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+              },
+            ]}
+          >
+            <AppIcon
+              name="Wallet"
+              size={16}
+              color={isDark ? '#F58A07' : '#084887'}
+            />
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={styles.signalHeader}>
+                <Text
+                  style={[
+                    styles.signalTitle,
+                    { color: isDark ? '#FFFFFF' : '#0F172A' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {summary.income > 0
+                    ? `Income ₹${Math.round(summary.income).toLocaleString('en-IN')} · Net ${summary.netFlow >= 0 ? '+' : ''}₹${Math.round(summary.netFlow).toLocaleString('en-IN')}`
+                    : `₹${Math.round(totalInAccounts).toLocaleString('en-IN')} across ${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`}
+                </Text>
+              </View>
+              <Text
+                style={[
+                  styles.signalDetail,
+                  { color: isDark ? 'rgba(255, 255, 255, 0.68)' : '#475569' },
+                ]}
+              >
+                {summary.income > 0 && accountCount > 0
+                  ? `Spent ${Math.min(999, Math.round(((summary.netSpending ?? 0) / Math.max(1, summary.income)) * 100))}% of income · ₹${Math.round(totalInAccounts).toLocaleString('en-IN')} held across ${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}.`
+                  : summary.income > 0
+                    ? `Spent ${Math.min(999, Math.round(((summary.netSpending ?? 0) / Math.max(1, summary.income)) * 100))}% of your period income.`
+                    : 'Active balance across your connected accounts.'}
+              </Text>
+            </View>
+          </View>
+        ) : null}
       </View>
     </View>
   );

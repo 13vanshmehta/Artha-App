@@ -34,6 +34,7 @@ const AppHeaderComponent: React.FC<AppHeaderProps> = ({
         style={styles.brandRow}
         activeOpacity={0.75}
         onPress={onLogoPress}
+        delayPressIn={0}
       >
         <View style={styles.logoWrapper}>
           <Logo size={40} variant={isDark ? 'white' : 'navy'} />
@@ -55,6 +56,7 @@ const AppHeaderComponent: React.FC<AppHeaderProps> = ({
           activeOpacity={0.75}
           onPress={onNotificationPress}
           accessibilityLabel="Notifications"
+          delayPressIn={0}
         >
           <Icon name="bell" size={19} color={c.textPrimary} />
         </TouchableOpacity>
@@ -64,6 +66,7 @@ const AppHeaderComponent: React.FC<AppHeaderProps> = ({
           activeOpacity={0.75}
           onPress={onMenuPress}
           accessibilityLabel="Menu"
+          delayPressIn={0}
         >
           <Icon name="menu" size={19} color={c.textPrimary} />
         </TouchableOpacity>

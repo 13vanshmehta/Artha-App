@@ -103,6 +103,7 @@ export const AuthFormInput: React.FC<AuthFormInputProps> = ({
               showPassword ? 'Hide password' : 'Show password'
             }
             testID={passwordToggleTestID}
+            delayPressIn={0}
           >
             <Icon
               name={showPassword ? 'eyeOff' : 'eye'}

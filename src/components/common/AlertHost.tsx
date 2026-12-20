@@ -183,6 +183,7 @@ export const AlertHost: React.FC = () => {
                 onPress={handleCancel}
                 disabled={loading}
                 testID="in-app-alert-cancel-btn"
+                delayPressIn={0}
               >
                 <Text style={styles.cancelBtnText}>{current.cancelText}</Text>
               </TouchableOpacity>
@@ -195,6 +196,7 @@ export const AlertHost: React.FC = () => {
               onPress={handleConfirm}
               disabled={loading}
               testID="in-app-alert-confirm-btn"
+              delayPressIn={0}
             >
               {loading ? (
                 <ActivityIndicator

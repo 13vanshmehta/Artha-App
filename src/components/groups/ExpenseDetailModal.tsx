@@ -161,6 +161,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                   }}
                   accessibilityLabel="Duplicate expense"
                   style={{ padding: 8 }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Copy" size={18} color={c.textPrimary} />
                 </TouchableOpacity>
@@ -171,6 +172,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                   }}
                   accessibilityLabel="Edit expense"
                   style={{ padding: 8 }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Pencil" size={18} color={c.textPrimary} />
                 </TouchableOpacity>
@@ -179,6 +181,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                   disabled={busyAction}
                   accessibilityLabel="Delete expense"
                   style={{ padding: 8 }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Trash2" size={18} color={c.negative} />
                 </TouchableOpacity>
@@ -269,6 +272,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                               borderRadius: 8,
                               backgroundColor: isDark ? c.midnightSubtle : c.bluePale,
                             }}
+                            delayPressIn={0}
                           >
                             <Text style={{ fontSize: 11, fontWeight: '700', color: c.accent }}>
                               Remind
@@ -295,6 +299,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                     <TouchableOpacity
                       onPress={() => Linking.openURL(expense.receiptUrl!).catch(() => {})}
                       style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                      delayPressIn={0}
                     >
                       <AppIcon name="Receipt" size={15} color={c.accent} />
                       <Text style={{ fontSize: 13, fontWeight: '600', color: c.accent }}>
@@ -330,7 +335,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                           {cm.authorDisplayName}
                         </Text>
                         {cm.authorUserId === user?.id ? (
-                          <TouchableOpacity onPress={() => handleDeleteComment(cm.id)}>
+                          <TouchableOpacity onPress={() => handleDeleteComment(cm.id)} delayPressIn={0}>
                             <Text style={{ fontSize: 11, color: c.negative }}>Delete</Text>
                           </TouchableOpacity>
                         ) : null}
@@ -356,6 +361,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                       { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 },
                       (!commentBody.trim() || sendingComment) && { opacity: 0.5 },
                     ]}
+                    delayPressIn={0}
                   >
                     <AppIcon name="Send" size={16} color={c.onAccent} />
                   </TouchableOpacity>

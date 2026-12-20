@@ -74,7 +74,7 @@ export const GroupsActivityModal: React.FC<{
           onBack={onClose}
           rightElement={
             (data?.unreadCount ?? 0) > 0 ? (
-              <TouchableOpacity onPress={handleMarkAllRead} style={{ padding: 8 }}>
+              <TouchableOpacity onPress={handleMarkAllRead} style={{ padding: 8 }} delayPressIn={0}>
                 <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>
                   Mark all read
                 </Text>
@@ -114,6 +114,7 @@ export const GroupsActivityModal: React.FC<{
                       borderColor: item.isRead ? c.border : c.accent,
                     },
                   ]}
+                  delayPressIn={0}
                 >
                   <View
                     style={{
@@ -206,6 +207,7 @@ export const GroupInsightsModal: React.FC<{
                   backgroundColor:
                     period === key ? c.accent : isDark ? c.midnightCard : c.backgroundSecondary,
                 }}
+                delayPressIn={0}
               >
                 <Text
                   style={{

@@ -171,17 +171,19 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
       openProgress.setValue(0);
       sheetTranslateY.setValue(screenHeight);
       const raf = requestAnimationFrame(() => {
+        openProgress.stopAnimation();
+        sheetTranslateY.stopAnimation();
         Animated.parallel([
           Animated.timing(openProgress, {
             toValue: 1,
-            duration: 200,
+            duration: 160,
             useNativeDriver: true,
           }),
           Animated.spring(sheetTranslateY, {
             toValue: 0,
-            damping: 22,
-            stiffness: 260,
-            mass: 0.75,
+            damping: 24,
+            stiffness: 300,
+            mass: 0.68,
             useNativeDriver: true,
           }),
         ]).start();
@@ -248,6 +250,12 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
       </Animated.View>
     </View>
   );
+
+  // Never mount modal children, effects, or ToastHost while fully closed.
+  // Keeps mounted during the exit spring animation (`internalVisible === true`).
+  if (!visible && !internalVisible) {
+    return null;
+  }
 
   return (
     <Modal

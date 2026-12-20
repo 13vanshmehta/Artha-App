@@ -106,6 +106,7 @@ export const LongPressOptionMenu: React.FC<LongPressOptionMenuProps> = ({
                 borderRadius: 12,
                 backgroundColor: rowBg,
               }}
+              delayPressIn={0}
             >
               <AppIcon name={item.icon} size={18} color={rowColor} />
               <Text

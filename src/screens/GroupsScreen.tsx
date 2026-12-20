@@ -12,6 +12,7 @@ import {
   Image,
   Platform,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AppIcon } from '../components/icons/AppIcon';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -34,10 +35,10 @@ import {
   useOverallBalances,
   usePeopleBalances,
 } from '../hooks/useGroupsQueries';
+import { GroupsTabSkeleton } from '../components/common/Skeleton';
 import {
   Avatar,
   BalanceSummaryText,
-  GroupCategoryBadge,
   GROUP_CATEGORY_META,
   GroupsEmptyState,
   GroupsErrorState,
@@ -69,7 +70,7 @@ import {
   SettleUpPrefill,
 } from '../components/groups/BalancesAndSettleModals';
 import { FriendDetailModal } from '../components/groups/FriendDetailModal';
-import { PeopleBalancesSection } from '../components/groups/PeopleBalances';
+import { buildPersonRows, PeopleBalancesSection } from '../components/groups/PeopleBalances';
 import {
   GroupInsightsModal,
   GroupsActivityModal,
@@ -83,11 +84,19 @@ import { describeApiError } from '../utils/apiErrors';
 
 export interface GroupsDeepLinkRequest {
   key: number;
-  kind: 'group' | 'userProfile' | 'groupInvite' | 'sharedExpense' | 'invitations' | 'friendRequests';
+  kind:
+    | 'group'
+    | 'userProfile'
+    | 'friendId'
+    | 'groupInvite'
+    | 'sharedExpense'
+    | 'invitations'
+    | 'friendRequests';
   id: string;
 }
 
 interface GroupsScreenProps {
+  onRefresh?: () => Promise<void> | void;
   onScrollingChange?: (isScrolling: boolean) => void;
   onHorizontalScrollLock?: (locked: boolean) => void;
   deepLinkRequest?: GroupsDeepLinkRequest | null;
@@ -97,109 +106,134 @@ interface GroupCardItemProps {
   grp: GroupSummaryView;
   c: Palette;
   isDark: boolean;
-  cardStyle: any;
+  isFirst: boolean;
   onPress: (groupId: string) => void;
   onLongPress: (grp: GroupSummaryView) => void;
 }
 
 const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
-  ({ grp, c, isDark, cardStyle, onPress, onLongPress }) => (
-    <TouchableOpacity
-      onPressIn={() => prefetchGroupDetail(grp.id)}
-      onPress={() => onPress(grp.id)}
-      onLongPress={() => onLongPress(grp)}
-      delayLongPress={320}
-      activeOpacity={0.88}
-      style={cardStyle}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-        {grp.imageUrl ? (
-          <Image
-            source={{ uri: grp.imageUrl }}
-            style={{ width: 42, height: 42, borderRadius: 12 }}
-            resizeMode="cover"
-          />
-        ) : (
-          <View
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 12,
-              backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-              borderWidth: 1,
-              borderColor: c.border,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <AppIcon
-              name={GROUP_CATEGORY_META[grp.category]?.icon ?? 'Users'}
-              size={18}
-              color={c.accent}
+  ({ grp, c, isDark, isFirst, onPress, onLongPress }) => {
+    const catMeta = GROUP_CATEGORY_META[grp.category] ?? GROUP_CATEGORY_META.OTHER;
+    return (
+      <TouchableOpacity
+        onPressIn={() => prefetchGroupDetail(grp.id)}
+        onPress={() => onPress(grp.id)}
+        onLongPress={() => onLongPress(grp)}
+        delayLongPress={320}
+        delayPressIn={0}
+        activeOpacity={0.78}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingVertical: 14,
+          gap: 11,
+          ...(isFirst
+            ? {}
+            : {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)',
+              }),
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+          {grp.imageUrl ? (
+            <Image
+              source={{ uri: grp.imageUrl }}
+              style={{ width: 42, height: 42, borderRadius: 13 }}
+              resizeMode="cover"
             />
-          </View>
-        )}
-        <View style={{ flex: 1, gap: 6 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          ) : (
+            <View
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 13,
+                backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <AppIcon
+                name={catMeta.icon}
+                size={19}
+                color={isDark ? '#FF9D43' : '#084887'}
+              />
+            </View>
+          )}
+          <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
             <Text
-              style={{ fontSize: 16, fontWeight: '700', color: c.textPrimary, flexShrink: 1 }}
+              style={{
+                fontSize: 15.5,
+                fontWeight: '700',
+                color: isDark ? '#F8F8FA' : '#031D44',
+                letterSpacing: -0.25,
+              }}
               numberOfLines={1}
             >
               {grp.name}
             </Text>
-            <GroupCategoryBadge category={grp.category} />
-          </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={{ flexDirection: 'row' }}>
-              {grp.membersPreview.slice(0, 4).map((m, idx) => (
-                <View
-                  key={m.id}
-                  style={{
-                    marginLeft: idx === 0 ? 0 : -8,
-                    borderRadius: 14,
-                    borderWidth: 2,
-                    borderColor: isDark ? c.midnightCard : c.surface,
-                  }}
-                >
-                  <Avatar
-                    name={m.displayName}
-                    avatarUrl={m.avatarUrl}
-                    isGuest={m.isGuest}
-                    size={22}
-                  />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              {grp.membersPreview.length > 0 ? (
+                <View style={{ flexDirection: 'row' }}>
+                  {grp.membersPreview.slice(0, 3).map((m, idx) => (
+                    <View
+                      key={m.id}
+                      style={{
+                        marginLeft: idx === 0 ? 0 : -7,
+                        borderRadius: 12,
+                        borderWidth: 1.5,
+                        borderColor: isDark ? '#141416' : '#FFFFFF',
+                      }}
+                    >
+                      <Avatar
+                        name={m.displayName}
+                        avatarUrl={m.avatarUrl}
+                        isGuest={m.isGuest}
+                        size={19}
+                      />
+                    </View>
+                  ))}
                 </View>
-              ))}
+              ) : null}
+              <Text
+                style={{ fontSize: 12, color: isDark ? '#8F8F9A' : '#64748B' }}
+                numberOfLines={1}
+              >
+                {catMeta.label} · {grp.memberCount}{' '}
+                {grp.memberCount === 1 ? 'member' : 'members'}
+              </Text>
             </View>
-            <Text style={{ fontSize: 12, color: c.textMuted }}>
-              {grp.memberCount} {grp.memberCount === 1 ? 'member' : 'members'}
-            </Text>
           </View>
         </View>
-      </View>
 
-      <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        <BalanceSummaryText
-          amountMinor={grp.myNetBalanceMinor}
-          currency={grp.currency}
-          direction={grp.balanceDirection}
-        />
-        {grp.hasOtherCurrencyBalances ? (
-          <Text style={{ fontSize: 11, color: c.textMuted }}>
-            +{' '}
-            {(grp.balancesByCurrency ?? [])
-              .filter((b) => b.currency !== grp.currency && b.netMinor !== '0')
-              .map((b) => b.currency)
-              .join(', ')}{' '}
-            balance
-          </Text>
-        ) : null}
-      </View>
-    </TouchableOpacity>
-  ),
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ alignItems: 'flex-end', gap: 2 }}>
+            <BalanceSummaryText
+              amountMinor={grp.myNetBalanceMinor}
+              currency={grp.currency}
+              direction={grp.balanceDirection}
+            />
+            {grp.hasOtherCurrencyBalances ? (
+              <Text style={{ fontSize: 10.5, color: isDark ? '#8F8F9A' : '#64748B' }}>
+                +{' '}
+                {(grp.balancesByCurrency ?? [])
+                  .filter((b) => b.currency !== grp.currency && b.netMinor !== '0')
+                  .map((b) => b.currency)
+                  .join(', ')}
+              </Text>
+            ) : null}
+          </View>
+          <AppIcon name="ChevronRight" size={15} color={isDark ? '#71717A' : '#94A3B8'} />
+        </View>
+      </TouchableOpacity>
+    );
+  },
 );
 
 export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
+  onRefresh,
   onScrollingChange,
   onHorizontalScrollLock,
   deepLinkRequest,
@@ -330,6 +364,8 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
       setSelectedGroupId(deepLinkRequest.id);
     } else if (deepLinkRequest.kind === 'sharedExpense') {
       setDetailExpenseId(deepLinkRequest.id);
+    } else if (deepLinkRequest.kind === 'friendId') {
+      setFriendDetailUserId(deepLinkRequest.id);
     } else if (deepLinkRequest.kind === 'userProfile') {
       socialApi
         .getUserByUsername(deepLinkRequest.id)
@@ -409,16 +445,21 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     showBottomNav();
-    await Promise.all([
-      refetchGroups(),
-      refetchOverall(),
-      refetchPeople(),
-      refetchRequests(),
-      refetchInvites(),
-    ]);
-    setRefreshing(false);
+    try {
+      await Promise.allSettled([
+        Promise.resolve(onRefresh?.()),
+        refetchGroups(),
+        refetchOverall(),
+        refetchPeople(),
+        refetchRequests(),
+        refetchInvites(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
   }, [
     showBottomNav,
+    onRefresh,
     refetchGroups,
     refetchOverall,
     refetchPeople,
@@ -455,6 +496,30 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
       : (overall?.byCurrency ?? []);
   const pendingRequestsCount = requestsData?.incoming?.length ?? 0;
   const pendingInvitesCount = invitesData?.incoming?.length ?? 0;
+  const peopleRowsCount = useMemo(
+    () => (peopleData ? buildPersonRows(peopleData.people ?? []).length : undefined),
+    [peopleData],
+  );
+  const primarySummary = useMemo(() => {
+    if (currencySummaries.length === 0) return null;
+    return currencySummaries.find((x) => x.currency === 'INR') ?? currencySummaries[0];
+  }, [currencySummaries]);
+  const showHeroFooterProp =
+    currencySummaries.length > 0 ? true : overallData || peopleData ? false : undefined;
+  const showSplitBarProp = useMemo(() => {
+    if (primarySummary) {
+      try {
+        return (
+          BigInt(primarySummary.youAreOwedMinor || '0') > 0n &&
+          BigInt(primarySummary.youOweMinor || '0') > 0n
+        );
+      } catch {
+        return false;
+      }
+    }
+    return overallData || peopleData ? false : undefined;
+  }, [primarySummary, overallData, peopleData]);
+  const showFullSkeleton = refreshing || (groupsLoading && !groupsData && !groupsError);
 
   const handleSelectGroup = useCallback((groupId: string) => {
     setSelectedGroupId(groupId);
@@ -501,12 +566,24 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            colors={[isDark ? '#FFFFFF' : '#C026D3', c.accent]}
-            tintColor={isDark ? '#FFFFFF' : '#C026D3'}
-            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
+            colors={[isDark ? '#FF9D43' : '#084887', isDark ? '#6BDFB9' : '#059669']}
+            tintColor={isDark ? '#FF9D43' : '#084887'}
+            progressBackgroundColor={isDark ? '#141416' : '#FFFFFF'}
           />
         }
       >
+        {showFullSkeleton ? (
+          <GroupsTabSkeleton
+            embedded
+            groupCount={groupsData ? groups.length : undefined}
+            peopleCount={peopleRowsCount}
+            showInvitesBanner={invitesData ? pendingInvitesCount > 0 : undefined}
+            showSplitBar={showSplitBarProp}
+            showHeroFooter={showHeroFooterProp}
+            showFriendsBadge={requestsData ? pendingRequestsCount > 0 : undefined}
+          />
+        ) : (
+        <>
         {/* 1. Header */}
         <View style={styles.header}>
           <View>
@@ -515,52 +592,67 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           </View>
           <TouchableOpacity
             style={styles.newGroupBtn}
-            activeOpacity={0.85}
+            delayPressIn={0}
+            activeOpacity={0.78}
             onPress={() => setCreateGroupOpen(true)}
           >
-            <AppIcon name="Plus" size={16} color={isDark ? '#E879F9' : '#86198F'} />
+            <AppIcon
+              name="Plus"
+              size={15}
+              color={isDark ? '#F9AB55' : c.navyPrimary}
+              strokeWidth={2.5}
+            />
             <Text style={styles.newGroupBtnText}>New Group</Text>
           </TouchableOpacity>
         </View>
 
-        {/* 2. Overall Balance Hero Card */}
+        {/* 2. Overall Balance Hero Card (matches Insights warm obsidian / luminous white design) */}
         <TouchableOpacity
           activeOpacity={0.9}
+          delayPressIn={0}
           onPress={() => setOverallBalancesOpen(true)}
           style={styles.heroCard}
         >
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={styles.heroLabel}>Overall Balance</Text>
-            <TouchableOpacity
-              onPress={() => setOverallBalancesOpen(true)}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel="View all balances"
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 3,
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
-                borderWidth: 1,
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
-                paddingHorizontal: 11,
-                paddingVertical: 5,
-                borderRadius: 999,
-              }}
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
+          >
+            <Svg
+              style={StyleSheet.absoluteFill}
+              width="100%"
+              height="100%"
+              preserveAspectRatio="none"
+              viewBox="0 0 100 100"
             >
-              <Text style={{ fontSize: 12, fontWeight: '600', color: isDark ? '#FFFFFF' : '#0F172A' }}>
-                View all
-              </Text>
+              <Defs>
+                <LinearGradient id="groupsHeroGrad" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
+                  <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
+                </LinearGradient>
+                <RadialGradient id="groupsHeroGlow" cx="98" cy="0" r="80" fx="98" fy="0" gradientUnits="userSpaceOnUse">
+                  <Stop offset="0" stopColor={isDark ? '#4A2C19' : '#FFEAD1'} stopOpacity={isDark ? '0.62' : '0.78'} />
+                  <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
+                </RadialGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100" height="100" fill="url(#groupsHeroGrad)" />
+              <Rect x="0" y="0" width="100" height="100" fill="url(#groupsHeroGlow)" />
+            </Svg>
+          </View>
+
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={styles.heroLabel}>Overall balance</Text>
+            <View style={styles.viewAllPill}>
+              <Text style={styles.viewAllPillText}>View all</Text>
               <AppIcon
                 name="ChevronRight"
                 size={13}
-                color={isDark ? 'rgba(255, 255, 255, 0.8)' : '#475569'}
+                color={isDark ? '#B9B9C1' : '#475569'}
               />
-            </TouchableOpacity>
+            </View>
           </View>
 
           {currencySummaries.length === 0 ? (
-            <View style={{ marginTop: 8 }}>
+            <View style={{ marginTop: 10, gap: 4 }}>
               <Text style={styles.heroAmount}>{formatPaise('0', { currencySymbol: '₹' })}</Text>
               <Text style={styles.heroSubtext}>You are all settled up across groups & friends</Text>
             </View>
@@ -574,125 +666,195 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               const sym = getCurrencySymbol(cur.currency);
               const isZero = cur.netMinor === '0';
               const isNegative = cur.netMinor.startsWith('-');
+              const formattedFull = formatPaise(cur.netMinor.replace(/^-/, ''), {
+                currencySymbol: sym,
+              });
+              const dotIdx = formattedFull.lastIndexOf('.');
+              const wholePart = dotIdx >= 0 ? formattedFull.slice(0, dotIdx) : formattedFull;
+              const fracPart = dotIdx >= 0 ? formattedFull.slice(dotIdx) : '';
+              const owedBig = BigInt(cur.youAreOwedMinor || '0');
+              const oweBig = BigInt(cur.youOweMinor || '0');
+              const bothActive = owedBig > 0n && oweBig > 0n;
               const statusLabel = isZero
                 ? 'All settled up'
                 : isNegative
-                  ? 'Overall, you need to pay'
-                  : "Overall, you'll get back";
+                  ? 'You need to pay'
+                  : "You'll get back";
+              const green = isDark ? '#6BDFB9' : '#059669';
+              const rose = isDark ? '#FB7185' : '#E11D48';
               return (
-                <View style={{ gap: 12, marginTop: 10 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <Text style={styles.heroAmount}>
-                      {formatPaise(cur.netMinor.replace(/^-/, ''), { currencySymbol: sym })}
+                <View style={{ gap: 12, marginTop: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
+                    <Text
+                      style={[
+                        styles.heroAmount,
+                        !isZero && { color: isNegative ? rose : green },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {wholePart}
+                      {fracPart ? (
+                        <Text
+                          style={[
+                            styles.heroFraction,
+                            !isZero && { color: isNegative ? rose : green },
+                          ]}
+                        >
+                          {fracPart}
+                        </Text>
+                      ) : null}
                     </Text>
                     <View
                       style={{
                         paddingHorizontal: 10,
-                        paddingVertical: 4,
+                        paddingVertical: 5,
                         borderRadius: 999,
+                        marginBottom: 4,
                         backgroundColor: isZero
                           ? isDark
-                            ? 'rgba(255, 255, 255, 0.08)'
-                            : '#E2E8F0'
+                            ? 'rgba(255,255,255,0.08)'
+                            : '#EDF2F7'
                           : isNegative
                             ? isDark
-                              ? 'rgba(244, 63, 94, 0.16)'
+                              ? 'rgba(251,113,133,0.16)'
                               : '#FEE2E2'
                             : isDark
-                              ? 'rgba(34, 197, 94, 0.16)'
+                              ? 'rgba(107,223,185,0.15)'
                               : '#DCFCE7',
                       }}
                     >
                       <Text
                         style={{
-                          fontSize: 11.5,
+                          fontSize: 12,
                           fontWeight: '700',
                           color: isZero
                             ? isDark
-                              ? 'rgba(255, 255, 255, 0.7)'
+                              ? '#B9B9C1'
                               : '#475569'
                             : isNegative
-                              ? isDark
-                                ? '#FB7185'
-                                : '#BE123C'
-                              : isDark
-                                ? '#4ADE80'
-                                : '#15803D',
+                              ? rose
+                              : green,
                         }}
                       >
                         {statusLabel}
                       </Text>
                     </View>
                   </View>
-                  <View style={{ flexDirection: 'row', gap: 10 }}>
+
+                  {bothActive ? (
                     <View
                       style={{
-                        flex: 1,
-                        backgroundColor: isDark ? '#000000' : '#E8F7F0',
-                        borderWidth: 1,
-                        borderColor: isDark ? 'rgba(52, 211, 153, 0.25)' : '#C8EBDC',
-                        borderRadius: 16,
-                        paddingHorizontal: 13,
-                        paddingVertical: 10,
-                        gap: 2,
+                        flexDirection: 'row',
+                        height: 6,
+                        borderRadius: 4,
+                        gap: 3,
+                        overflow: 'hidden',
                       }}
                     >
-                      <Text
+                      <View
                         style={{
-                          fontSize: 11,
-                          fontWeight: '600',
-                          color: isDark ? 'rgba(167, 243, 208, 0.75)' : '#065F46',
+                          flex: Math.max(1, Number((owedBig * 1000n) / (owedBig + oweBig))),
+                          backgroundColor: green,
+                          borderRadius: 2,
                         }}
-                      >
-                        You'll get back
-                      </Text>
-                      <Text
+                      />
+                      <View
                         style={{
-                          fontSize: 16,
-                          fontWeight: '800',
-                          color: isDark ? '#4ADE80' : '#059669',
+                          flex: Math.max(1, Number((oweBig * 1000n) / (owedBig + oweBig))),
+                          backgroundColor: rose,
+                          borderRadius: 2,
                         }}
-                      >
-                        {formatPaise(cur.youAreOwedMinor, { currencySymbol: sym })}
-                      </Text>
+                      />
                     </View>
+                  ) : null}
+
+                  {/* Clean hairline-divided pair matching Insights hero footer */}
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)',
+                      paddingTop: 13,
+                    }}
+                  >
+                    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 8 }}>
+                      <View
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 17,
+                          backgroundColor: isDark ? 'rgba(107,223,185,0.14)' : 'rgba(5,150,105,0.11)',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <AppIcon name="ArrowDownLeft" size={16} color={green} strokeWidth={2.2} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 11.5, color: isDark ? '#B9B9C1' : '#64748B' }}>
+                          You'll get back
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 16.5,
+                            fontWeight: '700',
+                            color: owedBig > 0n ? green : isDark ? '#F8F8FA' : '#031D44',
+                            fontVariant: ['tabular-nums'],
+                          }}
+                          numberOfLines={1}
+                        >
+                          {formatPaise(cur.youAreOwedMinor, { currencySymbol: sym })}
+                        </Text>
+                      </View>
+                    </View>
+
                     <View
                       style={{
                         flex: 1,
-                        backgroundColor: isDark ? '#000000' : '#FEF2F2',
-                        borderWidth: 1,
-                        borderColor: isDark ? 'rgba(251, 113, 133, 0.25)' : '#FECACA',
-                        borderRadius: 16,
-                        paddingHorizontal: 13,
-                        paddingVertical: 10,
-                        gap: 2,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        paddingLeft: 14,
+                        borderLeftWidth: StyleSheet.hairlineWidth,
+                        borderLeftColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)',
                       }}
                     >
-                      <Text
+                      <View
                         style={{
-                          fontSize: 11,
-                          fontWeight: '600',
-                          color: isDark ? 'rgba(253, 164, 175, 0.75)' : '#9F1239',
+                          width: 34,
+                          height: 34,
+                          borderRadius: 17,
+                          backgroundColor: isDark ? 'rgba(251,113,133,0.14)' : 'rgba(225,29,72,0.10)',
+                          alignItems: 'center',
+                          justifyContent: 'center',
                         }}
                       >
-                        You need to pay
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 16,
-                          fontWeight: '800',
-                          color: isDark ? '#FB7185' : '#E11D48',
-                        }}
-                      >
-                        {formatPaise(cur.youOweMinor, { currencySymbol: sym })}
-                      </Text>
+                        <AppIcon name="ArrowUpRight" size={16} color={rose} strokeWidth={2.2} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 11.5, color: isDark ? '#B9B9C1' : '#64748B' }}>
+                          You need to pay
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 16.5,
+                            fontWeight: '700',
+                            color: oweBig > 0n ? rose : isDark ? '#F8F8FA' : '#031D44',
+                            fontVariant: ['tabular-nums'],
+                          }}
+                          numberOfLines={1}
+                        >
+                          {formatPaise(cur.youOweMinor, { currencySymbol: sym })}
+                        </Text>
+                      </View>
                     </View>
                   </View>
+
                   {otherCurrenciesCount > 0 ? (
                     <Text
                       style={{
-                        fontSize: 11,
-                        color: isDark ? 'rgba(255, 255, 255, 0.55)' : '#64748B',
+                        fontSize: 11.5,
+                        color: isDark ? '#8F8F9A' : '#64748B',
                       }}
                     >
                       +{otherCurrenciesCount} other {otherCurrenciesCount === 1 ? 'currency' : 'currencies'} in View all
@@ -704,81 +866,106 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           )}
         </TouchableOpacity>
 
-        {/* 3. Quick Actions Row */}
-        <ScrollView
-          horizontal
-          nestedScrollEnabled={true}
-          directionalLockEnabled={true}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
-          onTouchStart={() => onHorizontalScrollLock?.(true)}
-          onTouchEnd={() => onHorizontalScrollLock?.(false)}
-          onTouchCancel={() => onHorizontalScrollLock?.(false)}
-          onScrollBeginDrag={() => onHorizontalScrollLock?.(true)}
-          onScrollEndDrag={() => onHorizontalScrollLock?.(false)}
-          onMomentumScrollEnd={() => onHorizontalScrollLock?.(false)}
-        >
+        {/* 3. Compact Full-Pill Quick Actions Row */}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
           {[
             {
+              key: 'friends',
               label: 'Friends',
               icon: 'Users' as const,
               badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
+              iconBg: isDark ? 'rgba(184,185,252,0.16)' : 'rgba(67,56,202,0.10)',
+              iconColor: isDark ? '#B8B9FC' : '#4338CA',
+              borderColor:
+                pendingRequestsCount > 0
+                  ? isDark
+                    ? 'rgba(255,157,67,0.52)'
+                    : '#F59E0B'
+                  : undefined,
               onPress: () => setFriendsOpen(true),
             },
             {
-              label: 'Split Expense',
+              key: 'split',
+              label: 'Split',
               icon: 'Plus' as const,
+              iconBg: isDark ? 'rgba(255,157,67,0.16)' : 'rgba(8,72,135,0.10)',
+              iconColor: isDark ? '#FF9D43' : '#084887',
               onPress: () => openAddExpense(),
             },
             {
+              key: 'archived',
               label: 'Archived',
               icon: 'Archive' as const,
+              iconBg: isDark ? 'rgba(255,255,255,0.09)' : '#EEF2F7',
+              iconColor: isDark ? '#B9B9C1' : '#475569',
               onPress: () => setArchivedOpen(true),
             },
           ].map((act) => (
             <TouchableOpacity
-              key={act.label}
+              key={act.key}
+              testID={`groups-action-${act.key}`}
+              delayPressIn={0}
               onPress={act.onPress}
-              activeOpacity={0.85}
-              style={styles.quickActionChip}
+              activeOpacity={0.8}
+              style={[
+                styles.quickActionPill,
+                act.borderColor ? { borderColor: act.borderColor } : null,
+              ]}
             >
-              <AppIcon name={act.icon} size={15} color={c.accent} />
-              <Text style={styles.quickActionText}>{act.label}</Text>
+              <View
+                style={[
+                  styles.quickActionIconCircle,
+                  { backgroundColor: act.iconBg },
+                ]}
+              >
+                <AppIcon
+                  name={act.icon}
+                  size={14}
+                  color={act.iconColor}
+                  strokeWidth={2.1}
+                />
+              </View>
+              <Text style={styles.quickActionText} numberOfLines={1}>
+                {act.label}
+              </Text>
               {act.badge ? (
-                <View
-                  style={{
-                    minWidth: 19,
-                    height: 19,
-                    borderRadius: 9.5,
-                    backgroundColor: '#EF4444',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    paddingHorizontal: 5,
-                  }}
-                >
-                  <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' }}>
+                <View style={styles.quickActionBadge}>
+                  <Text style={styles.quickActionBadgeText}>
                     {act.badge > 99 ? '99+' : act.badge}
                   </Text>
                 </View>
               ) : null}
             </TouchableOpacity>
           ))}
-        </ScrollView>
+        </View>
 
         {/* 4. Pending Group Invitations Banner */}
         {pendingInvitesCount > 0 ? (
           <TouchableOpacity
+            delayPressIn={0}
+            activeOpacity={0.8}
             onPress={() => setInvitationsOpen(true)}
             style={styles.bannerCard}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <AppIcon name="Mail" size={18} color={c.accent} />
-              <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 11,
+                  backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(245,138,7,0.12)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <AppIcon name="Mail" size={17} color={isDark ? '#FF9D43' : '#D97706'} />
+              </View>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#F8F8FA' : '#031D44' }}>
                 {pendingInvitesCount} pending group{' '}
                 {pendingInvitesCount === 1 ? 'invitation' : 'invitations'}
               </Text>
             </View>
-            <AppIcon name="ChevronRight" size={18} color={c.textMuted} />
+            <AppIcon name="ChevronRight" size={17} color={isDark ? '#8F8F9A' : '#64748B'} />
           </TouchableOpacity>
         ) : null}
 
@@ -788,11 +975,13 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onHorizontalScrollLock={onHorizontalScrollLock}
         />
 
-        {/* 6. Active Groups List */}
+        {/* 6. Active Groups List (single cohesive grouped card matching Insights) */}
         <View style={{ gap: 10 }}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Your Groups</Text>
-            <Text style={{ fontSize: 12, color: c.textMuted }}>{groups.length} active</Text>
+            <Text style={{ fontSize: 12.5, color: isDark ? '#8F8F9A' : '#64748B', fontWeight: '600' }}>
+              {groups.length} active
+            </Text>
           </View>
 
           {groupsLoading && groups.length === 0 ? (
@@ -811,19 +1000,23 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               onAction={() => setCreateGroupOpen(true)}
             />
           ) : (
-            groups.map((grp) => (
-              <GroupCardItem
-                key={grp.id}
-                grp={grp}
-                c={c}
-                isDark={isDark}
-                cardStyle={styles.groupCard}
-                onPress={handleSelectGroup}
-                onLongPress={handleLongPressGroup}
-              />
-            ))
+            <View style={styles.groupsListCard}>
+              {groups.map((grp, idx) => (
+                <GroupCardItem
+                  key={grp.id}
+                  grp={grp}
+                  c={c}
+                  isDark={isDark}
+                  isFirst={idx === 0}
+                  onPress={handleSelectGroup}
+                  onLongPress={handleLongPressGroup}
+                />
+              ))}
+            </View>
           )}
         </View>
+        </>
+        )}
       </ScrollView>
 
       {/* ==================== NESTED NAVIGATION MODALS (Lazy-Mounted) ==================== */}
@@ -1203,6 +1396,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                 borderRadius: 12,
                 backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="Archive" size={18} color={c.textPrimary} />
               <Text style={{ fontSize: 15, fontWeight: '600', color: c.textPrimary }}>
@@ -1245,6 +1439,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                 borderRadius: 12,
                 backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <AppIcon name="LogOut" size={18} color={c.negative} />
               <Text style={{ fontSize: 15, fontWeight: '600', color: c.negative }}>
@@ -1286,6 +1481,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                 borderRadius: 12,
                 backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEE2E2',
               }}
+              delayPressIn={0}
             >
               <AppIcon name="Trash2" size={18} color={c.negative} />
               <Text style={{ fontSize: 15, fontWeight: '700', color: c.negative }}>
@@ -1351,36 +1547,48 @@ const createStyles = (c: Palette, isDark: boolean) =>
     newGroupBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      backgroundColor: isDark ? '#000000' : '#FAE8FF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(232, 121, 249, 0.35)' : '#F0ABFC',
-      paddingHorizontal: 15,
-      paddingVertical: 10,
+      justifyContent: 'center',
+      gap: 5,
+      height: 36,
+      paddingHorizontal: 14,
       borderRadius: 999,
-      shadowColor: isDark ? '#000000' : '#C026D3',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: isDark ? 0 : 0.12,
-      shadowRadius: 10,
+      backgroundColor: isDark ? '#000000' : '#EDF3FA',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+      shadowColor: isDark ? '#000000' : c.navyPrimary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 8,
       elevation: isDark ? 0 : 2,
     },
     newGroupBtnText: {
-      color: isDark ? '#F5D0FE' : '#86198F',
+      color: isDark ? '#F9AB55' : c.navyPrimary,
       fontWeight: '700',
-      fontSize: 13,
+      fontSize: 13.5,
     },
     heroCard: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      backgroundColor: isDark ? '#141416' : '#FFFFFF',
       borderRadius: 24,
-      padding: 20,
-      overflow: 'hidden',
+      paddingHorizontal: 19,
+      paddingVertical: 18,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#334155',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 18,
-      elevation: isDark ? 0 : 4,
+      borderColor: isDark ? '#36302D' : '#DCE3F0',
+    },
+    viewAllPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5FA',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    viewAllPillText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: isDark ? '#F8F8FA' : '#031D44',
     },
     accentCircleOuter: {
       position: 'absolute',
@@ -1400,68 +1608,102 @@ const createStyles = (c: Palette, isDark: boolean) =>
       backgroundColor: isDark ? '#000000' : c.navyDeep,
     },
     heroLabel: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B',
-      textTransform: 'uppercase',
-      letterSpacing: 0.8,
+      fontSize: 13,
+      fontWeight: '600',
+      color: isDark ? '#B9B9C1' : '#64748B',
     },
     heroAmount: {
-      fontSize: 30,
+      fontSize: 34,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#F8F8FA' : '#031D44',
+      letterSpacing: -1.2,
+      includeFontPadding: false,
+      fontVariant: ['tabular-nums'],
+    },
+    heroFraction: {
+      fontSize: 25,
+      fontWeight: '700',
+      color: isDark ? '#D8D6DA' : '#475569',
+      letterSpacing: -0.6,
     },
     heroSubtext: {
       fontSize: 12.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.6)' : '#64748B',
+      color: isDark ? '#8F8F9A' : '#64748B',
       fontWeight: '500',
     },
-    quickActionChip: {
+    quickActionPill: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
-      paddingHorizontal: 15,
-      paddingVertical: 10,
+      paddingHorizontal: 9,
+      paddingVertical: 7,
+      minHeight: 42,
       borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      backgroundColor: isDark ? '#141416' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
+    },
+    quickActionIconCircle: {
+      width: 27,
+      height: 27,
+      borderRadius: 13.5,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    quickActionBadge: {
+      position: 'absolute',
+      top: -5,
+      right: -3,
+      minWidth: 17,
+      height: 17,
+      borderRadius: 8.5,
+      backgroundColor: isDark ? '#FB7185' : '#E11D48',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+      borderWidth: 1.5,
+      borderColor: isDark ? '#141416' : '#FFFFFF',
+    },
+    quickActionBadgeText: {
+      fontSize: 9.5,
+      fontWeight: '800',
+      color: '#FFFFFF',
     },
     quickActionText: {
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '700',
-      color: c.textPrimary,
+      color: isDark ? '#F8F8FA' : '#031D44',
     },
     bannerCard: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      padding: 14,
-      borderRadius: 16,
-      backgroundColor: isDark ? c.midnightCard : c.surface,
+      padding: 13,
+      borderRadius: 18,
+      backgroundColor: isDark ? '#141416' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: c.accent,
+      borderColor: isDark ? 'rgba(255,157,67,0.4)' : '#F9C480',
     },
     sectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      paddingHorizontal: 4,
     },
     sectionTitle: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: c.textPrimary,
-      letterSpacing: 0.2,
+      fontSize: 19,
+      fontWeight: '700',
+      color: isDark ? '#F8F8FA' : '#031D44',
+      letterSpacing: -0.4,
     },
-    groupCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      padding: 16,
-      borderRadius: 18,
-      backgroundColor: isDark ? c.midnightCard : c.surface,
+    groupsListCard: {
+      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+      borderRadius: 23,
       borderWidth: 1,
-      borderColor: c.border,
-      gap: 12,
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      paddingHorizontal: 17,
+      overflow: 'hidden',
     },
   });

@@ -7,15 +7,15 @@ import {
   TouchableOpacity,
   TextInput,
   ScrollView,
-  KeyboardAvoidingView,
-  Platform,
   ActivityIndicator,
 } from 'react-native';
+import type { ScrollViewInstance } from 'react-native';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { TRANSACTION_TYPE_LABELS, transactionTypeLabel } from '../../utils/transactionLabels';
 import { describeApiError } from '../../utils/apiErrors';
-import { Modal } from '../common/Modal';
-import { CompactListSkeleton } from '../common/Skeleton';
-import { AppIcon } from '../icons/AppIcon';
+import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
+import { CompactListSkeleton, SkeletonBox } from '../common/Skeleton';
+import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { getCategoryIconConfig } from '../icons/categoryIcons';
 import { useTheme } from '../../context/ThemeContext';
 import { colors } from '../../theme/colors';
@@ -35,10 +35,16 @@ import { accountsApi } from '../../api/accounts';
 import { categoriesApi } from '../../api/categories';
 import { queryClient } from '../../state/queryClient';
 import { generateClientTransactionId } from '../../utils/idempotency';
-import { decimalInputToPaiseMinor, formatPaise, paiseMinorToDecimal, toPaiseBigInt } from '../../utils/money';
+import {
+  decimalInputToPaiseMinor,
+  formatPaise,
+  paiseMinorToDecimal,
+  toPaiseBigInt,
+} from '../../utils/money';
 import { transactionsApi } from '../../api/transactions';
 import { notificationService } from '../../services/notificationService';
 import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
+import { useSkeletonTransition } from '../../hooks/useSkeletonTransition';
 import { CalendarPickerModal } from '../common/CalendarPickerModal';
 import {
   describeTransactionDay,
@@ -57,7 +63,6 @@ interface RefundTarget {
   /** Unknown when editing an existing refund whose expense was not loaded. */
   refundableMinor: string | null;
 }
-import type { ScrollViewInstance } from 'react-native';
 
 export interface TransactionModalProps {
   visible: boolean;
@@ -97,7 +102,7 @@ const DEFAULT_INCOME_CATEGORIES = [
   'Gift',
 ];
 
-
+// Preserved for external callers (e.g. HomeScreen)
 export const getAccountEmoji = (type: AccountType | string) => {
   switch (type) {
     case AccountType.CASH:
@@ -112,6 +117,59 @@ export const getAccountEmoji = (type: AccountType | string) => {
       return '💰';
   }
 };
+
+function getAccountIconName(type: AccountType | string): AppIconName {
+  switch (type) {
+    case AccountType.CASH:
+      return 'Banknote';
+    case AccountType.BANK:
+      return 'Landmark';
+    case AccountType.WALLET:
+      return 'Wallet';
+    default:
+      return 'Tag';
+  }
+}
+
+function getTypeAccent(type: TransactionType, isDark: boolean) {
+  switch (type) {
+    case TransactionType.INCOME:
+      return {
+        color: isDark ? '#6BDFB9' : '#059669',
+        bg: isDark ? 'rgba(107, 223, 185, 0.12)' : '#ECFDF5',
+        border: isDark ? 'rgba(107, 223, 185, 0.42)' : '#A7F3D0',
+        pillBg: isDark ? '#000000' : '#ECFDF5',
+      };
+    case TransactionType.REFUND:
+      return {
+        color: isDark ? '#B8B9FC' : '#4338CA',
+        bg: isDark ? 'rgba(184, 185, 252, 0.12)' : '#EEF2FF',
+        border: isDark ? 'rgba(184, 185, 252, 0.42)' : '#C7D2FE',
+        pillBg: isDark ? '#000000' : '#EEF2FF',
+      };
+    case TransactionType.TRANSFER:
+      return {
+        color: isDark ? '#F9AB55' : '#084887',
+        bg: isDark ? 'rgba(249, 171, 85, 0.12)' : '#EDF3FA',
+        border: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+        pillBg: isDark ? '#000000' : '#EDF3FA',
+      };
+    case TransactionType.ADJUSTMENT:
+      return {
+        color: isDark ? '#FF9D43' : '#D97706',
+        bg: isDark ? 'rgba(255, 157, 67, 0.12)' : '#FFFBEB',
+        border: isDark ? 'rgba(255, 157, 67, 0.42)' : '#FDE68A',
+        pillBg: isDark ? '#000000' : '#FFFBEB',
+      };
+    default:
+      return {
+        color: isDark ? '#FB7185' : '#E11D48',
+        bg: isDark ? 'rgba(251, 113, 133, 0.12)' : '#FFF1F2',
+        border: isDark ? 'rgba(251, 113, 133, 0.42)' : '#FECDD3',
+        pillBg: isDark ? '#000000' : '#EDF3FA',
+      };
+  }
+}
 
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   visible,
@@ -128,6 +186,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const [type, setType] = useState<TransactionType>(defaultType);
   const [amount, setAmount] = useState('');
+  const [amountFocused, setAmountFocused] = useState(false);
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState('Food & Dining');
   const [categoryId, setCategoryId] = useState<string | undefined>(undefined);
@@ -141,9 +200,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   );
   const [originalTransactionId, setOriginalTransactionId] = useState('');
 
-  // Accounts & Categories list
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+  const typeTransition = useSkeletonTransition(145);
+
+  // Accounts & Categories list — hydrate synchronously from cache for instant open
+  const [accounts, setAccounts] = useState<Account[]>(() => {
+    const cached = queryClient.getEntry<Account[]>(['accounts']);
+    return Array.isArray(cached?.data) ? cached.data : [];
+  });
+  const [categories, setCategories] = useState<Category[]>(() => {
+    const cached = queryClient.getEntry<Category[]>(['categories']);
+    return Array.isArray(cached?.data) ? cached.data : [];
+  });
 
   // New Category inline creation & long-press delete state
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
@@ -166,8 +233,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     } else if (paymentMethod === 'CASH' || paymentMethod === 'WALLET') {
       setPaymentMethod('UPI');
     }
-    // Only an account change should coerce the method; the user's own pick of
-    // a bank method must not re-trigger this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAccount?.id, selectedAccount?.type]);
 
@@ -181,9 +246,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   // Submitting state and idempotency key
   const [submitting, setSubmitting] = useState(false);
-  // The day the transaction happened. Time of day is filled in on save.
   const [txDate, setTxDate] = useState<Date>(() => startOfLocalDay());
-  // Which calendar is open: the transaction's date, or the day browsed for refunds.
   const [datePickerTarget, setDatePickerTarget] = useState<'tx' | 'refundBrowse' | null>(null);
 
   // REFUND: pick the expense being refunded, one day of expenses at a time.
@@ -194,8 +257,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [refundDayError, setRefundDayError] = useState<string | null>(null);
   const clientTxIdRef = useRef<string>(generateClientTransactionId());
   const bodyScrollRef = useRef<ScrollViewInstance>(null);
+  const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   useKeepFocusedInputVisible(bodyScrollRef);
   const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    if (!visible || Boolean(initialData) || typeof jest !== 'undefined') return;
+    let cancelled = false;
+    let rafId: number | null = null;
+    // Defer soft-keyboard focus until after AccountPageSheetModal finishes sliding in
+    const timerId = setTimeout(() => {
+      rafId = requestAnimationFrame(() => {
+        if (!cancelled && isMountedRef.current) {
+          amountInputRef.current?.focus();
+        }
+      });
+    }, 190);
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [visible, initialData]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -204,17 +287,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     };
   }, []);
 
-  // Load accounts and categories from backend
   const loadMetadata = useCallback(async () => {
     try {
       const [fetchedAccounts, fetchedCategories] = await Promise.allSettled([
-        accountsApi.getAccounts(),
-        categoriesApi.getCategories(),
+        queryClient.fetchQuery<Account[]>(['accounts'], () => accountsApi.getAccounts(), {
+          staleTime: 60_000,
+        }),
+        queryClient.fetchQuery<Category[]>(['categories'], () => categoriesApi.getCategories(), {
+          staleTime: 60_000,
+        }),
       ]);
 
       if (!isMountedRef.current) return;
 
-      if (fetchedAccounts.status === 'fulfilled' && fetchedAccounts.value.length > 0) {
+      if (
+        fetchedAccounts.status === 'fulfilled' &&
+        Array.isArray(fetchedAccounts.value) &&
+        fetchedAccounts.value.length > 0
+      ) {
         setAccounts(fetchedAccounts.value);
         setAccountId((curr) => {
           if (curr) return curr;
@@ -222,11 +312,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             fetchedAccounts.value.find((a) => a.isDefault) || fetchedAccounts.value[0];
           return defaultAcc.id;
         });
-      } else {
-        setAccounts([]);
       }
 
-      if (fetchedCategories.status === 'fulfilled' && fetchedCategories.value.length > 0) {
+      if (
+        fetchedCategories.status === 'fulfilled' &&
+        Array.isArray(fetchedCategories.value) &&
+        fetchedCategories.value.length > 0
+      ) {
         setCategories(fetchedCategories.value);
       }
     } catch {
@@ -240,7 +332,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
   }, [visible, loadMetadata]);
 
-  // Sync initialData or reset on open
   useEffect(() => {
     if (!visible) return;
 
@@ -253,12 +344,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setTxDate(today);
     }
     setDatePickerTarget(null);
+    setAmountFocused(false);
     setRefundBrowseDate(
       initialData?.refundOf
         ? startOfLocalDay(new Date(initialData.refundOf.occurredAt))
         : defaultDate && startOfLocalDay(defaultDate).getTime() <= today.getTime()
-        ? startOfLocalDay(defaultDate)
-        : today,
+          ? startOfLocalDay(defaultDate)
+          : today,
     );
     setRefundTarget(
       initialData?.refundOf
@@ -304,10 +396,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setMerchant('');
 
       const isIncome = defaultType === TransactionType.INCOME;
-      const initialCatName =
-        isIncome
-          ? 'Salary'
-          : defaultType === TransactionType.REFUND
+      const initialCatName = isIncome
+        ? 'Salary'
+        : defaultType === TransactionType.REFUND
           ? 'Refund'
           : 'Food & Dining';
       setCategory(initialCatName);
@@ -329,7 +420,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setReason('');
       setAdjustmentDirection(AdjustmentDirection.DECREASE);
       setOriginalTransactionId('');
-      // Fresh idempotency key for new transaction
       clientTxIdRef.current = generateClientTransactionId();
     }
     setIsCreatingCategory(false);
@@ -337,46 +427,47 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setDeletingCategoryId(null);
     setIsAddingAccount(false);
     setNewAccountName('');
-    // Resets the form when it opens or its target changes. Accounts/categories
-    // are deliberately not deps: a background reload must not wipe user input.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialData, defaultType, defaultDate, visible]);
 
   const handleTypeSelect = (selected: TransactionType) => {
-    setType(selected);
-    if (selected === TransactionType.REFUND && !refundTarget) {
-      setRefundBrowseDate(txDate);
-    }
-    const isIncome = selected === TransactionType.INCOME;
-    const catName =
-      isIncome
+    if (selected === type) return;
+    typeTransition.trigger(() => {
+      setType(selected);
+      setIsCreatingCategory(false);
+      setDeletingCategoryId(null);
+      if (selected === TransactionType.REFUND && !refundTarget) {
+        setRefundBrowseDate(txDate);
+      }
+      const isIncome = selected === TransactionType.INCOME;
+      const catName = isIncome
         ? 'Salary'
         : selected === TransactionType.REFUND
-        ? 'Refund'
-        : selected === TransactionType.TRANSFER
-        ? 'Transfer'
-        : selected === TransactionType.ADJUSTMENT
-        ? 'Adjustment'
-        : 'Food & Dining';
-    setCategory(catName);
-    const match = categories.find(
-      (c) =>
-        c.name.toLowerCase() === catName.toLowerCase() &&
-        (isIncome ? c.type === 'INCOME' : c.type === 'EXPENSE'),
-    );
-    setCategoryId(match?.id);
+          ? 'Refund'
+          : selected === TransactionType.TRANSFER
+            ? 'Transfer'
+            : selected === TransactionType.ADJUSTMENT
+              ? 'Adjustment'
+              : 'Food & Dining';
+      setCategory(catName);
+      const match = categories.find(
+        (c) =>
+          c.name.toLowerCase() === catName.toLowerCase() &&
+          (isIncome ? c.type === 'INCOME' : c.type === 'EXPENSE'),
+      );
+      setCategoryId(match?.id);
+    });
   };
 
   const availableCategories = useMemo(() => {
-    // A refund gives back money from an expense, so it uses expense categories.
     const isIncomeType = type === TransactionType.INCOME;
     const backendMatching = categories.filter((c) =>
-      isIncomeType ? c.type === 'INCOME' || c.type === 'ALL' : c.type === 'EXPENSE' || c.type === 'ALL',
+      isIncomeType
+        ? c.type === 'INCOME' || c.type === 'ALL'
+        : c.type === 'EXPENSE' || c.type === 'ALL',
     );
 
     if (backendMatching.length > 0) {
-      // The server already returns exactly the user's list: the broad
-      // defaults they have not hidden plus their own categories, in order.
       return backendMatching.map((c) => ({
         id: c.id,
         name: c.name,
@@ -389,7 +480,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   }, [categories, type]);
 
   const handleDeleteCategory = async (cat: { id: string; name: string; isCustom: boolean }) => {
-    // Placeholder chips (shown only while offline) have no server id.
     if (cat.id.startsWith('default-')) {
       setDeletingCategoryId(null);
       return;
@@ -436,7 +526,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setNewCategoryName('');
       toast.success(`Category "${created.name}" created.`, 'Category Added');
     } catch (err: any) {
-      // Never pretend it worked: an unsaved category cannot be recorded later.
       const { title, message } = describeApiError(err, 'create the category');
       toast.error(message, title);
     } finally {
@@ -508,10 +597,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         type === TransactionType.INCOME || type === TransactionType.REFUND
           ? 'Received Into'
           : type === TransactionType.EXPENSE
-          ? 'Paid From'
-          : type === TransactionType.TRANSFER
-          ? 'Transfer From'
-          : 'Account';
+            ? 'Paid From'
+            : type === TransactionType.TRANSFER
+              ? 'Transfer From'
+              : 'Account';
       toast.error(`Please select an account for ${accountLabel}.`, 'Account Required');
       return;
     }
@@ -520,8 +609,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       selectedAccount?.type === AccountType.CASH
         ? 'CASH'
         : selectedAccount?.type === AccountType.WALLET
-        ? 'WALLET'
-        : paymentMethod || 'UPI';
+          ? 'WALLET'
+          : paymentMethod || 'UPI';
 
     if (type === TransactionType.EXPENSE) {
       if (!category) {
@@ -543,7 +632,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
     } else if (type === TransactionType.TRANSFER) {
       if (!destinationAccountId) {
-        toast.error('Please select a destination account for the transfer.', 'Transfer Destination');
+        toast.error(
+          'Please select a destination account for the transfer.',
+          'Transfer Destination',
+        );
         return;
       }
       if (destinationAccountId === accountId) {
@@ -578,7 +670,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     } else if (type === TransactionType.REFUND) {
       defaultTitle = merchant.trim() || refundTarget?.payee || 'Refund/Cashback';
     } else if (type === TransactionType.ADJUSTMENT) {
-      defaultTitle = `Balance Adjustment (${adjustmentDirection === AdjustmentDirection.INCREASE ? '+' : '-'})`;
+      defaultTitle = `Balance Adjustment (${
+        adjustmentDirection === AdjustmentDirection.INCREASE ? '+' : '-'
+      })`;
     }
 
     const payload: CreateTransactionDto = {
@@ -586,24 +680,31 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       type,
       amount: Math.round(numAmount * 100) / 100,
       amountMinor: decimalInputToPaiseMinor(amount.trim()),
-      category: type === TransactionType.TRANSFER || type === TransactionType.ADJUSTMENT ? '' : category,
-      categoryId: type === TransactionType.TRANSFER || type === TransactionType.ADJUSTMENT ? undefined : categoryId,
+      category:
+        type === TransactionType.TRANSFER || type === TransactionType.ADJUSTMENT ? '' : category,
+      categoryId:
+        type === TransactionType.TRANSFER || type === TransactionType.ADJUSTMENT
+          ? undefined
+          : categoryId,
       accountId,
       destinationAccountId:
         type === TransactionType.TRANSFER
           ? destinationAccountId
           : type === TransactionType.INCOME || type === TransactionType.REFUND
-          ? accountId
-          : undefined,
+            ? accountId
+            : undefined,
       paymentMethod:
         type === TransactionType.EXPENSE || type === TransactionType.INCOME
           ? effectivePaymentMethod
           : undefined,
       merchant: merchant.trim() || defaultTitle,
-      notes: type === TransactionType.ADJUSTMENT ? reason.trim() : (notes.trim() || undefined),
+      notes: type === TransactionType.ADJUSTMENT ? reason.trim() : notes.trim() || undefined,
       reason: type === TransactionType.ADJUSTMENT ? reason.trim() : undefined,
       adjustmentDirection: type === TransactionType.ADJUSTMENT ? adjustmentDirection : undefined,
-      originalTransactionId: type === TransactionType.REFUND && originalTransactionId.trim() ? originalTransactionId.trim() : undefined,
+      originalTransactionId:
+        type === TransactionType.REFUND && originalTransactionId.trim()
+          ? originalTransactionId.trim()
+          : undefined,
       incurredAt: resolveIncurredAt(),
     };
 
@@ -612,7 +713,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       await onSave(payload, initialData?.id);
       onClose();
     } catch {
-      // Retain clientTxIdRef on error for idempotent retry!
+      // Retain clientTxIdRef on error for idempotent retry
     } finally {
       setSubmitting(false);
     }
@@ -622,7 +723,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     if (!initialData?.id || !onDelete) return;
     const confirmed = await alert.confirm({
       title: 'Delete Transaction',
-      message: `Are you sure you want to delete this ${initialData.amount ? `₹${initialData.amount} ` : ''}transaction? This will reverse any account balance changes.`,
+      message: `Are you sure you want to delete this ${
+        initialData.amount ? `₹${initialData.amount} ` : ''
+      }transaction? This will reverse any account balance changes.`,
       confirmText: 'Delete',
       cancelText: 'Cancel',
       isDestructive: true,
@@ -638,7 +741,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const isEditing = Boolean(initialData);
 
-  // Load only the browsed day's expenses (light on the phone and the database).
   const showRefundBrowser = visible && type === TransactionType.REFUND && !refundTarget;
   const refundBrowseKey = toLocalDateKey(refundBrowseDate);
   useEffect(() => {
@@ -695,15 +797,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setMerchant(expense.merchant || '');
     if (expense.category) setCategory(expense.category);
     setCategoryId(expense.categoryId || undefined);
-    // Money usually comes back to the account it was paid from.
     if (accounts.some((a) => a.id === expense.accountId)) setAccountId(expense.accountId);
-    // Suggest what is not yet refunded (or the full amount); the user can
-    // enter any amount, less or more.
     if (!amount.trim()) {
       const suggested = toPaiseBigInt(refundable) > 0n ? refundable : expense.amountMinor ?? '0';
       setAmount(String(paiseMinorToDecimal(suggested)));
     }
-    // A refund cannot be dated before its expense.
     const expenseDay = startOfLocalDay(new Date(expense.incurredAt));
     if (txDate.getTime() < expenseDay.getTime()) setTxDate(expenseDay);
   };
@@ -714,11 +812,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setOriginalTransactionId('');
   };
 
-  /**
-   * Today → now. Another day → that day at the current time of day, so entries
-   * keep a natural order. Editing without changing the day keeps the original
-   * timestamp.
-   */
   function resolveIncurredAt(): string {
     const original = initialData?.incurredAt ? new Date(initialData.incurredAt) : null;
     if (original && !Number.isNaN(original.getTime()) && isSameLocalDay(original, txDate)) {
@@ -731,7 +824,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     return at.toISOString();
   }
 
-  // Never hide the transaction's own day, even if it predates the join day.
   const refundExpenseDay =
     type === TransactionType.REFUND && refundTarget
       ? startOfLocalDay(new Date(refundTarget.occurredAt))
@@ -755,963 +847,1072 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     return `${txDate.toLocaleDateString('en-IN', { weekday: 'short' })}, ${dayMonth}`;
   })();
 
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={onClose}
-    >
-      <KeyboardAvoidingView
-        // Android draws edge-to-edge, so the window no longer shrinks for the
-        // keyboard: pad on both platforms or the form sits behind it.
-        behavior="padding"
-        style={styles.overlay}
-      >
-        <TouchableOpacity
-          style={styles.backdrop}
-          activeOpacity={1}
-          onPress={onClose}
-        />
+  const typeMeta = getTypeAccent(type, isDark);
+  const pillBg = isDark ? '#000000' : '#EDF3FA';
+  const pillBorder = isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2';
+  const pillTint = isDark ? '#F9AB55' : themeColors.navyPrimary;
+  const cardBg = isDark ? '#141416' : '#FFFFFF';
+  const cardBorder = isDark ? '#29292C' : '#DCE3F0';
+  const heroBorder = isDark ? '#36302D' : '#DCE3F0';
+  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
+  const textPrimary = isDark ? '#F8F8FA' : '#031D44';
+  const textMuted = isDark ? '#8F8F9A' : '#64748B';
+  const hasAmount = parseFloat(amount.trim()) > 0;
 
-        <View style={styles.sheetContainer}>
-          {/* Handle indicator */}
-          <View style={styles.handleBar} />
-
-          {/* Header */}
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>
-              {isEditing ? 'Edit Transaction' : 'Record Transaction'}
-            </Text>
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              style={styles.closeBtn}
-            >
-              <AppIcon name="X" size={18} color={isDark ? '#FFFFFF' : '#0F172A'} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            ref={bodyScrollRef}
-            style={styles.bodyScroll}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
+  const renderAccountPills = (
+    selectedId: string,
+    onSelect: (id: string) => void,
+    target: 'source' | 'destination',
+    disableId?: string,
+  ) => (
+    <View style={styles.pillSelectorRow}>
+      {accounts.map((acc) => {
+        const isSource = Boolean(disableId && acc.id === disableId);
+        const active = selectedId === acc.id;
+        return (
+          <TouchableOpacity
+            key={acc.id}
+            delayPressIn={0}
+            activeOpacity={0.8}
+            disabled={isSource}
+            style={[
+              styles.accountPill,
+              active && {
+                backgroundColor: typeMeta.pillBg,
+                borderColor: typeMeta.border,
+              },
+              isSource && styles.accountPillDisabled,
+            ]}
+            onPress={() => onSelect(acc.id)}
           >
-            {/* 1. Transaction Type Selector Tabs */}
-            {!isEditing && (
-              <View style={styles.typeTabsContainer}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeTabsScroll}>
-                  {[
-                    { key: TransactionType.EXPENSE, label: 'Expense', icon: 'ArrowDown' },
-                    { key: TransactionType.INCOME, label: 'Income', icon: 'ArrowUp' },
-                    { key: TransactionType.TRANSFER, label: 'Transfer', icon: 'ArrowRight' },
-                    { key: TransactionType.REFUND, label: TRANSACTION_TYPE_LABELS[TransactionType.REFUND], icon: 'ArrowDownLeft' },
-                    { key: TransactionType.ADJUSTMENT, label: 'Adjustment', icon: 'SlidersHorizontal' },
-                  ].map((tab) => {
-                    const isSelected = type === tab.key;
-                    return (
-                      <TouchableOpacity
-                        key={tab.key}
-                        style={[
-                          styles.typeTab,
-                          isSelected && styles.typeTabActive,
-                          isSelected && tab.key === TransactionType.EXPENSE && styles.typeTabExpense,
-                          isSelected && tab.key === TransactionType.INCOME && styles.typeTabIncome,
-                          isSelected && tab.key === TransactionType.TRANSFER && styles.typeTabTransfer,
-                          isSelected && tab.key === TransactionType.REFUND && styles.typeTabRefund,
-                          isSelected && tab.key === TransactionType.ADJUSTMENT && styles.typeTabAdjustment,
-                        ]}
-                        onPress={() => handleTypeSelect(tab.key)}
-                        activeOpacity={0.8}
-                      >
-                        <AppIcon
-                          name={tab.icon as any}
-                          size={14}
-                          color={isSelected ? '#FFFFFF' : isDark ? '#A1A1AA' : '#64748B'}
-                        />
-                        <Text
-                          style={[
-                            styles.typeTabText,
-                            isSelected && styles.typeTabTextActive,
-                          ]}
-                        >
-                          {tab.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            )}
+            <AppIcon
+              name={getAccountIconName(acc.type)}
+              size={14}
+              color={active ? typeMeta.color : textMuted}
+            />
+            <Text
+              style={[
+                styles.accountPillText,
+                active && { color: typeMeta.color, fontWeight: '700' },
+                isSource && styles.accountPillTextDisabled,
+              ]}
+            >
+              {acc.name}
+              {isSource ? ' (Source)' : ''}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+      <TouchableOpacity
+        delayPressIn={0}
+        activeOpacity={0.8}
+        style={[styles.addAccountBtn, { borderColor: isDark ? 'rgba(245,138,7,0.4)' : '#CFE0F2' }]}
+        onPress={() => handleOpenAddAccount(target)}
+      >
+        <AppIcon name="Plus" size={13} color={pillTint} />
+        <Text style={[styles.addAccountBtnText, { color: pillTint }]}>Add Account</Text>
+      </TouchableOpacity>
+    </View>
+  );
 
-            {/* 2. Amount-First Fast Entry */}
-            <View style={styles.amountContainer}>
-              <View style={styles.amountHeaderRow}>
-                <Text style={[styles.amountLabel, { marginBottom: 0 }]}>AMOUNT</Text>
-                <TouchableOpacity
-                  style={styles.dateChip}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    setDatePickerTarget('tx');
-                  }}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Date: ${txDateLabel}. Tap to change`}
-                  testID="transaction-date-chip"
+  const renderPaymentMethods = (label: string) => {
+    if (
+      selectedAccount?.type === AccountType.CASH ||
+      selectedAccount?.type === AccountType.WALLET
+    ) {
+      return null;
+    }
+    return (
+      <View style={styles.sectionBlock}>
+        <Text style={styles.sectionLabel}>{label}</Text>
+        <View style={styles.pillSelectorRow}>
+          {BANK_PAYMENT_METHOD_OPTIONS.map((method) => {
+            const isSelected = paymentMethod === method.key;
+            return (
+              <TouchableOpacity
+                key={method.key}
+                delayPressIn={0}
+                activeOpacity={0.8}
+                style={[
+                  styles.smallPill,
+                  isSelected && {
+                    backgroundColor: pillBg,
+                    borderColor: pillBorder,
+                  },
+                ]}
+                onPress={() => setPaymentMethod(method.key)}
+              >
+                <Text
+                  style={[
+                    styles.smallPillText,
+                    isSelected && { color: pillTint, fontWeight: '700' },
+                  ]}
                 >
-                  <AppIcon name="Calendar" size={13} color={isDark ? '#A1A1AA' : '#475569'} />
-                  <Text style={styles.dateChipText}>{txDateLabel}</Text>
-                  <AppIcon name="ChevronDown" size={13} color={isDark ? '#A1A1AA' : '#475569'} />
-                </TouchableOpacity>
-              </View>
-              <View style={styles.amountInputRow}>
-                <Text style={styles.currencySymbol}>₹</Text>
-                <TextInput
-                  style={styles.amountInput}
-                  placeholder="0.00"
-                  placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                  keyboardType="numeric"
-                  value={amount}
-                  onChangeText={setAmount}
-                  autoFocus={!isEditing}
-                />
-              </View>
+                  {method.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+    );
+  };
+
+  return (
+    <AccountPageSheetModal
+      visible={visible}
+      onClose={onClose}
+      topLabel={isEditing ? 'EDIT' : 'RECORD'}
+      title={isEditing ? 'Edit Transaction' : 'Record Transaction'}
+      closeButtonTestID="tx-modal-close-btn"
+      testID="transaction-modal-sheet"
+    >
+      <View style={{ flex: 1 }}>
+        <ScrollView
+          ref={bodyScrollRef}
+          style={styles.bodyScroll}
+          contentContainerStyle={styles.bodyContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {/* 1. Transaction Type Selector Pills */}
+          {!isEditing ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.typeTabsScroll}
+            >
+              {(
+                [
+                  { key: TransactionType.EXPENSE, label: 'Expense', icon: 'ArrowUpRight' as AppIconName },
+                  { key: TransactionType.INCOME, label: 'Income', icon: 'ArrowDownLeft' as AppIconName },
+                  { key: TransactionType.TRANSFER, label: 'Transfer', icon: 'ArrowLeftRight' as AppIconName },
+                  {
+                    key: TransactionType.REFUND,
+                    label: TRANSACTION_TYPE_LABELS[TransactionType.REFUND],
+                    icon: 'RotateCcw' as AppIconName,
+                  },
+                  {
+                    key: TransactionType.ADJUSTMENT,
+                    label: 'Adjustment',
+                    icon: 'SlidersHorizontal' as AppIconName,
+                  },
+                ]
+              ).map((tab) => {
+                const isSelected = type === tab.key;
+                const tabAccent = getTypeAccent(tab.key, isDark);
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    delayPressIn={0}
+                    style={[
+                      styles.typeTab,
+                      isSelected && {
+                        backgroundColor: tabAccent.pillBg,
+                        borderColor: tabAccent.border,
+                      },
+                    ]}
+                    onPress={() => handleTypeSelect(tab.key)}
+                    activeOpacity={0.8}
+                  >
+                    <AppIcon
+                      name={tab.icon}
+                      size={14}
+                      color={isSelected ? tabAccent.color : textMuted}
+                      strokeWidth={2.2}
+                    />
+                    <Text
+                      style={[
+                        styles.typeTabText,
+                        isSelected && { color: tabAccent.color, fontWeight: '700' },
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
+          {/* 2. Amount-First Hero Card with SVG Corner Glow */}
+          <View
+            style={[
+              styles.heroCard,
+              { borderColor: amountFocused ? typeMeta.border : heroBorder },
+            ]}
+          >
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
+            >
+              <Svg
+                style={StyleSheet.absoluteFill}
+                width="100%"
+                height="100%"
+                preserveAspectRatio="none"
+                viewBox="0 0 100 100"
+              >
+                <Defs>
+                  <LinearGradient id="txHeroGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
+                    <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
+                  </LinearGradient>
+                  <RadialGradient
+                    id="txHeroGlow"
+                    cx="98"
+                    cy="0"
+                    r="82"
+                    fx="98"
+                    fy="0"
+                    gradientUnits="userSpaceOnUse"
+                  >
+                    <Stop
+                      offset="0"
+                      stopColor={isDark ? '#4A2C19' : '#FFEAD1'}
+                      stopOpacity={isDark ? '0.62' : '0.78'}
+                    />
+                    <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100" height="100" fill="url(#txHeroGrad)" />
+                <Rect x="0" y="0" width="100" height="100" fill="url(#txHeroGlow)" />
+              </Svg>
             </View>
 
-            {/* 3. Type-Specific Form Sections */}
+            <View style={styles.amountHeaderRow}>
+              <Text style={styles.amountLabel}>AMOUNT</Text>
+              <TouchableOpacity
+                delayPressIn={0}
+                style={styles.dateChip}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setDatePickerTarget('tx');
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Date: ${txDateLabel}. Tap to change`}
+                testID="transaction-date-chip"
+              >
+                <AppIcon name="Calendar" size={12.5} color={pillTint} />
+                <Text style={styles.dateChipText}>{txDateLabel}</Text>
+                <AppIcon name="ChevronDown" size={12.5} color={textMuted} />
+              </TouchableOpacity>
+            </View>
 
-            {/* Concise Helper Hint for Transfer / Refund / Adjustment */}
-            {type === TransactionType.TRANSFER && (
-              <View style={styles.typeHintBox}>
-                <Text style={styles.typeHintText}>
-                  Moves money between your own accounts (e.g. Bank → Cash or Wallet). Does not count as spending or income.
-                </Text>
+            <View style={styles.amountInputRow}>
+              <Text
+                style={[
+                  styles.currencySymbol,
+                  { color: hasAmount ? typeMeta.color : textMuted },
+                ]}
+              >
+                ₹
+              </Text>
+              <TextInput
+                ref={amountInputRef}
+                style={[
+                  styles.amountInput,
+                  hasAmount && { color: typeMeta.color },
+                ]}
+                placeholder="0.00"
+                placeholderTextColor={isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1'}
+                keyboardType="numeric"
+                value={amount}
+                onChangeText={setAmount}
+                onFocus={() => setAmountFocused(true)}
+                onBlur={() => setAmountFocused(false)}
+              />
+            </View>
+
+            {(type === TransactionType.EXPENSE ||
+              type === TransactionType.INCOME ||
+              type === TransactionType.REFUND) ? (
+              <View style={[styles.heroPayeeRow, { borderTopColor: hairline }]}>
+                <TextInput
+                  style={styles.heroPayeeInput}
+                  placeholder={
+                    type === TransactionType.EXPENSE
+                      ? 'Paid to (e.g. Starbucks, Swiggy, Rent)'
+                      : type === TransactionType.INCOME
+                        ? 'Received from (e.g. Employer, Client Name)'
+                        : 'Received from (e.g. Amazon, Paytm Cashback)'
+                  }
+                  placeholderTextColor={isDark ? 'rgba(255,255,255,0.36)' : '#94A3B8'}
+                  value={merchant}
+                  onChangeText={setMerchant}
+                />
               </View>
-            )}
-            {type === TransactionType.REFUND && (
-              <View style={styles.typeHintBox}>
-                <Text style={styles.typeHintText}>
-                  Money back for a past purchase: a refund or cashback, of any amount. Credits your selected account and lowers net spending.
-                </Text>
+            ) : null}
+          </View>
+
+          {/* 3. Skeleton Transition on Type Switch */}
+          {typeTransition.transitioning ? (
+            <View
+              testID="tx-type-skeleton"
+              style={{
+                backgroundColor: cardBg,
+                borderRadius: 22,
+                borderWidth: 1,
+                borderColor: cardBorder,
+                padding: 16,
+                gap: 12,
+              }}
+            >
+              <SkeletonBox width="38%" height={12} borderRadius={5} />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <SkeletonBox width={88} height={32} borderRadius={999} />
+                <SkeletonBox width={96} height={32} borderRadius={999} />
+                <SkeletonBox width={78} height={32} borderRadius={999} />
               </View>
-            )}
-            {type === TransactionType.ADJUSTMENT && (
-              <View style={styles.typeHintBox}>
-                <Text style={styles.typeHintText}>
-                  Reconciles an account to match your real-world balance (e.g. unlogged cash or bank interest).
-                </Text>
+              <SkeletonBox width="32%" height={12} borderRadius={5} style={{ marginTop: 4 }} />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <SkeletonBox width={104} height={34} borderRadius={999} />
+                <SkeletonBox width={92} height={34} borderRadius={999} />
               </View>
-            )}
-
-            {/* ======================================================== */}
-            {/* 1. EXPENSE FORM                                          */}
-            {/* ======================================================== */}
-            {type === TransactionType.EXPENSE && (
-              <>
-                {/* Category (Required) */}
-                <View style={styles.formGroup}>
-                  <View style={styles.labelRow}>
-                    <Text style={styles.inputLabel}>Category</Text>
-                    <Text style={styles.labelHint}>Hold a category to remove</Text>
-                  </View>
-                  <View style={styles.categoryPillsWrap}>
-                    {availableCategories.map((cat) => {
-                      const isSelected = category === cat.name;
-                      const isDeleting = deletingCategoryId === cat.id;
-                      const iconCfg = getCategoryIconConfig(cat.name, isDark);
-                      return (
-                        <View key={cat.id} style={styles.categoryChipOuter}>
-                          <TouchableOpacity
-                            style={[styles.categoryChip, isSelected && styles.categoryChipActive]}
-                            onPress={() => {
-                              setDeletingCategoryId(null);
-                              setCategory(cat.name);
-                              setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
-                            }}
-                            onLongPress={() => {
-                              // Any category can be removed: custom ones are archived,
-                              // built-in ones hidden for this user. History keeps them.
-                              if (!cat.id.startsWith('default-')) {
-                                setDeletingCategoryId(isDeleting ? null : cat.id);
-                              }
-                            }}
-                            delayLongPress={350}
-                          >
-                            <AppIcon
-                              name={iconCfg.iconName}
-                              size={13}
-                              color={isSelected ? '#FFFFFF' : iconCfg.iconColor}
-                            />
-                            <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
-                              {cat.name}
-                            </Text>
-                          </TouchableOpacity>
-                          {isDeleting && (
-                            <TouchableOpacity
-                              style={styles.categoryDeleteBadge}
-                              onPress={() => handleDeleteCategory(cat)}
-                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            >
-                              <AppIcon name="X" size={10} color="#FFFFFF" strokeWidth={3} />
-                            </TouchableOpacity>
-                          )}
-                        </View>
-                      );
-                    })}
-                    <TouchableOpacity
-                      style={styles.createCatBtn}
-                      onPress={() => {
-                        setDeletingCategoryId(null);
-                        setIsCreatingCategory(true);
-                      }}
-                    >
-                      <AppIcon name="Plus" size={13} color={colors.bluePrimary} />
-                      <Text style={styles.createCatBtnText}>New Category</Text>
-                    </TouchableOpacity>
-                  </View>
+            </View>
+          ) : (
+            <>
+              {/* Concise Helper Hint for Transfer / Refund / Adjustment */}
+              {type === TransactionType.TRANSFER ? (
+                <View style={[styles.typeHintBox, { borderColor: typeMeta.border, backgroundColor: typeMeta.bg }]}>
+                  <Text style={[styles.typeHintText, { color: typeMeta.color }]}>
+                    Moves money between your own accounts. Not counted as spending or income.
+                  </Text>
                 </View>
-
-                {/* Paid From (User Accounts) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Paid From</Text>
-                  <View style={styles.pillSelectorRow}>
-                    {accounts.map((acc) => (
-                      <TouchableOpacity
-                        key={acc.id}
-                        style={[styles.accountPill, accountId === acc.id && styles.accountPillActive]}
-                        onPress={() => setAccountId(acc.id)}
-                      >
-                        <Text style={styles.accountEmoji}>{getAccountEmoji(acc.type)}</Text>
-                        <Text style={[styles.accountPillText, accountId === acc.id && styles.accountPillTextActive]}>
-                          {acc.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                    <TouchableOpacity
-                      style={styles.addAccountBtn}
-                      onPress={() => handleOpenAddAccount('source')}
-                    >
-                      <AppIcon name="Plus" size={13} color={colors.bluePrimary} />
-                      <Text style={styles.addAccountBtnText}>Add Account</Text>
-                    </TouchableOpacity>
-                  </View>
+              ) : null}
+              {type === TransactionType.REFUND ? (
+                <View style={[styles.typeHintBox, { borderColor: typeMeta.border, backgroundColor: typeMeta.bg }]}>
+                  <Text style={[styles.typeHintText, { color: typeMeta.color }]}>
+                    Money back for a past purchase. Credits your account and lowers net spending.
+                  </Text>
                 </View>
+              ) : null}
+              {type === TransactionType.ADJUSTMENT ? (
+                <View style={[styles.typeHintBox, { borderColor: typeMeta.border, backgroundColor: typeMeta.bg }]}>
+                  <Text style={[styles.typeHintText, { color: typeMeta.color }]}>
+                    Reconciles an account to match your real-world balance.
+                  </Text>
+                </View>
+              ) : null}
 
-                {/* Payment Method: hidden for Cash and Wallet accounts; shown for Bank/Card */}
-                {selectedAccount?.type !== AccountType.CASH &&
-                  selectedAccount?.type !== AccountType.WALLET && (
-                    <View style={styles.formGroup}>
-                      <Text style={styles.inputLabel}>Payment Method</Text>
-                      <View style={styles.pillSelectorRow}>
-                        {BANK_PAYMENT_METHOD_OPTIONS.map((method) => {
-                          const isSelected = paymentMethod === method.key;
-                          return (
-                            <TouchableOpacity
-                              key={method.key}
-                              style={[styles.smallPill, isSelected && styles.smallPillActive]}
-                              onPress={() => setPaymentMethod(method.key)}
-                            >
-                              <Text style={[styles.smallPillText, isSelected && styles.smallPillTextActive]}>
-                                {method.label}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
+              {/* ============ EXPENSE ============ */}
+              {type === TransactionType.EXPENSE ? (
+                <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.labelRow}>
+                      <Text style={styles.sectionLabel}>Category</Text>
+                      <Text style={styles.labelHint}>Hold to remove</Text>
                     </View>
-                  )}
-
-                {/* Paid To / Merchant (Required) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Paid To (Merchant / Person) *</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="e.g. Starbucks, Swiggy, Amazon, Rent"
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={merchant}
-                    onChangeText={setMerchant}
-                  />
-                </View>
-
-                {/* Notes (Optional) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Note (Optional)</Text>
-                  <TextInput
-                    style={[styles.textInput, styles.notesInput]}
-                    placeholder="Add contextual note or reference..."
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={notes}
-                    onChangeText={setNotes}
-                    multiline
-                    numberOfLines={2}
-                  />
-                </View>
-              </>
-            )}
-
-            {/* ======================================================== */}
-            {/* 2. INCOME FORM                                           */}
-            {/* ======================================================== */}
-            {type === TransactionType.INCOME && (
-              <>
-                {/* Category (Required) */}
-                <View style={styles.formGroup}>
-                  <View style={styles.labelRow}>
-                    <Text style={styles.inputLabel}>Category</Text>
-                    <Text style={styles.labelHint}>Hold a category to remove</Text>
-                  </View>
-                  <View style={styles.categoryPillsWrap}>
-                    {availableCategories.map((cat) => {
-                      const isSelected = category === cat.name;
-                      const isDeleting = deletingCategoryId === cat.id;
-                      return (
-                        <View key={cat.id} style={styles.categoryChipOuter}>
-                          <TouchableOpacity
-                            style={[styles.categoryChip, isSelected && styles.categoryChipIncomeActive]}
-                            onPress={() => {
-                              setDeletingCategoryId(null);
-                              setCategory(cat.name);
-                              setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
-                            }}
-                            onLongPress={() => {
-                              // Any category can be removed: custom ones are archived,
-                              // built-in ones hidden for this user. History keeps them.
-                              if (!cat.id.startsWith('default-')) {
-                                setDeletingCategoryId(isDeleting ? null : cat.id);
-                              }
-                            }}
-                            delayLongPress={350}
-                          >
-                            <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
-                              {cat.name}
-                            </Text>
-                          </TouchableOpacity>
-                          {isDeleting && (
-                            <TouchableOpacity
-                              style={styles.categoryDeleteBadge}
-                              onPress={() => handleDeleteCategory(cat)}
-                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            >
-                              <AppIcon name="X" size={10} color="#FFFFFF" strokeWidth={3} />
-                            </TouchableOpacity>
-                          )}
-                        </View>
-                      );
-                    })}
-                    <TouchableOpacity
-                      style={styles.createCatBtn}
-                      onPress={() => {
-                        setDeletingCategoryId(null);
-                        setIsCreatingCategory(true);
-                      }}
-                    >
-                      <AppIcon name="Plus" size={13} color="#16A34A" />
-                      <Text style={[styles.createCatBtnText, { color: '#16A34A' }]}>New Category</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                {/* Received Into (User Accounts) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Received Into</Text>
-                  <View style={styles.pillSelectorRow}>
-                    {accounts.map((acc) => (
-                      <TouchableOpacity
-                        key={acc.id}
-                        style={[styles.accountPill, accountId === acc.id && styles.accountPillIncomeActive]}
-                        onPress={() => setAccountId(acc.id)}
-                      >
-                        <Text style={styles.accountEmoji}>{getAccountEmoji(acc.type)}</Text>
-                        <Text style={[styles.accountPillText, accountId === acc.id && styles.accountPillTextActive]}>
-                          {acc.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                    <TouchableOpacity
-                      style={styles.addAccountBtn}
-                      onPress={() => handleOpenAddAccount('source')}
-                    >
-                      <AppIcon name="Plus" size={13} color="#16A34A" />
-                      <Text style={[styles.addAccountBtnText, { color: '#16A34A' }]}>Add Account</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                {/* Payment Method for Bank/Card accounts */}
-                {selectedAccount?.type !== AccountType.CASH &&
-                  selectedAccount?.type !== AccountType.WALLET && (
-                    <View style={styles.formGroup}>
-                      <Text style={styles.inputLabel}>Received Via</Text>
-                      <View style={styles.pillSelectorRow}>
-                        {BANK_PAYMENT_METHOD_OPTIONS.map((method) => {
-                          const isSelected = paymentMethod === method.key;
-                          return (
-                            <TouchableOpacity
-                              key={method.key}
-                              style={[styles.smallPill, isSelected && styles.smallPillActive]}
-                              onPress={() => setPaymentMethod(method.key)}
-                            >
-                              <Text style={[styles.smallPillText, isSelected && styles.smallPillTextActive]}>
-                                {method.label}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  )}
-
-                {/* Received From (Required) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Received From (Source / Payer) *</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="e.g. Employer, Client Name, Dividend"
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={merchant}
-                    onChangeText={setMerchant}
-                  />
-                </View>
-
-                {/* Note (Optional) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Note (Optional)</Text>
-                  <TextInput
-                    style={[styles.textInput, styles.notesInput]}
-                    placeholder="Add contextual note or reference..."
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={notes}
-                    onChangeText={setNotes}
-                    multiline
-                    numberOfLines={2}
-                  />
-                </View>
-              </>
-            )}
-
-            {/* ======================================================== */}
-            {/* 3. TRANSFER FORM (NO Category, NO Payment Method)        */}
-            {/* ======================================================== */}
-            {type === TransactionType.TRANSFER && (
-              <>
-                <View style={styles.transferFlowCard}>
-                  {/* Transfer From */}
-                  <View style={styles.formGroup}>
-                    <Text style={styles.inputLabel}>Transfer From</Text>
-                    <View style={styles.pillSelectorRow}>
-                      {accounts.map((acc) => (
-                        <TouchableOpacity
-                          key={acc.id}
-                          style={[styles.accountPill, accountId === acc.id && styles.accountPillTransferActive]}
-                          onPress={() => setAccountId(acc.id)}
-                        >
-                          <Text style={styles.accountEmoji}>{getAccountEmoji(acc.type)}</Text>
-                          <Text style={[styles.accountPillText, accountId === acc.id && styles.accountPillTextActive]}>
-                            {acc.name}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                      <TouchableOpacity
-                        style={styles.addAccountBtn}
-                        onPress={() => handleOpenAddAccount('source')}
-                      >
-                        <AppIcon name="Plus" size={13} color={colors.navyPrimary} />
-                        <Text style={[styles.addAccountBtnText, { color: colors.navyPrimary }]}>Add Account</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-
-                  <View style={styles.transferArrowRow}>
-                    <View style={styles.transferArrowBadge}>
-                      <AppIcon name="ArrowDown" size={16} color={colors.navyPrimary} />
-                    </View>
-                  </View>
-
-                  {/* Transfer To */}
-                  <View style={styles.formGroup}>
-                    <Text style={styles.inputLabel}>Transfer To</Text>
-                    <View style={styles.pillSelectorRow}>
-                      {accounts.map((acc) => {
-                        const isSource = acc.id === accountId;
-                        const isSelected = destinationAccountId === acc.id;
+                    <View style={styles.categoryPillsWrap}>
+                      {availableCategories.map((cat) => {
+                        const isSelected = category === cat.name;
+                        const isDeleting = deletingCategoryId === cat.id;
+                        const iconCfg = getCategoryIconConfig(cat.name, isDark);
                         return (
-                          <TouchableOpacity
-                            key={acc.id}
-                            disabled={isSource}
-                            style={[
-                              styles.accountPill,
-                              isSelected && styles.accountPillTransferActive,
-                              isSource && styles.accountPillDisabled,
-                            ]}
-                            onPress={() => setDestinationAccountId(acc.id)}
-                          >
-                            <Text style={styles.accountEmoji}>{getAccountEmoji(acc.type)}</Text>
-                            <Text
+                          <View key={cat.id} style={styles.categoryChipOuter}>
+                            <TouchableOpacity
+                              delayPressIn={0}
                               style={[
-                                styles.accountPillText,
-                                isSelected && styles.accountPillTextActive,
-                                isSource && styles.accountPillTextDisabled,
+                                styles.categoryChip,
+                                isSelected && {
+                                  backgroundColor: pillBg,
+                                  borderColor: pillBorder,
+                                },
                               ]}
+                              onPress={() => {
+                                setDeletingCategoryId(null);
+                                setCategory(cat.name);
+                                setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
+                              }}
+                              onLongPress={() => {
+                                if (!cat.id.startsWith('default-')) {
+                                  setDeletingCategoryId(isDeleting ? null : cat.id);
+                                }
+                              }}
+                              delayLongPress={350}
                             >
-                              {acc.name} {isSource ? '(Source)' : ''}
-                            </Text>
-                          </TouchableOpacity>
+                              <AppIcon
+                                name={iconCfg.iconName}
+                                size={13}
+                                color={isSelected ? pillTint : iconCfg.iconColor}
+                              />
+                              <Text
+                                style={[
+                                  styles.categoryChipText,
+                                  isSelected && { color: pillTint, fontWeight: '700' },
+                                ]}
+                              >
+                                {cat.name}
+                              </Text>
+                            </TouchableOpacity>
+                            {isDeleting ? (
+                              <TouchableOpacity
+                                style={styles.categoryDeleteBadge}
+                                onPress={() => handleDeleteCategory(cat)}
+                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                delayPressIn={0}
+                              >
+                                <AppIcon name="X" size={10} color="#FFFFFF" strokeWidth={3} />
+                              </TouchableOpacity>
+                            ) : null}
+                          </View>
                         );
                       })}
                       <TouchableOpacity
-                        style={styles.addAccountBtn}
-                        onPress={() => handleOpenAddAccount('destination')}
+                        delayPressIn={0}
+                        style={[styles.createCatBtn, { borderColor: pillBorder }]}
+                        onPress={() => {
+                          setDeletingCategoryId(null);
+                          setIsCreatingCategory(true);
+                        }}
                       >
-                        <AppIcon name="Plus" size={13} color={colors.navyPrimary} />
-                        <Text style={[styles.addAccountBtnText, { color: colors.navyPrimary }]}>Add Account</Text>
+                        <AppIcon name="Plus" size={13} color={pillTint} />
+                        <Text style={[styles.createCatBtnText, { color: pillTint }]}>
+                          New Category
+                        </Text>
                       </TouchableOpacity>
                     </View>
                   </View>
-                </View>
 
-                {/* Note (Optional) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Note (Optional)</Text>
-                  <TextInput
-                    style={[styles.textInput, styles.notesInput]}
-                    placeholder="Add contextual note or reference..."
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={notes}
-                    onChangeText={setNotes}
-                    multiline
-                    numberOfLines={2}
-                  />
-                </View>
-              </>
-            )}
+                  <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
 
-            {/* ======================================================== */}
-            {/* 4. REFUND FORM (NO Payment Method)                       */}
-            {/* ======================================================== */}
-            {type === TransactionType.REFUND && (
-              <>
-                {/* Received Into */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Received Into</Text>
-                  <View style={styles.pillSelectorRow}>
-                    {accounts.map((acc) => (
-                      <TouchableOpacity
-                        key={acc.id}
-                        style={[styles.accountPill, accountId === acc.id && styles.accountPillRefundActive]}
-                        onPress={() => setAccountId(acc.id)}
-                      >
-                        <Text style={styles.accountEmoji}>{getAccountEmoji(acc.type)}</Text>
-                        <Text style={[styles.accountPillText, accountId === acc.id && styles.accountPillTextActive]}>
-                          {acc.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                    <TouchableOpacity
-                      style={styles.addAccountBtn}
-                      onPress={() => handleOpenAddAccount('source')}
-                    >
-                      <AppIcon name="Plus" size={13} color="#0284C7" />
-                      <Text style={[styles.addAccountBtnText, { color: '#0284C7' }]}>Add Account</Text>
-                    </TouchableOpacity>
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Paid From</Text>
+                    {renderAccountPills(accountId, setAccountId, 'source')}
                   </View>
+
+                  {selectedAccount?.type !== AccountType.CASH &&
+                  selectedAccount?.type !== AccountType.WALLET ? (
+                    <>
+                      <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
+                      {renderPaymentMethods('Payment Method')}
+                    </>
+                  ) : null}
                 </View>
+              ) : null}
 
-                {/* Refund For: the expense being refunded (required) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Refund/Cashback For *</Text>
-                  {refundTarget ? (
-                    <View style={styles.refundTargetCard} testID="refund-target-card">
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.refundTargetTitle} numberOfLines={1}>
-                          {refundTarget.payee || 'Expense'}
-                        </Text>
-                        <Text style={styles.refundTargetMeta}>
-                          {formatPaise(refundTarget.amountMinor)} spent{' '}
-                          {describeTransactionDay(refundTarget.occurredAt)}
-                          {refundTarget.refundableMinor !== null &&
-                          refundTarget.refundableMinor !== refundTarget.amountMinor
-                            ? ` · ${formatPaise(refundTarget.refundableMinor)} not yet refunded`
-                            : ''}
-                        </Text>
-                      </View>
-                      {!isEditing && (
-                        <TouchableOpacity
-                          onPress={clearRefundTarget}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          style={styles.refundChangeBtn}
-                        >
-                          <Text style={styles.refundChangeText}>Change</Text>
-                        </TouchableOpacity>
-                      )}
+              {/* ============ INCOME ============ */}
+              {type === TransactionType.INCOME ? (
+                <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.labelRow}>
+                      <Text style={styles.sectionLabel}>Category</Text>
+                      <Text style={styles.labelHint}>Hold to remove</Text>
                     </View>
-                  ) : (
-                    <View style={styles.refundBrowser}>
-                      <View style={styles.refundDayNav}>
-                        <TouchableOpacity
-                          style={[styles.refundDayArrow, !canBrowseBack && styles.refundDayArrowDisabled]}
-                          onPress={() => shiftRefundBrowseDay(-1)}
-                          disabled={!canBrowseBack}
-                          accessibilityLabel="Previous day"
-                          testID="refund-day-prev"
-                        >
-                          <AppIcon name="ChevronLeft" size={16} color={isDark ? '#E4E4E7' : '#0F172A'} />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.refundDayLabelBtn}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            setDatePickerTarget('refundBrowse');
-                          }}
-                          accessibilityLabel="Pick a day"
-                          testID="refund-day-label"
-                        >
-                          <AppIcon name="Calendar" size={13} color={isDark ? '#A1A1AA' : '#475569'} />
-                          <Text style={styles.refundDayLabel}>
-                            {refundBrowseDate.toLocaleDateString('en-IN', {
-                              weekday: 'short',
-                              day: 'numeric',
-                              month: 'short',
-                              year:
-                                refundBrowseDate.getFullYear() !== todayStart.getFullYear()
-                                  ? 'numeric'
-                                  : undefined,
-                            })}
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[styles.refundDayArrow, !canBrowseForward && styles.refundDayArrowDisabled]}
-                          onPress={() => shiftRefundBrowseDay(1)}
-                          disabled={!canBrowseForward}
-                          accessibilityLabel="Next day"
-                          testID="refund-day-next"
-                        >
-                          <AppIcon name="ChevronRight" size={16} color={isDark ? '#E4E4E7' : '#0F172A'} />
-                        </TouchableOpacity>
-                      </View>
-
-                      {refundDayLoading ? (
-                        <CompactListSkeleton count={2} />
-                      ) : refundDayError ? (
-                        <Text style={styles.refundEmptyText}>{refundDayError}</Text>
-                      ) : refundDayExpenses.length === 0 ? (
-                        <Text style={styles.refundEmptyText}>
-                          No expenses on this day. Use the arrows or the date to look on another day.
-                        </Text>
-                      ) : (
-                        refundDayExpenses.map((exp) => {
-                          const refundable = exp.refundableMinor ?? exp.amountMinor ?? '0';
-                          const fullyRefunded = toPaiseBigInt(refundable) <= 0n;
-                          const partly = !fullyRefunded && refundable !== exp.amountMinor;
-                          return (
+                    <View style={styles.categoryPillsWrap}>
+                      {availableCategories.map((cat) => {
+                        const isSelected = category === cat.name;
+                        const isDeleting = deletingCategoryId === cat.id;
+                        const iconCfg = getCategoryIconConfig(cat.name, isDark);
+                        return (
+                          <View key={cat.id} style={styles.categoryChipOuter}>
                             <TouchableOpacity
-                              key={exp.id}
-                              style={styles.refundExpenseRow}
-                              onPress={() => selectRefundExpense(exp)}
-                              testID={`refund-expense-${exp.id}`}
+                              delayPressIn={0}
+                              style={[
+                                styles.categoryChip,
+                                isSelected && {
+                                  backgroundColor: typeMeta.pillBg,
+                                  borderColor: typeMeta.border,
+                                },
+                              ]}
+                              onPress={() => {
+                                setDeletingCategoryId(null);
+                                setCategory(cat.name);
+                                setCategoryId(cat.id.startsWith('default-') ? undefined : cat.id);
+                              }}
+                              onLongPress={() => {
+                                if (!cat.id.startsWith('default-')) {
+                                  setDeletingCategoryId(isDeleting ? null : cat.id);
+                                }
+                              }}
+                              delayLongPress={350}
                             >
-                              <View style={{ flex: 1 }}>
-                                <Text style={styles.refundTargetTitle} numberOfLines={1}>
-                                  {exp.merchant || exp.category}
-                                </Text>
-                                <Text style={styles.refundTargetMeta} numberOfLines={1}>
-                                  {exp.category} · {formatTransactionTime(exp.incurredAt)}
-                                  {exp.accountName ? ` · ${exp.accountName}` : ''}
-                                </Text>
-                              </View>
-                              <View style={{ alignItems: 'flex-end' }}>
-                                <Text style={styles.refundExpenseAmount}>{formatPaise(exp.amountMinor)}</Text>
-                                {(fullyRefunded || partly) && (
-                                  <Text style={styles.refundTargetMeta}>
-                                    {fullyRefunded ? 'Refunded' : `${formatPaise(refundable)} not refunded`}
-                                  </Text>
-                                )}
-                              </View>
+                              <AppIcon
+                                name={iconCfg.iconName}
+                                size={13}
+                                color={isSelected ? typeMeta.color : iconCfg.iconColor}
+                              />
+                              <Text
+                                style={[
+                                  styles.categoryChipText,
+                                  isSelected && { color: typeMeta.color, fontWeight: '700' },
+                                ]}
+                              >
+                                {cat.name}
+                              </Text>
                             </TouchableOpacity>
-                          );
-                        })
-                      )}
+                            {isDeleting ? (
+                              <TouchableOpacity
+                                style={styles.categoryDeleteBadge}
+                                onPress={() => handleDeleteCategory(cat)}
+                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                delayPressIn={0}
+                              >
+                                <AppIcon name="X" size={10} color="#FFFFFF" strokeWidth={3} />
+                              </TouchableOpacity>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                      <TouchableOpacity
+                        delayPressIn={0}
+                        style={[styles.createCatBtn, { borderColor: typeMeta.border }]}
+                        onPress={() => {
+                          setDeletingCategoryId(null);
+                          setIsCreatingCategory(true);
+                        }}
+                      >
+                        <AppIcon name="Plus" size={13} color={typeMeta.color} />
+                        <Text style={[styles.createCatBtnText, { color: typeMeta.color }]}>
+                          New Category
+                        </Text>
+                      </TouchableOpacity>
                     </View>
-                  )}
-                </View>
+                  </View>
 
-                {/* Original Merchant / Payee (Required) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Received From</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="e.g. Amazon, Paytm Cashback, Airline"
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={merchant}
-                    onChangeText={setMerchant}
-                  />
-                </View>
+                  <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
 
-                {/* Note (Optional) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Note (Optional)</Text>
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Received Into</Text>
+                    {renderAccountPills(accountId, setAccountId, 'source')}
+                  </View>
+
+                  {selectedAccount?.type !== AccountType.CASH &&
+                  selectedAccount?.type !== AccountType.WALLET ? (
+                    <>
+                      <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
+                      {renderPaymentMethods('Received Via')}
+                    </>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {/* ============ TRANSFER ============ */}
+              {type === TransactionType.TRANSFER ? (
+                <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Transfer From</Text>
+                    {renderAccountPills(accountId, setAccountId, 'source')}
+                  </View>
+
+                  <View style={styles.transferArrowRow}>
+                    <View style={[styles.transferArrowLine, { backgroundColor: hairline }]} />
+                    <View style={[styles.transferArrowBadge, { backgroundColor: pillBg, borderColor: pillBorder }]}>
+                      <AppIcon name="ArrowDown" size={14} color={pillTint} />
+                    </View>
+                    <View style={[styles.transferArrowLine, { backgroundColor: hairline }]} />
+                  </View>
+
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Transfer To</Text>
+                    {renderAccountPills(
+                      destinationAccountId,
+                      setDestinationAccountId,
+                      'destination',
+                      accountId,
+                    )}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* ============ REFUND ============ */}
+              {type === TransactionType.REFUND ? (
+                <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Received Into</Text>
+                    {renderAccountPills(accountId, setAccountId, 'source')}
+                  </View>
+
+                  <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
+
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Refund/Cashback For *</Text>
+                    {refundTarget ? (
+                      <View
+                        style={[
+                          styles.refundTargetCard,
+                          { borderColor: typeMeta.border, backgroundColor: typeMeta.bg },
+                        ]}
+                        testID="refund-target-card"
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.refundTargetTitle, { color: textPrimary }]} numberOfLines={1}>
+                            {refundTarget.payee || 'Expense'}
+                          </Text>
+                          <Text style={[styles.refundTargetMeta, { color: textMuted }]}>
+                            {formatPaise(refundTarget.amountMinor)} spent{' '}
+                            {describeTransactionDay(refundTarget.occurredAt)}
+                            {refundTarget.refundableMinor !== null &&
+                            refundTarget.refundableMinor !== refundTarget.amountMinor
+                              ? ` · ${formatPaise(refundTarget.refundableMinor)} not yet refunded`
+                              : ''}
+                          </Text>
+                        </View>
+                        {!isEditing ? (
+                          <TouchableOpacity
+                            delayPressIn={0}
+                            onPress={clearRefundTarget}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            style={[styles.refundChangeBtn, { backgroundColor: cardBg, borderColor: cardBorder }]}
+                          >
+                            <Text style={[styles.refundChangeText, { color: typeMeta.color }]}>
+                              Change
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <View style={styles.refundBrowser}>
+                        <View style={styles.refundDayNav}>
+                          <TouchableOpacity
+                            delayPressIn={0}
+                            style={[
+                              styles.refundDayArrow,
+                              !canBrowseBack && styles.refundDayArrowDisabled,
+                            ]}
+                            onPress={() => shiftRefundBrowseDay(-1)}
+                            disabled={!canBrowseBack}
+                            accessibilityLabel="Previous day"
+                            testID="refund-day-prev"
+                          >
+                            <AppIcon name="ChevronLeft" size={16} color={textPrimary} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            delayPressIn={0}
+                            style={styles.refundDayLabelBtn}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setDatePickerTarget('refundBrowse');
+                            }}
+                            accessibilityLabel="Pick a day"
+                            testID="refund-day-label"
+                          >
+                            <AppIcon name="Calendar" size={13} color={pillTint} />
+                            <Text style={[styles.refundDayLabel, { color: textPrimary }]}>
+                              {refundBrowseDate.toLocaleDateString('en-IN', {
+                                weekday: 'short',
+                                day: 'numeric',
+                                month: 'short',
+                                year:
+                                  refundBrowseDate.getFullYear() !== todayStart.getFullYear()
+                                    ? 'numeric'
+                                    : undefined,
+                              })}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            delayPressIn={0}
+                            style={[
+                              styles.refundDayArrow,
+                              !canBrowseForward && styles.refundDayArrowDisabled,
+                            ]}
+                            onPress={() => shiftRefundBrowseDay(1)}
+                            disabled={!canBrowseForward}
+                            accessibilityLabel="Next day"
+                            testID="refund-day-next"
+                          >
+                            <AppIcon name="ChevronRight" size={16} color={textPrimary} />
+                          </TouchableOpacity>
+                        </View>
+
+                        {refundDayLoading ? (
+                          <CompactListSkeleton count={2} />
+                        ) : refundDayError ? (
+                          <Text style={[styles.refundEmptyText, { color: textMuted }]}>
+                            {refundDayError}
+                          </Text>
+                        ) : refundDayExpenses.length === 0 ? (
+                          <Text style={[styles.refundEmptyText, { color: textMuted }]}>
+                            No expenses on this day. Try another date above.
+                          </Text>
+                        ) : (
+                          refundDayExpenses.map((exp, idx) => {
+                            const refundable = exp.refundableMinor ?? exp.amountMinor ?? '0';
+                            const fullyRefunded = toPaiseBigInt(refundable) <= 0n;
+                            const partly = !fullyRefunded && refundable !== exp.amountMinor;
+                            return (
+                              <TouchableOpacity
+                                key={exp.id}
+                                delayPressIn={0}
+                                style={[
+                                  styles.refundExpenseRow,
+                                  idx > 0 && {
+                                    borderTopWidth: StyleSheet.hairlineWidth,
+                                    borderTopColor: hairline,
+                                  },
+                                ]}
+                                onPress={() => selectRefundExpense(exp)}
+                                testID={`refund-expense-${exp.id}`}
+                              >
+                                <View style={{ flex: 1 }}>
+                                  <Text
+                                    style={[styles.refundTargetTitle, { color: textPrimary }]}
+                                    numberOfLines={1}
+                                  >
+                                    {exp.merchant || exp.category}
+                                  </Text>
+                                  <Text
+                                    style={[styles.refundTargetMeta, { color: textMuted }]}
+                                    numberOfLines={1}
+                                  >
+                                    {exp.category} · {formatTransactionTime(exp.incurredAt)}
+                                    {exp.accountName ? ` · ${exp.accountName}` : ''}
+                                  </Text>
+                                </View>
+                                <View style={{ alignItems: 'flex-end' }}>
+                                  <Text style={[styles.refundExpenseAmount, { color: textPrimary }]}>
+                                    {formatPaise(exp.amountMinor)}
+                                  </Text>
+                                  {fullyRefunded || partly ? (
+                                    <Text style={[styles.refundTargetMeta, { color: textMuted }]}>
+                                      {fullyRefunded
+                                        ? 'Refunded'
+                                        : `${formatPaise(refundable)} left`}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })
+                        )}
+                      </View>
+                    )}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* ============ ADJUSTMENT ============ */}
+              {type === TransactionType.ADJUSTMENT ? (
+                <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Account</Text>
+                    {renderAccountPills(accountId, setAccountId, 'source')}
+                  </View>
+
+                  <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
+
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Direction</Text>
+                    <View style={styles.directionRow}>
+                      <TouchableOpacity
+                        delayPressIn={0}
+                        style={[
+                          styles.directionBtn,
+                          adjustmentDirection === AdjustmentDirection.INCREASE && {
+                            backgroundColor: isDark ? 'rgba(107,223,185,0.14)' : '#ECFDF5',
+                            borderColor: isDark ? '#6BDFB9' : '#059669',
+                          },
+                        ]}
+                        onPress={() => setAdjustmentDirection(AdjustmentDirection.INCREASE)}
+                      >
+                        <AppIcon
+                          name="Plus"
+                          size={15}
+                          color={
+                            adjustmentDirection === AdjustmentDirection.INCREASE
+                              ? isDark
+                                ? '#6BDFB9'
+                                : '#059669'
+                              : textMuted
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.directionBtnText,
+                            adjustmentDirection === AdjustmentDirection.INCREASE && {
+                              color: isDark ? '#6BDFB9' : '#059669',
+                            },
+                          ]}
+                        >
+                          Increase (+)
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        delayPressIn={0}
+                        style={[
+                          styles.directionBtn,
+                          adjustmentDirection === AdjustmentDirection.DECREASE && {
+                            backgroundColor: isDark ? 'rgba(251,113,133,0.14)' : '#FFF1F2',
+                            borderColor: isDark ? '#FB7185' : '#E11D48',
+                          },
+                        ]}
+                        onPress={() => setAdjustmentDirection(AdjustmentDirection.DECREASE)}
+                      >
+                        <AppIcon
+                          name="Minus"
+                          size={15}
+                          color={
+                            adjustmentDirection === AdjustmentDirection.DECREASE
+                              ? isDark
+                                ? '#FB7185'
+                                : '#E11D48'
+                              : textMuted
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.directionBtnText,
+                            adjustmentDirection === AdjustmentDirection.DECREASE && {
+                              color: isDark ? '#FB7185' : '#E11D48',
+                            },
+                          ]}
+                        >
+                          Decrease (-)
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
+
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionLabel}>Reason (Required)</Text>
+                    <TextInput
+                      style={[styles.textInput, styles.notesInput]}
+                      placeholder="e.g. Cash count reconciliation, bank fee correction..."
+                      placeholderTextColor={isDark ? 'rgba(255,255,255,0.34)' : '#94A3B8'}
+                      value={reason}
+                      onChangeText={setReason}
+                      multiline
+                      numberOfLines={2}
+                    />
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Optional Note Card (Expense, Income, Transfer, Refund) */}
+              {type !== TransactionType.ADJUSTMENT ? (
+                <View style={[styles.noteCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+                  <Text style={styles.sectionLabel}>Note (Optional)</Text>
                   <TextInput
-                    style={[styles.textInput, styles.notesInput]}
+                    style={styles.noteInputClean}
                     placeholder="Add contextual note or reference..."
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
+                    placeholderTextColor={isDark ? 'rgba(255,255,255,0.34)' : '#94A3B8'}
                     value={notes}
                     onChangeText={setNotes}
                     multiline
                     numberOfLines={2}
                   />
                 </View>
-              </>
-            )}
+              ) : null}
 
-            {/* ======================================================== */}
-            {/* 5. ADJUSTMENT FORM (NO Category, NO Payment Method)      */}
-            {/* ======================================================== */}
-            {type === TransactionType.ADJUSTMENT && (
-              <>
-                {/* Account */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Account</Text>
-                  <View style={styles.pillSelectorRow}>
-                    {accounts.map((acc) => (
-                      <TouchableOpacity
-                        key={acc.id}
-                        style={[styles.accountPill, accountId === acc.id && styles.accountPillAdjustmentActive]}
-                        onPress={() => setAccountId(acc.id)}
-                      >
-                        <Text style={styles.accountEmoji}>{getAccountEmoji(acc.type)}</Text>
-                        <Text style={[styles.accountPillText, accountId === acc.id && styles.accountPillTextActive]}>
-                          {acc.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+              {/* Inline New Category Creator */}
+              {isCreatingCategory ? (
+                <View style={[styles.inlineCard, { backgroundColor: cardBg, borderColor: pillBorder }]}>
+                  <View style={styles.inlineHeader}>
+                    <Text style={[styles.inlineTitle, { color: textPrimary }]}>New Custom Category</Text>
                     <TouchableOpacity
-                      style={styles.addAccountBtn}
-                      onPress={() => handleOpenAddAccount('source')}
+                      delayPressIn={0}
+                      onPress={() => {
+                        setIsCreatingCategory(false);
+                        setNewCategoryName('');
+                      }}
                     >
-                      <AppIcon name="Plus" size={13} color="#D97706" />
-                      <Text style={[styles.addAccountBtnText, { color: '#D97706' }]}>Add Account</Text>
+                      <AppIcon name="X" size={16} color={textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.inlineRow}>
+                    <TextInput
+                      style={[styles.inlineInput, { flex: 1 }]}
+                      placeholder="Category name..."
+                      placeholderTextColor={textMuted}
+                      value={newCategoryName}
+                      onChangeText={setNewCategoryName}
+                      autoFocus
+                    />
+                    <TouchableOpacity
+                      delayPressIn={0}
+                      style={[styles.inlinePillBtn, { backgroundColor: pillBg, borderColor: pillBorder }]}
+                      onPress={handleCreateCategory}
+                      disabled={creatingCategoryLoading}
+                    >
+                      {creatingCategoryLoading ? (
+                        <ActivityIndicator size="small" color={pillTint} />
+                      ) : (
+                        <Text style={[styles.inlinePillBtnText, { color: pillTint }]}>Add</Text>
+                      )}
                     </TouchableOpacity>
                   </View>
                 </View>
+              ) : null}
 
-                {/* Direction */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Direction</Text>
-                  <View style={styles.directionRow}>
+              {/* Inline Add Account Creator */}
+              {isAddingAccount ? (
+                <View style={[styles.inlineCard, { backgroundColor: cardBg, borderColor: pillBorder }]}>
+                  <View style={styles.inlineHeader}>
+                    <Text style={[styles.inlineTitle, { color: textPrimary }]}>
+                      Add New Account ({addAccountTarget === 'destination' ? 'Transfer To' : 'Account'})
+                    </Text>
                     <TouchableOpacity
-                      style={[
-                        styles.directionBtn,
-                        adjustmentDirection === AdjustmentDirection.INCREASE && styles.directionIncreaseActive,
-                      ]}
-                      onPress={() => setAdjustmentDirection(AdjustmentDirection.INCREASE)}
+                      delayPressIn={0}
+                      onPress={() => setIsAddingAccount(false)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <AppIcon
-                        name="Plus"
-                        size={16}
-                        color={adjustmentDirection === AdjustmentDirection.INCREASE ? '#FFFFFF' : '#16A34A'}
-                      />
-                      <Text
-                        style={[
-                          styles.directionBtnText,
-                          adjustmentDirection === AdjustmentDirection.INCREASE && styles.directionBtnTextActive,
-                        ]}
-                      >
-                        Increase (+)
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.directionBtn,
-                        adjustmentDirection === AdjustmentDirection.DECREASE && styles.directionDecreaseActive,
-                      ]}
-                      onPress={() => setAdjustmentDirection(AdjustmentDirection.DECREASE)}
-                    >
-                      <AppIcon
-                        name="Minus"
-                        size={16}
-                        color={adjustmentDirection === AdjustmentDirection.DECREASE ? '#FFFFFF' : '#DC2626'}
-                      />
-                      <Text
-                        style={[
-                          styles.directionBtnText,
-                          adjustmentDirection === AdjustmentDirection.DECREASE && styles.directionBtnTextActive,
-                        ]}
-                      >
-                        Decrease (-)
-                      </Text>
+                      <AppIcon name="X" size={16} color={textMuted} />
                     </TouchableOpacity>
                   </View>
-                </View>
 
-                {/* Reason (Required for Adjustment!) */}
-                <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Reason (Required)</Text>
                   <TextInput
-                    style={[styles.textInput, styles.notesInput]}
-                    placeholder="e.g. Cash count reconciliation, bank fee correction..."
-                    placeholderTextColor={isDark ? '#52525B' : '#94A3B8'}
-                    value={reason}
-                    onChangeText={setReason}
-                    multiline
-                    numberOfLines={2}
-                  />
-                </View>
-              </>
-            )}
-
-            {/* Inline New Category Creator */}
-            {isCreatingCategory && (
-              <View style={styles.inlineCreateCatBox}>
-                <Text style={styles.inlineCreateCatTitle}>+ New Custom Category</Text>
-                <View style={styles.inlineCreateCatRow}>
-                  <TextInput
-                    style={styles.inlineCatInput}
-                    placeholder="Category name..."
-                    placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
-                    value={newCategoryName}
-                    onChangeText={setNewCategoryName}
+                    style={styles.inlineInput}
+                    placeholder="Account name (e.g. HDFC Savings, Paytm Wallet)"
+                    placeholderTextColor={textMuted}
+                    value={newAccountName}
+                    onChangeText={setNewAccountName}
                     autoFocus
                   />
+
+                  <View style={styles.accountTypeRow}>
+                    {[
+                      { type: AccountType.BANK, label: 'Bank', icon: 'Landmark' as AppIconName },
+                      { type: AccountType.CASH, label: 'Cash', icon: 'Banknote' as AppIconName },
+                      { type: AccountType.WALLET, label: 'Wallet', icon: 'Wallet' as AppIconName },
+                      { type: AccountType.CREDIT_CARD, label: 'Card', icon: 'Tag' as AppIconName },
+                    ].map((t) => {
+                      const active = newAccountType === t.type;
+                      return (
+                        <TouchableOpacity
+                          key={t.type}
+                          delayPressIn={0}
+                          style={[
+                            styles.accTypePill,
+                            active && { backgroundColor: pillBg, borderColor: pillBorder },
+                          ]}
+                          onPress={() => setNewAccountType(t.type)}
+                        >
+                          <AppIcon name={t.icon} size={13} color={active ? pillTint : textMuted} />
+                          <Text
+                            style={[
+                              styles.accTypeLabel,
+                              active && { color: pillTint, fontWeight: '700' },
+                            ]}
+                          >
+                            {t.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <TextInput
+                    style={styles.inlineInput}
+                    placeholder="Initial balance (optional, ₹)"
+                    placeholderTextColor={textMuted}
+                    keyboardType="numeric"
+                    value={newAccountBalance}
+                    onChangeText={setNewAccountBalance}
+                  />
+
                   <TouchableOpacity
-                    style={styles.inlineCatSaveBtn}
-                    onPress={handleCreateCategory}
-                    disabled={creatingCategoryLoading}
+                    delayPressIn={0}
+                    style={[styles.inlineCreateBtn, { backgroundColor: pillBg, borderColor: pillBorder }]}
+                    onPress={handleCreateAccount}
+                    disabled={addingAccountLoading}
                   >
-                    {creatingCategoryLoading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    {addingAccountLoading ? (
+                      <ActivityIndicator size="small" color={pillTint} />
                     ) : (
-                      <Text style={styles.inlineCatSaveBtnText}>Add</Text>
+                      <Text style={[styles.inlinePillBtnText, { color: pillTint }]}>
+                        Create Account
+                      </Text>
                     )}
                   </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.inlineCatCancelBtn}
-                    onPress={() => {
-                      setIsCreatingCategory(false);
-                      setNewCategoryName('');
-                    }}
-                  >
-                    <AppIcon name="X" size={16} color={isDark ? '#A1A1AA' : '#64748B'} />
-                  </TouchableOpacity>
                 </View>
-              </View>
-            )}
+              ) : null}
+            </>
+          )}
 
-            {/* Inline Add Account Creator */}
-            {isAddingAccount && (
-              <View style={styles.inlineAddAccountBox}>
-                <View style={styles.inlineAddAccountHeader}>
-                  <Text style={styles.inlineAddAccountTitle}>
-                    + Add New Account ({addAccountTarget === 'destination' ? 'Transfer To' : 'Account'})
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => setIsAddingAccount(false)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <AppIcon name="X" size={16} color={isDark ? '#A1A1AA' : '#64748B'} />
-                  </TouchableOpacity>
-                </View>
+          <View style={{ height: 12 }} />
+        </ScrollView>
 
-                <TextInput
-                  style={styles.inlineAccInput}
-                  placeholder="Account name (e.g. HDFC Savings, Paytm Wallet)"
-                  placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
-                  value={newAccountName}
-                  onChangeText={setNewAccountName}
-                  autoFocus
-                />
-
-                <View style={styles.accountTypeRow}>
-                  {[
-                    { type: AccountType.BANK, label: 'Bank', emoji: '🏦' },
-                    { type: AccountType.CASH, label: 'Cash', emoji: '💵' },
-                    { type: AccountType.WALLET, label: 'Wallet', emoji: '👛' },
-                    { type: AccountType.CREDIT_CARD, label: 'Card', emoji: '💳' },
-                  ].map((t) => (
-                    <TouchableOpacity
-                      key={t.type}
-                      style={[
-                        styles.accTypePill,
-                        newAccountType === t.type && styles.accTypePillActive,
-                      ]}
-                      onPress={() => setNewAccountType(t.type)}
-                    >
-                      <Text style={styles.accTypeEmoji}>{t.emoji}</Text>
-                      <Text
-                        style={[
-                          styles.accTypeLabel,
-                          newAccountType === t.type && styles.accTypeLabelActive,
-                        ]}
-                      >
-                        {t.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                <TextInput
-                  style={styles.inlineAccInput}
-                  placeholder="Initial balance (optional, ₹)"
-                  placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
-                  keyboardType="numeric"
-                  value={newAccountBalance}
-                  onChangeText={setNewAccountBalance}
-                />
-
-                <TouchableOpacity
-                  style={styles.inlineAccSaveBtn}
-                  onPress={handleCreateAccount}
-                  disabled={addingAccountLoading}
-                >
-                  {addingAccountLoading ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.inlineAccSaveBtnText}>Create Account</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
-
-            <View style={{ height: 24 }} />
-          </ScrollView>
-
-          {/* Action Footer */}
-          <View style={styles.sheetFooter}>
-            {isEditing && onDelete && (
-              <TouchableOpacity
-                style={styles.deleteBtn}
-                onPress={handleDelete}
-                activeOpacity={0.8}
-              >
-                <AppIcon name="Trash2" size={18} color="#EF4444" />
-              </TouchableOpacity>
-            )}
-
+        {/* Pinned Action Footer */}
+        <View
+          style={[
+            styles.sheetFooter,
+            { borderTopColor: hairline, backgroundColor: isDark ? '#000000' : '#FAFCFF' },
+          ]}
+        >
+          {isEditing && onDelete ? (
             <TouchableOpacity
-              style={[
-                styles.saveBtn,
-                submitting && styles.saveBtnDisabled,
-                type === TransactionType.INCOME && styles.saveBtnIncome,
-                type === TransactionType.TRANSFER && styles.saveBtnTransfer,
-                type === TransactionType.REFUND && styles.saveBtnRefund,
-                type === TransactionType.ADJUSTMENT && styles.saveBtnAdjustment,
-              ]}
-              onPress={handleSave}
-              disabled={submitting}
-              activeOpacity={0.85}
+              delayPressIn={0}
+              style={styles.deleteBtn}
+              onPress={handleDelete}
+              activeOpacity={0.8}
             >
-              {submitting ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={styles.saveBtnText}>
+              <AppIcon name="Trash2" size={18} color={isDark ? '#FB7185' : '#E11D48'} />
+            </TouchableOpacity>
+          ) : null}
+
+          <TouchableOpacity
+            delayPressIn={0}
+            style={[
+              styles.saveBtn,
+              {
+                backgroundColor: pillBg,
+                borderColor: pillBorder,
+              },
+              type === TransactionType.INCOME && {
+                backgroundColor: isDark ? '#000000' : '#ECFDF5',
+                borderColor: isDark ? 'rgba(107, 223, 185, 0.45)' : '#A7F3D0',
+              },
+              type === TransactionType.REFUND && {
+                backgroundColor: isDark ? '#000000' : '#EEF2FF',
+                borderColor: isDark ? 'rgba(184, 185, 252, 0.45)' : '#C7D2FE',
+              },
+              submitting && styles.saveBtnDisabled,
+            ]}
+            onPress={handleSave}
+            disabled={submitting}
+            activeOpacity={0.78}
+          >
+            {submitting ? (
+              <ActivityIndicator
+                size="small"
+                color={
+                  type === TransactionType.INCOME
+                    ? typeMeta.color
+                    : type === TransactionType.REFUND
+                      ? typeMeta.color
+                      : pillTint
+                }
+              />
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <AppIcon
+                  name="Check"
+                  size={16}
+                  color={
+                    type === TransactionType.INCOME
+                      ? typeMeta.color
+                      : type === TransactionType.REFUND
+                        ? typeMeta.color
+                        : pillTint
+                  }
+                  strokeWidth={2.5}
+                />
+                <Text
+                  style={[
+                    styles.saveBtnText,
+                    {
+                      color:
+                        type === TransactionType.INCOME
+                          ? typeMeta.color
+                          : type === TransactionType.REFUND
+                            ? typeMeta.color
+                            : pillTint,
+                    },
+                  ]}
+                >
                   {isEditing ? 'Save Changes' : `Save ${transactionTypeLabel(type)}`}
                 </Text>
-              )}
-            </TouchableOpacity>
-          </View>
+              </View>
+            )}
+          </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+      </View>
 
       <CalendarPickerModal
         visible={datePickerTarget !== null}
@@ -1725,116 +1926,60 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         }}
         onClose={() => setDatePickerTarget(null)}
       />
-    </Modal>
+    </AccountPageSheetModal>
   );
 };
 
 const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   StyleSheet.create({
-    overlay: {
-      flex: 1,
-      justifyContent: 'flex-end',
-      backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    },
-    backdrop: {
-      flex: 1,
-    },
-    sheetContainer: {
-      backgroundColor: isDark ? '#121214' : '#FFFFFF',
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      maxHeight: '88%',
-      paddingBottom: Platform.OS === 'ios' ? 24 : 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
-    },
-    handleBar: {
-      width: 36,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: isDark ? '#3F3F46' : '#CBD5E1',
-      alignSelf: 'center',
-      marginTop: 10,
-      marginBottom: 6,
-    },
-    sheetHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 20,
-      paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-    },
-    sheetTitle: {
-      fontSize: 18,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.3,
-    },
-    closeBtn: {
-      padding: 4,
-    },
     bodyScroll: {
-      paddingHorizontal: 20,
-      paddingTop: 14,
+      flex: 1,
     },
-    typeTabsContainer: {
-      marginBottom: 16,
+    bodyContent: {
+      paddingHorizontal: 16,
+      paddingTop: 4,
+      paddingBottom: 16,
+      gap: 14,
     },
     typeTabsScroll: {
       flexDirection: 'row',
-      gap: 8,
+      gap: 7,
+      paddingRight: 4,
     },
     typeTab: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 12,
+      gap: 5,
+      paddingHorizontal: 13,
       paddingVertical: 8,
-      borderRadius: 14,
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-    },
-    typeTabActive: {
-      backgroundColor: colors.bluePrimary,
-    },
-    typeTabExpense: {
-      backgroundColor: colors.bluePrimary,
-    },
-    typeTabIncome: {
-      backgroundColor: '#16A34A',
-    },
-    typeTabTransfer: {
-      backgroundColor: colors.navyPrimary,
-    },
-    typeTabRefund: {
-      backgroundColor: '#0284C7',
-    },
-    typeTabAdjustment: {
-      backgroundColor: '#D97706',
+      borderRadius: 999,
+      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
     },
     typeTabText: {
       fontSize: 12.5,
       fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
+      color: isDark ? '#8F8F9A' : '#64748B',
     },
-    typeTabTextActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-    },
-    amountContainer: {
-      backgroundColor: isDark ? '#1C1C1E' : '#F8FAFC',
-      borderRadius: 18,
-      padding: 16,
-      marginBottom: 16,
+    heroCard: {
+      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+      borderRadius: 24,
+      paddingHorizontal: 18,
+      paddingVertical: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      gap: 10,
     },
     amountHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 6,
+    },
+    amountLabel: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      color: isDark ? '#8F8F9A' : '#64748B',
+      letterSpacing: 1,
     },
     dateChip: {
       flexDirection: 'row',
@@ -1843,155 +1988,149 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: 999,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5FA',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#E2E8F0',
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
     },
     dateChipText: {
       fontSize: 12,
       fontWeight: '600',
-      color: isDark ? '#E4E4E7' : '#0F172A',
-    },
-    amountLabel: {
-      fontSize: 10.5,
-      fontWeight: '700',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      letterSpacing: 1.1,
-      marginBottom: 6,
+      color: isDark ? '#F8F8FA' : '#031D44',
     },
     amountInputRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 4,
     },
     currencySymbol: {
       fontSize: 32,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      marginRight: 6,
+      fontWeight: '700',
+      marginRight: 4,
     },
     amountInput: {
-      flex: 1,
-      fontSize: 34,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      padding: 0,
+      fontSize: 42,
+      fontWeight: '800',
+      color: isDark ? '#F8F8FA' : '#031D44',
+      minWidth: 112,
+      maxWidth: 260,
+      textAlign: 'center',
+      paddingVertical: 0,
+      letterSpacing: -1.4,
+      includeFontPadding: false,
+      fontVariant: ['tabular-nums'],
     },
-    formGroup: {
-      marginBottom: 16,
+    heroPayeeRow: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 11,
     },
-    refundTargetCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      padding: 12,
+    heroPayeeInput: {
+      fontSize: 14.5,
+      fontWeight: '600',
+      color: isDark ? '#F8F8FA' : '#031D44',
+      textAlign: 'center',
+      paddingVertical: 2,
+    },
+    typeHintBox: {
       borderRadius: 14,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(45, 212, 191, 0.35)' : '#99F6E4',
-      backgroundColor: isDark ? 'rgba(13, 148, 136, 0.12)' : '#F0FDFA',
     },
-    refundTargetTitle: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    refundTargetMeta: {
-      marginTop: 2,
-      fontSize: 11.5,
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    refundChangeBtn: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 999,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF',
-    },
-    refundChangeText: {
+    typeHintText: {
       fontSize: 12,
-      fontWeight: '700',
-      color: '#0D9488',
+      lineHeight: 17,
+      fontWeight: '600',
+      textAlign: 'center',
     },
-    refundBrowser: {
-      borderRadius: 14,
+    groupCard: {
+      borderRadius: 22,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
-      backgroundColor: isDark ? '#1C1C1E' : '#F8FAFC',
-      padding: 8,
+      overflow: 'hidden',
     },
-    refundDayNav: {
+    sectionBlock: {
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+    },
+    cardDivider: {
+      height: StyleSheet.hairlineWidth,
+      marginHorizontal: 16,
+    },
+    labelRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 4,
+      marginBottom: 10,
     },
-    refundDayArrow: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+    sectionLabel: {
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
+      color: isDark ? '#8F8F9A' : '#64748B',
+      marginBottom: 9,
     },
-    refundDayArrowDisabled: {
-      opacity: 0.35,
+    labelHint: {
+      fontSize: 11,
+      color: isDark ? '#71717A' : '#94A3B8',
+      fontWeight: '500',
+      marginBottom: 9,
     },
-    refundDayLabelBtn: {
+    categoryPillsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 7,
+    },
+    categoryChipOuter: {
+      position: 'relative',
+    },
+    categoryChip: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      paddingHorizontal: 12,
+      paddingHorizontal: 11,
       paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      borderWidth: 1,
+      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
     },
-    refundDayLabel: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: isDark ? '#E4E4E7' : '#0F172A',
-    },
-    refundEmptyText: {
+    categoryChipText: {
       fontSize: 12,
-      color: isDark ? '#A1A1AA' : '#64748B',
-      textAlign: 'center',
-      paddingVertical: 14,
-      paddingHorizontal: 8,
+      fontWeight: '600',
+      color: isDark ? '#E4E4E7' : '#334155',
     },
-    refundExpenseRow: {
+    categoryDeleteBadge: {
+      position: 'absolute',
+      top: -5,
+      right: -5,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: isDark ? '#FB7185' : '#E11D48',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: isDark ? '#141416' : '#FFFFFF',
+    },
+    createCatBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      paddingHorizontal: 10,
-      paddingVertical: 10,
-      borderRadius: 12,
-      marginTop: 4,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FFFFFF',
-    },
-    refundExpenseAmount: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    inputLabel: {
-      fontSize: 12.5,
-      fontWeight: '700',
-      color: isDark ? '#E4E4E7' : '#1E293B',
-      marginBottom: 8,
-    },
-    textInput: {
-      backgroundColor: isDark ? '#1C1C1E' : '#F8FAFC',
+      gap: 4,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 999,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      fontSize: 14,
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      borderStyle: 'dashed',
     },
-    notesInput: {
-      minHeight: 56,
-      textAlignVertical: 'top',
+    createCatBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
     },
     pillSelectorRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 8,
+      gap: 7,
       alignItems: 'center',
     },
     accountPill: {
@@ -2000,33 +2139,10 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 6,
       paddingHorizontal: 12,
       paddingVertical: 8,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
+      borderRadius: 999,
+      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-    },
-    accountEmoji: {
-      fontSize: 14,
-    },
-    accountPillActive: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
-    },
-    accountPillIncomeActive: {
-      backgroundColor: '#16A34A',
-      borderColor: '#16A34A',
-    },
-    accountPillTransferActive: {
-      backgroundColor: colors.navyPrimary,
-      borderColor: colors.navyPrimary,
-    },
-    accountPillRefundActive: {
-      backgroundColor: '#0284C7',
-      borderColor: '#0284C7',
-    },
-    accountPillAdjustmentActive: {
-      backgroundColor: '#D97706',
-      borderColor: '#D97706',
+      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
     },
     accountPillDisabled: {
       opacity: 0.4,
@@ -2035,10 +2151,6 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       fontSize: 12.5,
       fontWeight: '600',
       color: isDark ? '#E4E4E7' : '#334155',
-    },
-    accountPillTextActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
     },
     accountPillTextDisabled: {
       color: isDark ? '#71717A' : '#94A3B8',
@@ -2049,148 +2161,129 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 4,
       paddingHorizontal: 11,
       paddingVertical: 8,
-      borderRadius: 12,
+      borderRadius: 999,
       borderWidth: 1,
       borderStyle: 'dashed',
-      borderColor: isDark ? '#52525B' : '#94A3B8',
     },
     addAccountBtnText: {
       fontSize: 12,
       fontWeight: '700',
-      color: colors.bluePrimary,
-    },
-    categoryPillsWrap: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 7,
-    },
-    labelRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 6,
-    },
-    labelHint: {
-      fontSize: 11,
-      color: isDark ? '#71717A' : '#94A3B8',
-      fontWeight: '500',
-    },
-    categoryChipOuter: {
-      position: 'relative',
-    },
-    categoryDeleteBadge: {
-      position: 'absolute',
-      top: -5,
-      right: -5,
-      width: 18,
-      height: 18,
-      borderRadius: 9,
-      backgroundColor: '#EF4444',
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 1.5,
-      borderColor: isDark ? '#18181B' : '#FFFFFF',
-    },
-    typeHintBox: {
-      backgroundColor: isDark ? 'rgba(59, 130, 246, 0.12)' : '#EFF6FF',
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      marginBottom: 14,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(59, 130, 246, 0.25)' : '#DBEAFE',
-    },
-    typeHintText: {
-      fontSize: 12,
-      lineHeight: 17,
-      color: isDark ? '#93C5FD' : '#1E40AF',
-      fontWeight: '500',
-    },
-    categoryChip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-    },
-    categoryChipActive: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
-    },
-    categoryChipIncomeActive: {
-      backgroundColor: '#16A34A',
-      borderColor: '#16A34A',
-    },
-    categoryChipText: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: isDark ? '#D4D4D8' : '#334155',
-    },
-    categoryChipTextActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-    },
-    createCatBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderStyle: 'dashed',
-      borderColor: colors.bluePrimary,
-    },
-    createCatBtnText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: colors.bluePrimary,
     },
     smallPill: {
       paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 10,
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-    },
-    smallPillActive: {
-      backgroundColor: colors.bluePrimary,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      borderWidth: 1,
+      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
     },
     smallPillText: {
       fontSize: 12,
       fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    smallPillTextActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-    },
-    transferFlowCard: {
-      backgroundColor: isDark ? '#1C1C1E' : '#F8FAFC',
-      borderRadius: 16,
-      padding: 14,
-      marginBottom: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      color: isDark ? '#B9B9C1' : '#475569',
     },
     transferArrowRow: {
+      flexDirection: 'row',
       alignItems: 'center',
-      marginVertical: 4,
+      paddingHorizontal: 16,
+      gap: 10,
+    },
+    transferArrowLine: {
+      flex: 1,
+      height: StyleSheet.hairlineWidth,
     },
     transferArrowBadge: {
       width: 28,
       height: 28,
       borderRadius: 14,
-      backgroundColor: isDark ? '#27272A' : '#E2E8F0',
+      borderWidth: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+    refundTargetCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      padding: 12,
+      borderRadius: 16,
+      borderWidth: 1,
+    },
+    refundTargetTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    refundTargetMeta: {
+      marginTop: 2,
+      fontSize: 11.5,
+    },
+    refundChangeBtn: {
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    refundChangeText: {
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    refundBrowser: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+      padding: 8,
+    },
+    refundDayNav: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+    },
+    refundDayArrow: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? '#1A1A1F' : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
+    },
+    refundDayArrowDisabled: {
+      opacity: 0.35,
+    },
+    refundDayLabelBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+    },
+    refundDayLabel: {
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    refundEmptyText: {
+      fontSize: 12,
+      textAlign: 'center',
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+    },
+    refundExpenseRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+    },
+    refundExpenseAmount: {
+      fontSize: 13.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
     directionRow: {
       flexDirection: 'row',
-      gap: 10,
+      gap: 9,
     },
     directionBtn: {
       flex: 1,
@@ -2198,99 +2291,85 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 6,
-      paddingVertical: 10,
-      borderRadius: 12,
+      paddingVertical: 11,
+      borderRadius: 999,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E2E8F0',
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-    },
-    directionIncreaseActive: {
-      backgroundColor: '#16A34A',
-      borderColor: '#16A34A',
-    },
-    directionDecreaseActive: {
-      backgroundColor: '#DC2626',
-      borderColor: '#DC2626',
+      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
+      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
     },
     directionBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    directionBtnTextActive: {
-      color: '#FFFFFF',
-    },
-    inlineCreateCatBox: {
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-      borderRadius: 14,
-      padding: 12,
-      marginTop: 8,
-    },
-    inlineCreateCatTitle: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: isDark ? '#D4D4D8' : '#334155',
-      marginBottom: 6,
-    },
-    inlineCreateCatRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    inlineCatInput: {
-      flex: 1,
-      height: 38,
-      backgroundColor: isDark ? '#27272A' : '#FFFFFF',
-      borderRadius: 10,
-      paddingHorizontal: 10,
-      fontSize: 13,
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    inlineCatSaveBtn: {
-      backgroundColor: colors.bluePrimary,
-      paddingHorizontal: 14,
-      height: 38,
-      borderRadius: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    inlineCatSaveBtnText: {
-      color: '#FFFFFF',
-      fontWeight: '700',
       fontSize: 12.5,
+      fontWeight: '700',
+      color: isDark ? '#E4E4E7' : '#334155',
     },
-    inlineCatCancelBtn: {
-      padding: 6,
-    },
-    // Inline Add Account Box
-    inlineAddAccountBox: {
-      backgroundColor: isDark ? '#18181B' : '#F1F5F9',
-      borderRadius: 16,
-      padding: 14,
-      marginTop: 10,
+    textInput: {
+      backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#CBD5E1',
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      borderRadius: 14,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      fontSize: 13.5,
+      color: isDark ? '#F8F8FA' : '#031D44',
+    },
+    notesInput: {
+      minHeight: 54,
+      textAlignVertical: 'top',
+    },
+    noteCard: {
+      borderRadius: 20,
+      borderWidth: 1,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+    },
+    noteInputClean: {
+      fontSize: 13.5,
+      color: isDark ? '#F8F8FA' : '#031D44',
+      paddingVertical: 0,
+      minHeight: 38,
+      textAlignVertical: 'top',
+    },
+    inlineCard: {
+      borderRadius: 20,
+      borderWidth: 1,
+      padding: 14,
       gap: 10,
     },
-    inlineAddAccountHeader: {
+    inlineHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    inlineAddAccountTitle: {
-      fontSize: 12.5,
+    inlineTitle: {
+      fontSize: 13,
       fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
     },
-    inlineAccInput: {
-      backgroundColor: isDark ? '#27272A' : '#FFFFFF',
-      borderRadius: 10,
+    inlineRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    inlineInput: {
+      backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+      borderRadius: 12,
       paddingHorizontal: 12,
       paddingVertical: 9,
       fontSize: 13,
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#F8F8FA' : '#031D44',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? '#29292C' : '#DCE3F0',
+    },
+    inlinePillBtn: {
+      paddingHorizontal: 16,
+      height: 38,
+      borderRadius: 999,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    inlinePillBtnText: {
+      fontWeight: '700',
+      fontSize: 13,
     },
     accountTypeRow: {
       flexDirection: 'row',
@@ -2301,92 +2380,61 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 4,
-      paddingVertical: 7,
-      borderRadius: 10,
-      backgroundColor: isDark ? '#27272A' : '#FFFFFF',
+      gap: 5,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
-    },
-    accTypePillActive: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
-    },
-    accTypeEmoji: {
-      fontSize: 12,
+      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
     },
     accTypeLabel: {
-      fontSize: 11,
+      fontSize: 11.5,
       fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
+      color: isDark ? '#8F8F9A' : '#64748B',
     },
-    accTypeLabelActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-    },
-    inlineAccSaveBtn: {
-      backgroundColor: colors.bluePrimary,
-      paddingVertical: 10,
-      borderRadius: 10,
+    inlineCreateBtn: {
+      paddingVertical: 11,
+      borderRadius: 999,
+      borderWidth: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    inlineAccSaveBtnText: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-      fontSize: 13,
-    },
     sheetFooter: {
       flexDirection: 'row',
-      paddingHorizontal: 20,
-      paddingTop: 12,
+      paddingHorizontal: 16,
+      paddingTop: 10,
+      paddingBottom: 14,
       gap: 10,
-      borderTopWidth: 1,
-      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
+      borderTopWidth: StyleSheet.hairlineWidth,
     },
     deleteBtn: {
       width: 48,
       height: 48,
-      borderRadius: 14,
-      backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#FEE2E2',
+      borderRadius: 24,
+      backgroundColor: isDark ? 'rgba(251, 113, 133, 0.14)' : '#FFF1F2',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(251, 113, 133, 0.35)' : '#FECDD3',
       alignItems: 'center',
       justifyContent: 'center',
     },
     saveBtn: {
       flex: 1,
-      height: 50,
+      height: 48,
       borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#EDEFFD',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(165, 180, 252, 0.38)' : '#D7DCFA',
       alignItems: 'center',
       justifyContent: 'center',
-      shadowColor: isDark ? '#000000' : '#4F46E5',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: isDark ? 0 : 0.12,
-      shadowRadius: 10,
+      shadowColor: isDark ? '#000000' : themeColors.navyPrimary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0 : 0.1,
+      shadowRadius: 8,
       elevation: isDark ? 0 : 2,
     },
-    saveBtnIncome: {
-      backgroundColor: isDark ? '#000000' : '#E8F7F0',
-      borderColor: isDark ? 'rgba(52, 211, 153, 0.4)' : '#C8EBDC',
-    },
-    saveBtnTransfer: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.25)' : '#DCE3F0',
-    },
-    saveBtnRefund: {
-      backgroundColor: '#0284C7',
-    },
-    saveBtnAdjustment: {
-      backgroundColor: '#D97706',
-    },
     saveBtnDisabled: {
-      opacity: 0.6,
+      opacity: 0.55,
     },
     saveBtnText: {
-      color: isDark ? '#E0E7FF' : '#312E81',
-      fontSize: 15,
+      fontSize: 14.5,
       fontWeight: '700',
       letterSpacing: -0.2,
     },

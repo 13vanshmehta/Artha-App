@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import Svg, { Path, Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { Logo } from '../common/Logo';
 import { AuthContext } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -31,6 +31,8 @@ export interface SplashScreenProps {
   onLoaderComplete?: () => void;
   /** Callback when splash finishes (e.g. on launch) */
   onFinish?: () => void;
+  /** When false, holds the splash calmly until app initialization completes (prevents blank screen gap). */
+  ready?: boolean;
   durationMs?: number;
   skipFadeOut?: boolean;
   testID?: string;
@@ -58,7 +60,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   loaderDurationMs = 1500,
   onLoaderComplete,
   onFinish,
-  durationMs = 1500,
+  ready = true,
+  durationMs = 1150,
   skipFadeOut = false,
   testID = 'artha-splash-screen',
 }) => {
@@ -78,13 +81,16 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     Boolean((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.JEST_WORKER_ID) ||
     Boolean((globalThis as Record<string, unknown>).jest);
 
-  // Sequential word animations: Know. -> Spend. -> Grow. -> smile curve
-  const word1Anim = useRef(new Animated.Value(isJest || !animated ? 1 : 0)).current;
-  const word2Anim = useRef(new Animated.Value(isJest || !animated ? 1 : 0)).current;
-  const word3Anim = useRef(new Animated.Value(isJest || !animated ? 1 : 0)).current;
-  const curveAnim = useRef(new Animated.Value(isJest || !animated ? 1 : 0)).current;
+  // GPU-only entrance animations (all `useNativeDriver: true`)
+  const shouldAnimate = animated && !isJest;
+  const ringsAnim = useRef(new Animated.Value(shouldAnimate ? 0 : 1)).current;
+  const titleAnim = useRef(new Animated.Value(shouldAnimate ? 0 : 1)).current;
+  const word1Anim = useRef(new Animated.Value(shouldAnimate ? 0 : 1)).current;
+  const word2Anim = useRef(new Animated.Value(shouldAnimate ? 0 : 1)).current;
+  const word3Anim = useRef(new Animated.Value(shouldAnimate ? 0 : 1)).current;
+  const curveAnim = useRef(new Animated.Value(shouldAnimate ? 0 : 1)).current;
 
-  // Single one-way loader fill animation (0 to 120px)
+  // Single one-way loader fill animation (GPU translateX: -120 -> 0 inside clipped track)
   const loaderProgress = useRef(new Animated.Value(isJest ? 1 : 0)).current;
 
   const triggerExit = useCallback(() => {
@@ -101,48 +107,83 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
     Animated.timing(containerOpacity, {
       toValue: 0,
-      duration: 250,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start(() => {
       exitCallback();
     });
   }, [containerOpacity, onLoaderComplete, onFinish, skipFadeOut, isJest]);
 
-  // Play wordmark & tagline sequential animation
+  // Ultra-snappy GPU clip-wipe choreography (tagline writes in lockstep with the arrow):
+  // 0..240ms:   Rings + 'A' arch settle in
+  // 120..560ms: Orange arrow shaft & arrowhead draw left -> right
+  // 120..360ms: 'Artha' wordmark glides in
+  // 120..250ms: 'Know.' writes left -> right (130ms)
+  // 240..370ms: 'Spend.' writes left -> right (130ms)
+  // 360..490ms: 'Grow.' writes left -> right (130ms)
+  // 460..600ms: Orange smile curve draws under 'Grow.' (140ms)
   useEffect(() => {
-    if (isJest || !animated) return;
+    if (!shouldAnimate) return;
 
-    Animated.sequence([
-      Animated.delay(300),
-      Animated.timing(word1Anim, {
+    const choreography = Animated.parallel([
+      Animated.timing(ringsAnim, {
         toValue: 1,
-        duration: 350,
-        easing: Easing.out(Easing.ease),
+        duration: 420,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-      Animated.delay(100),
-      Animated.timing(word2Anim, {
-        toValue: 1,
-        duration: 350,
-        easing: Easing.out(Easing.ease),
-        useNativeDriver: true,
-      }),
-      Animated.delay(100),
-      Animated.timing(word3Anim, {
-        toValue: 1,
-        duration: 350,
-        easing: Easing.out(Easing.ease),
-        useNativeDriver: true,
-      }),
-      Animated.delay(50),
-      Animated.timing(curveAnim, {
-        toValue: 1,
-        duration: 300,
-        easing: Easing.out(Easing.ease),
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [animated, isJest, word1Anim, word2Anim, word3Anim, curveAnim]);
+      Animated.sequence([
+        Animated.delay(120),
+        Animated.timing(titleAnim, {
+          toValue: 1,
+          duration: 240,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(120),
+        Animated.timing(word1Anim, {
+          toValue: 1,
+          duration: 130,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(240),
+        Animated.timing(word2Anim, {
+          toValue: 1,
+          duration: 130,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(360),
+        Animated.timing(word3Anim, {
+          toValue: 1,
+          duration: 130,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(460),
+        Animated.timing(curveAnim, {
+          toValue: 1,
+          duration: 140,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+    ]);
+    choreography.start();
+    return () => {
+      choreography.stop();
+    };
+  }, [shouldAnimate, ringsAnim, titleAnim, word1Anim, word2Anim, word3Anim, curveAnim]);
 
   // Biometric authentication during splash screen:
   // If user is logged in & biometric is enabled, trigger biometric right on the splash screen
@@ -168,33 +209,69 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       return;
     }
 
-    Animated.timing(loaderProgress, {
+    const anim = Animated.timing(loaderProgress, {
       toValue: 1,
       duration: loaderDurationMs,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: false,
-    }).start(({ finished }) => {
+      useNativeDriver: true,
+    });
+    anim.start(({ finished }) => {
       if (finished) {
         triggerExit();
       }
     });
+    return () => {
+      anim.stop();
+    };
   }, [isJest, showFooterLoader, showActions, loaderDurationMs, loaderProgress, triggerExit]);
 
-  // Auto exit timer if onFinish is provided without actions
+  // Auto exit timer if onFinish is provided without actions.
+  // Waits for BOTH the minimum splash duration AND `ready === true` so we never
+  // dismiss the splash onto a blank/black initializing screen.
+  const minDurationElapsedRef = useRef(false);
+  const readyRef = useRef(ready);
+  useEffect(() => {
+    readyRef.current = ready;
+    if (ready && minDurationElapsedRef.current && !showActions && onFinish) {
+      triggerExit();
+    }
+  }, [ready, showActions, onFinish, triggerExit]);
+
   useEffect(() => {
     if (showActions || !onFinish) return;
 
     const timer = setTimeout(() => {
-      triggerExit();
+      minDurationElapsedRef.current = true;
+      if (readyRef.current) {
+        triggerExit();
+      }
     }, durationMs);
 
     return () => clearTimeout(timer);
   }, [showActions, onFinish, durationMs, triggerExit]);
 
-  const loaderFillWidth = loaderProgress.interpolate({
+  const loaderTranslateX = loaderProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, 120],
+    outputRange: [-120, 0],
   });
+  const ringsScale = ringsAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.92, 1],
+  });
+  const titleTranslateY = titleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [10, 0],
+  });
+
+  // GPU counter-translated clip-wipe ranges so each word & smile curve writes itself left->right
+  const word1MaskX = word1Anim.interpolate({ inputRange: [0, 1], outputRange: [-64, 0] });
+  const word1CounterX = word1Anim.interpolate({ inputRange: [0, 1], outputRange: [64, 0] });
+  const word2MaskX = word2Anim.interpolate({ inputRange: [0, 1], outputRange: [-74, 0] });
+  const word2CounterX = word2Anim.interpolate({ inputRange: [0, 1], outputRange: [74, 0] });
+  const word3MaskX = word3Anim.interpolate({ inputRange: [0, 1], outputRange: [-66, 0] });
+  const word3CounterX = word3Anim.interpolate({ inputRange: [0, 1], outputRange: [66, 0] });
+  const curveMaskX = curveAnim.interpolate({ inputRange: [0, 1], outputRange: [-46, 0] });
+  const curveCounterX = curveAnim.interpolate({ inputRange: [0, 1], outputRange: [46, 0] });
 
   return (
     <Animated.View
@@ -205,12 +282,21 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
       {/* Main Center Area: Logo, Concentric Rings, Wordmark, and Tagline */}
       <View style={styles.centerSection}>
-        {/* Subtle Decorative Concentric Background Rings */}
+        {/* Subtle Decorative Concentric Background Rings (GPU scale + fade) */}
         {showRings && (
-          <View style={styles.ringsContainer} pointerEvents="none">
+          <Animated.View
+            style={[
+              styles.ringsContainer,
+              {
+                opacity: ringsAnim,
+                transform: [{ scale: ringsScale }],
+              },
+            ]}
+            pointerEvents="none"
+          >
             <View style={[styles.bgCircle, styles.circleOuter]} />
             <View style={[styles.bgCircle, styles.circleInner]} />
-          </View>
+          </Animated.View>
         )}
 
         {/* ASCENDING ARROW 'A' LOGO */}
@@ -219,12 +305,22 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         </View>
 
         {/* Brand Title: Arth in navy (#031D44), a in orange (#F58A07) */}
-        <View style={styles.brandTitle} accessibilityRole="header" accessibilityLabel="Artha">
+        <Animated.View
+          style={[
+            styles.brandTitle,
+            {
+              opacity: titleAnim,
+              transform: [{ translateY: titleTranslateY }],
+            },
+          ]}
+          accessibilityRole="header"
+          accessibilityLabel="Artha"
+        >
           <Text style={styles.hiddenAccessibleText}>Artha</Text>
           <Text style={styles.brandTitleText}>
             Arth<Text style={styles.accent}>a</Text>
           </Text>
-        </View>
+        </Animated.View>
 
         {/* Tagline: — Know. Spend. Grow. — */}
         <View style={styles.tagline}>
@@ -233,77 +329,53 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           {/* Left orange dash */}
           <View style={styles.dash} />
 
-          {/* Word 1: Know. */}
-          <Animated.View
-            style={{
-              opacity: word1Anim,
-              transform: [
-                {
-                  translateY: word1Anim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [4, 0],
-                  }),
-                },
-              ],
-            }}
-          >
-            <Text style={styles.taglineWord}>Know.</Text>
+          {/* Word 1: Know. (pure GPU translateX clip-wipe, zero offscreen alpha pass) */}
+          <Animated.View style={{ overflow: 'hidden', transform: [{ translateX: word1MaskX }] }}>
+            <Animated.View style={{ transform: [{ translateX: word1CounterX }] }}>
+              <Text style={styles.taglineWord}>Know.</Text>
+            </Animated.View>
           </Animated.View>
 
-          {/* Word 2: Spend. */}
-          <Animated.View
-            style={{
-              opacity: word2Anim,
-              transform: [
-                {
-                  translateY: word2Anim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [4, 0],
-                  }),
-                },
-              ],
-            }}
-          >
-            <Text style={styles.taglineWord}>Spend.</Text>
+          {/* Word 2: Spend. (pure GPU translateX clip-wipe) */}
+          <Animated.View style={{ overflow: 'hidden', transform: [{ translateX: word2MaskX }] }}>
+            <Animated.View style={{ transform: [{ translateX: word2CounterX }] }}>
+              <Text style={styles.taglineWord}>Spend.</Text>
+            </Animated.View>
           </Animated.View>
 
-          {/* Word 3: Grow. + smile curve */}
-          <Animated.View
-            style={[
-              styles.wordSlotGrow,
-              {
-                opacity: word3Anim,
-                transform: [
-                  {
-                    translateY: word3Anim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [4, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            <Text style={styles.taglineWord}>Grow.</Text>
+          {/* Word 3: Grow. + flowing smile curve */}
+          <View style={styles.wordSlotGrow}>
+            <Animated.View style={{ overflow: 'hidden', transform: [{ translateX: word3MaskX }] }}>
+              <Animated.View style={{ transform: [{ translateX: word3CounterX }] }}>
+                <Text style={styles.taglineWord}>Grow.</Text>
+              </Animated.View>
+            </Animated.View>
             <Animated.View
               style={[
                 styles.growCurve,
                 {
-                  opacity: curveAnim,
+                  overflow: 'hidden',
+                  transform: [{ translateX: curveMaskX }],
                 },
               ]}
             >
-              <Svg width={42} height={8} viewBox="0 0 50 12">
-                <Path
-                  d="M 2 9 Q 25 1 48 9"
-                  fill="none"
-                  stroke="#F58A07"
-                  strokeWidth={3}
-                  strokeLinecap="round"
-                />
-              </Svg>
+              <Animated.View
+                style={{
+                  transform: [{ translateX: curveCounterX }],
+                }}
+              >
+                <Svg width={42} height={8} viewBox="0 0 50 12">
+                  <Path
+                    d="M 2 9 Q 25 1 48 9"
+                    fill="none"
+                    stroke="#F58A07"
+                    strokeWidth={3}
+                    strokeLinecap="round"
+                  />
+                </Svg>
+              </Animated.View>
             </Animated.View>
-          </Animated.View>
+          </View>
 
           {/* Right orange dash */}
           <View style={styles.dash} />
@@ -325,6 +397,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             testID="welcome-get-started-btn"
             accessibilityRole="button"
             accessibilityLabel="Get Started"
+            delayPressIn={0}
           >
             <Text style={styles.primaryButtonText}>Get Started</Text>
           </TouchableOpacity>
@@ -336,6 +409,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             testID="welcome-signin-btn"
             accessibilityRole="button"
             accessibilityLabel="Already have an account? Log in"
+            delayPressIn={0}
           >
             <Text style={styles.loginPromptText}>
               Already have an account?{' '}
@@ -355,20 +429,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               style={[
                 styles.loaderFill,
                 {
-                  width: loaderFillWidth,
+                  width: 120,
+                  backgroundColor: '#F58A07',
+                  transform: [{ translateX: loaderTranslateX }],
                 },
               ]}
-            >
-              <Svg width="100%" height="100%" preserveAspectRatio="none">
-                <Defs>
-                  <LinearGradient id="loaderGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <Stop offset="0%" stopColor="#F58A07" />
-                    <Stop offset="100%" stopColor="#F9AB55" />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill="url(#loaderGrad)" rx={2} ry={2} />
-              </Svg>
-            </Animated.View>
+            />
           </View>
           <Text style={styles.trustText}>Smart Personal Finance</Text>
         </View>

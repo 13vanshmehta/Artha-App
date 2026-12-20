@@ -72,6 +72,7 @@ export const StrategySelector: React.FC<{
               backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
               gap: 2,
             }}
+            delayPressIn={0}
           >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text style={{ fontSize: 13, fontWeight: '800', color: active ? c.accent : c.textPrimary }}>
@@ -312,6 +313,7 @@ export const NettingCard: React.FC<{
           disabled={busy}
           style={[s.primaryBtn, { paddingVertical: 10 }]}
           accessibilityLabel="Clear cancelling debts without moving money"
+          delayPressIn={0}
         >
           <Text style={s.primaryBtnText}>{busy ? 'Clearing…' : 'Clear without moving money'}</Text>
         </TouchableOpacity>

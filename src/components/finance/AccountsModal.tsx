@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
+  LayoutChangeEvent,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,22 +10,27 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { describeApiError } from '../../utils/apiErrors';
-import { Modal } from '../common/Modal';
+import type { ScrollViewInstance } from 'react-native';
+import Svg, {
+  Defs,
+  LinearGradient,
+  RadialGradient,
+  Rect,
+  Stop,
+} from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountsApi } from '../../api/accounts';
 import { Account, AccountType } from '../../api/types';
 import { alert } from '../../context/AlertContext';
 import { useTheme } from '../../context/ThemeContext';
 import { toast } from '../../context/ToastContext';
-import { queryClient } from '../../state/queryClient';
-import { colors } from '../../theme/colors';
-import { AppIcon } from '../icons/AppIcon';
-import { AccountsListSkeleton } from '../common/Skeleton';
-import { LongPressOptionMenu } from '../common/LongPressOptionMenu';
-import { getAccountEmoji } from './TransactionModal';
 import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
-import type { ScrollViewInstance } from 'react-native';
+import { queryClient } from '../../state/queryClient';
+import { describeApiError } from '../../utils/apiErrors';
+import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
+import { LongPressOptionMenu } from '../common/LongPressOptionMenu';
+import { AccountsListSkeleton, SkeletonBox } from '../common/Skeleton';
+import { AppIcon } from '../icons/AppIcon';
 
 export interface AccountsModalProps {
   visible: boolean;
@@ -57,6 +62,43 @@ const QUICK_SUGGESTIONS: Record<AccountType, string[]> = {
   [AccountType.OTHER]: ['Other Account'],
 };
 
+function formatINRParts(amount: number): {
+  sign: string;
+  whole: string;
+  fraction: string;
+} {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const sign = safe < 0 ? '−' : '';
+  const fixed = Math.abs(safe).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const [whole, fraction] = fixed.split('.');
+  return { sign, whole: whole || '0', fraction: fraction || '00' };
+}
+
+function getAccountTypeAccent(type: AccountType, isDark: boolean): string {
+  switch (type) {
+    case AccountType.CASH:
+      return '#10B981';
+    case AccountType.WALLET:
+      return '#F58A07';
+    case AccountType.CREDIT_CARD:
+      return '#A855F7';
+    default:
+      return isDark ? '#F9AB55' : '#084887';
+  }
+}
+
+function getAccountIconName(type: AccountType): 'Banknote' | 'Wallet' {
+  return type === AccountType.CASH ? 'Banknote' : 'Wallet';
+}
+
+function formatTypeLabel(type: AccountType): string {
+  if (type === AccountType.CREDIT_CARD) return 'Credit Card';
+  return type.charAt(0) + type.slice(1).toLowerCase().replace('_', ' ');
+}
+
 export const AccountsModal: React.FC<AccountsModalProps> = ({
   visible,
   onClose,
@@ -74,6 +116,8 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [heroSize, setHeroSize] = useState({ width: 358, height: 186 });
 
   // Add / Edit form state
   const [formOpen, setFormOpen] = useState(false);
@@ -85,8 +129,9 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const fetchAccounts = async () => {
-    setLoading(true);
+  const fetchAccounts = async (isPull = false) => {
+    if (isPull) setRefreshing(true);
+    else setLoading(true);
     try {
       const list = await accountsApi.getAccounts();
       setAccounts(list);
@@ -94,12 +139,13 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
       toast.error('Unable to load accounts');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
     if (visible) {
-      fetchAccounts();
+      fetchAccounts(false);
       setFormOpen(false);
       setEditingAccount(null);
     }
@@ -123,6 +169,14 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     () => accounts.reduce((sum, a) => sum + (a.balance || 0), 0),
     [accounts],
   );
+  const balanceParts = useMemo(
+    () => formatINRParts(totalBalance),
+    [totalBalance],
+  );
+  const positiveTotal = useMemo(
+    () => accounts.reduce((sum, a) => sum + Math.max(0, a.balance || 0), 0),
+    [accounts],
+  );
 
   const groupedTotals = useMemo(() => {
     let cash = 0;
@@ -135,6 +189,18 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     }
     return { cash, bank, wallet };
   }, [accounts]);
+
+  const handleHeroLayout = (e: LayoutChangeEvent) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    const h = Math.round(e.nativeEvent.layout.height);
+    if (
+      w > 0 &&
+      h > 0 &&
+      (Math.abs(w - heroSize.width) > 2 || Math.abs(h - heroSize.height) > 2)
+    ) {
+      setHeroSize({ width: w, height: h });
+    }
+  };
 
   const openCreateForm = (presetType: AccountType = AccountType.BANK) => {
     setEditingAccount(null);
@@ -187,7 +253,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
       }
       queryClient.invalidateQueries(['accounts']);
       queryClient.invalidateQueries(['home']);
-      await fetchAccounts();
+      await fetchAccounts(false);
       onChanged?.();
       setFormOpen(false);
       setEditingAccount(null);
@@ -220,7 +286,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
       queryClient.invalidateQueries(['accounts']);
       queryClient.invalidateQueries(['home']);
       toast.success(`Removed "${acc.name}"`);
-      await fetchAccounts();
+      await fetchAccounts(false);
       onChanged?.();
     } catch (err: any) {
       const { title, message } = describeApiError(err, 'remove the account');
@@ -228,520 +294,637 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     }
   };
 
+  const isBusy = loading || refreshing;
+
   return (
-    <Modal
+    <AccountPageSheetModal
       visible={visible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onClose={onClose}
+      topLabel="FINANCE & BALANCES"
+      title="Accounts & Wallets"
+      rightActionLabel={formOpen ? 'Cancel' : 'Add'}
+      rightActionIcon={formOpen ? undefined : 'Plus'}
+      onRightActionPress={() => {
+        if (formOpen) {
+          setFormOpen(false);
+          setEditingAccount(null);
+        } else {
+          openCreateForm(AccountType.BANK);
+        }
+      }}
     >
-      <KeyboardAvoidingView
-        style={[
-          styles.container,
-          { paddingTop: Platform.OS === 'android' ? insets.top + 8 : 14 },
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 20) + 28 },
         ]}
-        // Edge-to-edge Android does not resize for the keyboard: pad everywhere.
-        behavior="padding"
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => fetchAccounts(true)}
+            colors={[isDark ? '#F58A07' : '#084887', '#10B981']}
+            tintColor={isDark ? '#F58A07' : '#084887'}
+            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
+          />
+        }
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={onClose}
-            style={styles.iconBtn}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        {/* 1. Unified Hero Combined Balance Card (matches Home BalanceOverviewCard) */}
+        <View
+          onLayout={handleHeroLayout}
+          style={[
+            styles.heroCard,
+            isDark ? styles.heroCardDark : styles.heroCardLight,
+          ]}
+        >
+          <Svg
+            width={heroSize.width}
+            height={heroSize.height}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
           >
-            <AppIcon name="X" size={20} color={themeColors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Accounts & Wallets</Text>
-          <TouchableOpacity
-            onPress={() => openCreateForm(AccountType.BANK)}
-            style={styles.addHeaderBtn}
-            activeOpacity={0.8}
-          >
-            <AppIcon
-              name="Plus"
-              size={16}
-              color={isDark ? '#FFFFFF' : '#3730A3'}
-              strokeWidth={2.6}
+            <Defs>
+              <LinearGradient id="accHeroGrad" x1="0" y1="0" x2="0.2" y2="1">
+                <Stop offset="0" stopColor={isDark ? '#000000' : '#031D44'} />
+                <Stop offset="0.55" stopColor={isDark ? '#070709' : '#06356A'} />
+                <Stop offset="1" stopColor={isDark ? '#0D0A07' : '#084887'} />
+              </LinearGradient>
+              <RadialGradient id="accHeroGlow" cx="86%" cy="14%" r="60%">
+                <Stop
+                  offset="0"
+                  stopColor={isDark ? '#F58A07' : '#38BDF8'}
+                  stopOpacity={isDark ? '0.12' : '0.2'}
+                />
+                <Stop offset="1" stopColor="#000000" stopOpacity="0" />
+              </RadialGradient>
+              <RadialGradient id="accHeroAmber" cx="10%" cy="94%" r="50%">
+                <Stop
+                  offset="0"
+                  stopColor="#F58A07"
+                  stopOpacity={isDark ? '0.07' : '0.2'}
+                />
+                <Stop offset="1" stopColor="#000000" stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Rect
+              x="0"
+              y="0"
+              width={heroSize.width}
+              height={heroSize.height}
+              fill="url(#accHeroGrad)"
             />
-            <Text style={styles.addHeaderBtnText}>Add</Text>
-          </TouchableOpacity>
+            <Rect
+              x="0"
+              y="0"
+              width={heroSize.width}
+              height={heroSize.height}
+              fill="url(#accHeroGlow)"
+            />
+            <Rect
+              x="0"
+              y="0"
+              width={heroSize.width}
+              height={heroSize.height}
+              fill="url(#accHeroAmber)"
+            />
+          </Svg>
+
+          <View style={styles.heroTopRow}>
+            <Text style={styles.heroEyebrow}>COMBINED BALANCE</Text>
+            <View style={styles.heroCountPill}>
+              <Text style={styles.heroCountText}>
+                {accounts.length} {accounts.length === 1 ? 'Account' : 'Accounts'}
+              </Text>
+            </View>
+          </View>
+
+          {isBusy ? (
+            <View style={styles.heroBalanceSkeleton}>
+              <SkeletonBox width={170} height={36} borderRadius={10} tone="onDark" />
+              <SkeletonBox width={42} height={24} borderRadius={8} tone="onDark" />
+            </View>
+          ) : (
+            <Text
+              style={styles.heroAmount}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {balanceParts.sign}₹{balanceParts.whole}
+              <Text style={styles.heroDecimals}>.{balanceParts.fraction}</Text>
+            </Text>
+          )}
+
+          <View style={styles.heroDivider} />
+
+          <View style={styles.heroStatsRow}>
+            <View style={styles.heroStatItem}>
+              <View style={styles.heroStatLabelRow}>
+                <View style={[styles.heroStatDot, { backgroundColor: '#34D399' }]} />
+                <Text style={styles.heroStatLabel}>Cash</Text>
+              </View>
+              {isBusy ? (
+                <SkeletonBox width={54} height={14} borderRadius={5} tone="onDark" />
+              ) : (
+                <Text style={styles.heroStatValue} numberOfLines={1}>
+                  ₹{Math.round(groupedTotals.cash).toLocaleString('en-IN')}
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.heroStatDivider} />
+
+            <View style={styles.heroStatItem}>
+              <View style={styles.heroStatLabelRow}>
+                <View style={[styles.heroStatDot, { backgroundColor: '#38BDF8' }]} />
+                <Text style={styles.heroStatLabel}>Banks</Text>
+              </View>
+              {isBusy ? (
+                <SkeletonBox width={54} height={14} borderRadius={5} tone="onDark" />
+              ) : (
+                <Text style={styles.heroStatValue} numberOfLines={1}>
+                  ₹{Math.round(groupedTotals.bank).toLocaleString('en-IN')}
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.heroStatDivider} />
+
+            <View style={styles.heroStatItem}>
+              <View style={styles.heroStatLabelRow}>
+                <View style={[styles.heroStatDot, { backgroundColor: '#F58A07' }]} />
+                <Text style={styles.heroStatLabel}>Wallets</Text>
+              </View>
+              {isBusy ? (
+                <SkeletonBox width={54} height={14} borderRadius={5} tone="onDark" />
+              ) : (
+                <Text style={styles.heroStatValue} numberOfLines={1}>
+                  ₹{Math.round(groupedTotals.wallet).toLocaleString('en-IN')}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          {onOpenTransfer && accounts.length >= 2 && !isBusy && (
+            <TouchableOpacity
+              style={styles.transferCtaBtn}
+              delayPressIn={0}
+              onPress={() => {
+                onClose();
+                onOpenTransfer();
+              }}
+              activeOpacity={0.82}
+            >
+              <AppIcon
+                name="ArrowLeftRight"
+                size={14}
+                color="#FFFFFF"
+                strokeWidth={2.2}
+              />
+              <Text style={styles.transferCtaText}>
+                Transfer Between Accounts
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
 
-        <ScrollView
-          ref={scrollRef}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, 20) + 24 },
-          ]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-        >
-          {/* Total Summary Card */}
-          <View style={styles.summaryCard}>
-            <View style={styles.summaryTopRow}>
-              <Text style={styles.summaryLabel}>Combined Balance</Text>
-              <View style={styles.summaryCountPill}>
-                <Text style={styles.summaryCountText}>
-                  {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.summaryAmount}>
-              ₹{totalBalance.toLocaleString('en-IN')}
-            </Text>
-            <View style={styles.summarySplitRow}>
-              <View style={styles.summarySplitCell}>
-                <Text style={styles.summarySplitLabel}>💵 Cash</Text>
-                <Text style={styles.summarySplitVal} numberOfLines={1}>
-                  ₹{groupedTotals.cash.toLocaleString('en-IN')}
-                </Text>
-              </View>
-              <View style={styles.summarySplitDivider} />
-              <View style={styles.summarySplitCell}>
-                <Text style={styles.summarySplitLabel}>🏦 Banks</Text>
-                <Text style={styles.summarySplitVal} numberOfLines={1}>
-                  ₹{groupedTotals.bank.toLocaleString('en-IN')}
-                </Text>
-              </View>
-              <View style={styles.summarySplitDivider} />
-              <View style={styles.summarySplitCell}>
-                <Text style={styles.summarySplitLabel}>👛 Wallets</Text>
-                <Text style={styles.summarySplitVal} numberOfLines={1}>
-                  ₹{groupedTotals.wallet.toLocaleString('en-IN')}
-                </Text>
-              </View>
-            </View>
-
-            {onOpenTransfer && accounts.length >= 2 && (
-              <TouchableOpacity
-                style={styles.transferCtaBtn}
-                onPress={() => {
-                  onClose();
-                  onOpenTransfer();
-                }}
-                activeOpacity={0.85}
-              >
-                <AppIcon
-                  name="ArrowRight"
-                  size={15}
-                  color={isDark ? '#A5B4FC' : '#4338CA'}
-                  strokeWidth={2.2}
-                />
-                <Text style={styles.transferCtaText}>
-                  Transfer Between Accounts
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Quick-Add Account Type Shortcuts */}
-          {!formOpen && (
-            <View style={styles.quickAddRow}>
-              {ACCOUNT_TYPE_OPTIONS.map((opt) => (
+        {/* 2. Quick-Add Type Shortcuts (Clean Vector Pills) */}
+        {!formOpen && (
+          <View style={styles.quickAddRow}>
+            {ACCOUNT_TYPE_OPTIONS.map((opt) => {
+              const accent = getAccountTypeAccent(opt.type, isDark);
+              return (
                 <TouchableOpacity
                   key={opt.type}
+                  delayPressIn={0}
                   style={styles.quickAddPill}
                   onPress={() => openCreateForm(opt.type)}
-                  activeOpacity={0.8}
+                  activeOpacity={0.78}
                 >
-                  <Text style={styles.quickAddEmoji}>
-                    {getAccountEmoji(opt.type)}
-                  </Text>
-                  <Text style={styles.quickAddText}>+ {opt.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-
-          {/* Add / Edit Inline Form */}
-          {formOpen && (
-            <View style={styles.formCard}>
-              <View style={styles.formHeaderRow}>
-                <Text style={styles.formTitle}>
-                  {editingAccount ? 'Edit Account' : 'Add New Account'}
-                </Text>
-                <TouchableOpacity onPress={() => setFormOpen(false)}>
-                  <Text style={styles.cancelText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.fieldLabel}>Account Type</Text>
-              <View style={styles.typeGrid}>
-                {ACCOUNT_TYPE_OPTIONS.map((opt) => {
-                  const active = type === opt.type;
-                  return (
-                    <TouchableOpacity
-                      key={opt.type}
-                      style={[
-                        styles.typeChip,
-                        active && styles.typeChipActive,
-                      ]}
-                      onPress={() => setType(opt.type)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.typeChipEmoji}>
-                        {getAccountEmoji(opt.type)}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.typeChipText,
-                          active && styles.typeChipTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.fieldLabel}>Account Name *</Text>
-              <TextInput
-                style={styles.input}
-                placeholder={
-                  type === AccountType.WALLET
-                    ? 'e.g., Amazon Pay Wallet, Google Pay'
-                    : type === AccountType.BANK
-                    ? 'e.g., HDFC Savings, SBI'
-                    : 'e.g., Cash in Hand'
-                }
-                placeholderTextColor={themeColors.textMuted}
-                value={name}
-                onChangeText={setName}
-              />
-
-              {/* Quick Suggestions */}
-              {!editingAccount && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.suggestionsRow}
-                >
-                  {(QUICK_SUGGESTIONS[type] || []).map((suggestion) => (
-                    <TouchableOpacity
-                      key={suggestion}
-                      style={styles.suggestionPill}
-                      onPress={() => setName(suggestion)}
-                    >
-                      <Text style={styles.suggestionText}>+ {suggestion}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              )}
-
-              <Text style={styles.fieldLabel}>
-                {editingAccount ? 'Opening Balance (₹)' : 'Current Balance (₹)'}
-              </Text>
-              <TextInput
-                style={styles.input}
-                placeholder="0"
-                placeholderTextColor={themeColors.textMuted}
-                keyboardType="decimal-pad"
-                value={balanceInput}
-                onChangeText={setBalanceInput}
-              />
-
-              <TouchableOpacity
-                style={styles.defaultToggleRow}
-                onPress={() => setIsDefault((prev) => !prev)}
-                activeOpacity={0.75}
-              >
-                <View
-                  style={[
-                    styles.checkbox,
-                    isDefault && styles.checkboxChecked,
-                  ]}
-                >
-                  {isDefault && (
-                    <AppIcon name="Check" size={13} color="#FFFFFF" strokeWidth={3} />
-                  )}
-                </View>
-                <Text style={styles.defaultToggleLabel}>
-                  Use as default account for quick entries
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.saveBtn, saving && { opacity: 0.7 }]}
-                onPress={handleSave}
-                disabled={saving}
-                activeOpacity={0.85}
-              >
-                {saving ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.saveBtnText}>
-                    {editingAccount ? 'Save Changes' : 'Create Account'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Account List */}
-          <View style={styles.listSection}>
-            <View style={styles.listHeaderRow}>
-              <Text style={styles.sectionTitle}>
-                Your Accounts ({accounts.length})
-              </Text>
-              {accounts.length > 0 && (
-                <Text style={styles.listHintText}>Hold to edit or remove</Text>
-              )}
-            </View>
-
-            {loading ? (
-              <AccountsListSkeleton />
-            ) : accounts.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyTitle}>No accounts configured yet</Text>
-                <Text style={styles.emptySubtitle}>
-                  Add your Cash, Bank Accounts, or Wallets (Google Pay, Amazon Pay, Paytm) to track where your money sits.
-                </Text>
-              </View>
-            ) : (
-              accounts.map((acc) => {
-                const accentColor =
-                  acc.type === AccountType.CASH
-                    ? '#10B981'
-                    : acc.type === AccountType.WALLET
-                    ? '#F59E0B'
-                    : acc.type === AccountType.CREDIT_CARD
-                    ? '#8B5CF6'
-                    : colors.bluePrimary;
-
-                return (
-                  <TouchableOpacity
-                    key={acc.id}
-                    activeOpacity={0.8}
-                    delayLongPress={300}
-                    onLongPress={() => setMenuAccount(acc)}
+                  <View
                     style={[
-                      styles.accountRow,
-                      { borderLeftWidth: 4, borderLeftColor: accentColor },
+                      styles.quickAddIconDot,
+                      { backgroundColor: `${accent}1F` },
                     ]}
                   >
-                    <View style={styles.accountLeft}>
-                      <View
-                        style={[
-                          styles.accountIconBox,
-                          { backgroundColor: `${accentColor}1A` },
-                        ]}
-                      >
-                        <Text style={{ fontSize: 20 }}>
-                          {getAccountEmoji(acc.type)}
-                        </Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.accountNameRow}>
-                          <Text style={styles.accountName} numberOfLines={1}>
-                            {acc.name}
-                          </Text>
-                          {acc.isDefault && (
-                            <View style={styles.defaultBadge}>
-                              <Text style={styles.defaultBadgeText}>Default</Text>
-                            </View>
-                          )}
-                        </View>
-                        <Text style={styles.accountTypeLabel}>
-                          {acc.type.replace('_', ' ')}
-                        </Text>
-                      </View>
-                    </View>
+                    <AppIcon
+                      name={getAccountIconName(opt.type)}
+                      size={13}
+                      color={accent}
+                    />
+                  </View>
+                  <Text style={styles.quickAddText}>{opt.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
-                    <View style={styles.accountRight}>
-                      <Text
-                        style={[
-                          styles.accountBalance,
-                          acc.balance < 0 && { color: '#EF4444' },
-                        ]}
-                      >
-                        ₹{acc.balance.toLocaleString('en-IN')}
-                      </Text>
-                    </View>
+        {/* 3. Add / Edit Inline Form */}
+        {formOpen && (
+          <View style={styles.formCard}>
+            <View style={styles.formHeaderRow}>
+              <Text style={styles.formTitle}>
+                {editingAccount ? 'Edit Account' : 'Add New Account'}
+              </Text>
+              <TouchableOpacity
+                delayPressIn={0}
+                onPress={() => {
+                  setFormOpen(false);
+                  setEditingAccount(null);
+                }}
+              >
+                <Text style={styles.cancelText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.fieldLabel}>Account Type</Text>
+            <View style={styles.typeGrid}>
+              {ACCOUNT_TYPE_OPTIONS.map((opt) => {
+                const active = type === opt.type;
+                const accent = getAccountTypeAccent(opt.type, isDark);
+                return (
+                  <TouchableOpacity
+                    key={opt.type}
+                    delayPressIn={0}
+                    style={[
+                      styles.typeChip,
+                      active && styles.typeChipActive,
+                    ]}
+                    onPress={() => setType(opt.type)}
+                    activeOpacity={0.8}
+                  >
+                    <AppIcon
+                      name={getAccountIconName(opt.type)}
+                      size={17}
+                      color={active ? (isDark ? '#F58A07' : '#084887') : accent}
+                    />
+                    <Text
+                      style={[
+                        styles.typeChipText,
+                        active && styles.typeChipTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
                   </TouchableOpacity>
                 );
-              })
-            )}
-          </View>
-        </ScrollView>
+              })}
+            </View>
 
-        {/* Long-Press Account Option Menu */}
-        <LongPressOptionMenu
-          visible={Boolean(menuAccount)}
-          title={menuAccount?.name || 'Account'}
-          subtitle={
-            menuAccount
-              ? `${menuAccount.type.replace('_', ' ')} · ₹${(
-                  menuAccount.balance ?? 0
-                ).toLocaleString('en-IN')}`
-              : undefined
-          }
-          items={
-            menuAccount
-              ? [
-                  {
-                    key: 'edit',
-                    label: 'Edit Account',
-                    icon: 'Pencil',
-                    variant: 'primary',
-                    onPress: () => openEditForm(menuAccount),
-                  },
-                  ...(onOpenTransfer && accounts.length >= 2
-                    ? [
-                        {
-                          key: 'transfer',
-                          label: 'Transfer Money',
-                          icon: 'ArrowRight' as const,
-                          variant: 'default' as const,
-                          onPress: () => {
-                            onClose();
-                            onOpenTransfer();
-                          },
+            <Text style={styles.fieldLabel}>Account Name *</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={
+                type === AccountType.WALLET
+                  ? 'e.g., Amazon Pay Wallet, Google Pay'
+                  : type === AccountType.BANK
+                  ? 'e.g., HDFC Savings, SBI'
+                  : 'e.g., Cash in Hand'
+              }
+              placeholderTextColor={themeColors.textMuted}
+              value={name}
+              onChangeText={setName}
+            />
+
+            {!editingAccount && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.suggestionsRow}
+              >
+                {(QUICK_SUGGESTIONS[type] || []).map((suggestion) => (
+                  <TouchableOpacity
+                    key={suggestion}
+                    delayPressIn={0}
+                    style={styles.suggestionPill}
+                    onPress={() => setName(suggestion)}
+                  >
+                    <Text style={styles.suggestionText}>+ {suggestion}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+
+            <Text style={styles.fieldLabel}>
+              {editingAccount ? 'Opening Balance (₹)' : 'Current Balance (₹)'}
+            </Text>
+            <TextInput
+              style={styles.input}
+              placeholder="0"
+              placeholderTextColor={themeColors.textMuted}
+              keyboardType="decimal-pad"
+              value={balanceInput}
+              onChangeText={setBalanceInput}
+            />
+
+            <TouchableOpacity
+              style={styles.defaultToggleRow}
+              delayPressIn={0}
+              onPress={() => setIsDefault((prev) => !prev)}
+              activeOpacity={0.75}
+            >
+              <View
+                style={[
+                  styles.checkbox,
+                  isDefault && styles.checkboxChecked,
+                ]}
+              >
+                {isDefault && (
+                  <AppIcon
+                    name="Check"
+                    size={13}
+                    color={isDark ? '#000000' : '#FFFFFF'}
+                    strokeWidth={3}
+                  />
+                )}
+              </View>
+              <Text style={styles.defaultToggleLabel}>
+                Use as default account for quick entries
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.saveBtn, saving && { opacity: 0.7 }]}
+              delayPressIn={0}
+              onPress={handleSave}
+              disabled={saving}
+              activeOpacity={0.85}
+            >
+              {saving ? (
+                <ActivityIndicator color={isDark ? '#000000' : '#FFFFFF'} />
+              ) : (
+                <Text style={styles.saveBtnText}>
+                  {editingAccount ? 'Save Changes' : 'Create Account'}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* 4. Your Accounts Section */}
+        <View style={styles.listSection}>
+          <View style={styles.listHeaderRow}>
+            <Text style={styles.sectionTitle}>Your Accounts</Text>
+            <Text style={styles.listHintText}>
+              {accounts.length > 0 ? 'Hold for options' : ''}
+            </Text>
+          </View>
+
+          {isBusy ? (
+            <AccountsListSkeleton count={Math.max(accounts.length, 2)} />
+          ) : accounts.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <AppIcon
+                name="Wallet"
+                size={34}
+                color={isDark ? '#F9AB55' : '#084887'}
+              />
+              <Text style={styles.emptyTitle}>No accounts configured yet</Text>
+              <Text style={styles.emptySubtitle}>
+                Add your Cash, Bank Accounts, or Wallets to track where your money sits.
+              </Text>
+            </View>
+          ) : (
+            accounts.map((acc) => {
+              const accentColor = getAccountTypeAccent(acc.type, isDark);
+              const sharePct =
+                positiveTotal > 0 && acc.balance > 0
+                  ? Math.round((acc.balance / positiveTotal) * 100)
+                  : null;
+
+              return (
+                <TouchableOpacity
+                  key={acc.id}
+                  delayPressIn={0}
+                  activeOpacity={0.85}
+                  delayLongPress={300}
+                  onLongPress={() => setMenuAccount(acc)}
+                  style={styles.accountRow}
+                >
+                  <View style={styles.accountLeft}>
+                    <View
+                      style={[
+                        styles.accountIconBox,
+                        { backgroundColor: `${accentColor}1A` },
+                      ]}
+                    >
+                      <AppIcon
+                        name={getAccountIconName(acc.type)}
+                        size={19}
+                        color={accentColor}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.accountNameRow}>
+                        <Text style={styles.accountName} numberOfLines={1}>
+                          {acc.name}
+                        </Text>
+                        {acc.isDefault && (
+                          <View style={styles.defaultBadge}>
+                            <Text style={styles.defaultBadgeText}>Default</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.accountTypeLabel} numberOfLines={1}>
+                        {formatTypeLabel(acc.type)}
+                        {sharePct !== null ? ` · ${sharePct}% of total` : ''}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.accountRight}>
+                    <Text
+                      style={[
+                        styles.accountBalance,
+                        acc.balance < 0 && { color: '#EF4444' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {acc.balance < 0 ? '−' : ''}₹
+                      {Math.abs(acc.balance).toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Long-Press Account Option Menu */}
+      <LongPressOptionMenu
+        visible={Boolean(menuAccount)}
+        title={menuAccount?.name || 'Account'}
+        subtitle={
+          menuAccount
+            ? `${formatTypeLabel(menuAccount.type)} · ₹${(
+                menuAccount.balance ?? 0
+              ).toLocaleString('en-IN')}`
+            : undefined
+        }
+        items={
+          menuAccount
+            ? [
+                {
+                  key: 'edit',
+                  label: 'Edit Account',
+                  icon: 'Pencil',
+                  variant: 'primary',
+                  onPress: () => openEditForm(menuAccount),
+                },
+                ...(onOpenTransfer && accounts.length >= 2
+                  ? [
+                      {
+                        key: 'transfer',
+                        label: 'Transfer Money',
+                        icon: 'ArrowLeftRight' as const,
+                        variant: 'default' as const,
+                        onPress: () => {
+                          onClose();
+                          onOpenTransfer();
                         },
-                      ]
-                    : []),
-                  {
-                    key: 'remove',
-                    label: 'Remove Account',
-                    icon: 'Trash2',
-                    variant: 'danger',
-                    onPress: () => handleArchive(menuAccount),
-                  },
-                ]
-              : []
-          }
-          onClose={() => setMenuAccount(null)}
-        />
-      </KeyboardAvoidingView>
-    </Modal>
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'remove',
+                  label: 'Remove Account',
+                  icon: 'Trash2',
+                  variant: 'danger',
+                  onPress: () => handleArchive(menuAccount),
+                },
+              ]
+            : []
+        }
+        onClose={() => setMenuAccount(null)}
+      />
+    </AccountPageSheetModal>
   );
 };
 
 const createStyles = (themeColors: any, isDark: boolean) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: isDark ? '#000000' : themeColors.background,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 16,
-      paddingBottom: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
-    },
-    iconBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F3F6FC',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
-    },
-    headerTitle: {
-      fontSize: 17,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    addHeaderBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.22)' : '#E0E7FF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(165, 180, 252, 0.42)' : '#C7D2FE',
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 999,
-    },
-    addHeaderBtnText: {
-      fontSize: 13.5,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#3730A3',
-    },
     scrollContent: {
-      padding: 16,
-      gap: 16,
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      gap: 14,
     },
-    summaryCard: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderRadius: 24,
-      padding: 20,
+    heroCard: {
+      borderRadius: 28,
+      paddingTop: 18,
+      paddingBottom: 16,
+      paddingHorizontal: 18,
+      overflow: 'hidden',
+      position: 'relative',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#334155',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 18,
-      elevation: isDark ? 0 : 4,
     },
-    summaryTopRow: {
+    heroCardLight: {
+      backgroundColor: '#031D44',
+      borderColor: 'rgba(255, 255, 255, 0.16)',
+      shadowColor: '#031D44',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.22,
+      shadowRadius: 20,
+      elevation: 7,
+    },
+    heroCardDark: {
+      backgroundColor: '#000000',
+      borderColor: 'rgba(255, 255, 255, 0.12)',
+    },
+    heroTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 8,
+      zIndex: 2,
     },
-    summaryLabel: {
-      fontSize: 12.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.6)' : '#64748B',
+    heroEyebrow: {
+      fontSize: 10.5,
       fontWeight: '700',
+      letterSpacing: 1.5,
+      color: 'rgba(255, 255, 255, 0.68)',
     },
-    summaryCountPill: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    heroCountPill: {
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      borderColor: 'rgba(255, 255, 255, 0.18)',
       paddingHorizontal: 10,
-      paddingVertical: 3,
+      paddingVertical: 4,
       borderRadius: 999,
     },
-    summaryCountText: {
+    heroCountText: {
       fontSize: 11,
-      color: isDark ? '#FFFFFF' : '#0F172A',
       fontWeight: '700',
+      color: '#FFFFFF',
     },
-    summaryAmount: {
-      fontSize: 32,
+    heroBalanceSkeleton: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 6,
+      marginTop: 12,
+      zIndex: 2,
+    },
+    heroAmount: {
+      fontSize: 36,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.6,
-      marginTop: 6,
+      color: '#FFFFFF',
+      letterSpacing: -1,
+      marginTop: 10,
+      fontVariant: ['tabular-nums'],
+      zIndex: 2,
     },
-    summarySplitRow: {
+    heroDecimals: {
+      fontSize: 25,
+      fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.5)',
+      letterSpacing: -0.5,
+    },
+    heroDivider: {
+      width: '100%',
+      height: 1,
+      backgroundColor: 'rgba(255, 255, 255, 0.13)',
+      marginTop: 14,
+      marginBottom: 12,
+      zIndex: 2,
+    },
+    heroStatsRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
-      borderRadius: 18,
-      paddingVertical: 11,
-      paddingHorizontal: 10,
-      marginTop: 14,
+      justifyContent: 'space-between',
+      zIndex: 2,
     },
-    summarySplitCell: {
+    heroStatItem: {
       flex: 1,
       alignItems: 'center',
     },
-    summarySplitDivider: {
+    heroStatDivider: {
       width: 1,
-      height: 22,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
+      height: 24,
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
     },
-    summarySplitLabel: {
+    heroStatLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginBottom: 3,
+    },
+    heroStatDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    heroStatLabel: {
       fontSize: 10.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
       fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.64)',
     },
-    summarySplitVal: {
+    heroStatValue: {
       fontSize: 13.5,
-      color: isDark ? '#FFFFFF' : '#0F172A',
       fontWeight: '800',
-      marginTop: 2,
+      color: '#FFFFFF',
+      fontVariant: ['tabular-nums'],
     },
     transferCtaBtn: {
       marginTop: 14,
@@ -749,15 +932,16 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 6,
-      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.16)' : '#EDEFFD',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(165, 180, 252, 0.34)' : '#D7DCFA',
+      borderColor: 'rgba(255, 255, 255, 0.2)',
       borderRadius: 999,
-      paddingVertical: 11,
+      paddingVertical: 10,
+      zIndex: 2,
     },
     transferCtaText: {
-      color: isDark ? '#A5B4FC' : '#4338CA',
-      fontSize: 13.5,
+      color: '#FFFFFF',
+      fontSize: 13,
       fontWeight: '700',
     },
     quickAddRow: {
@@ -769,48 +953,52 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 5,
+      gap: 6,
       paddingVertical: 10,
       borderRadius: 999,
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
     },
-    quickAddEmoji: {
-      fontSize: 13,
+    quickAddIconDot: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     quickAddText: {
       fontSize: 12.5,
       fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#FFFFFF' : '#031D44',
     },
     formCard: {
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderRadius: 24,
       padding: 18,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
     },
     formHeaderRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 12,
+      marginBottom: 8,
     },
     formTitle: {
       fontSize: 16,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#FFFFFF' : '#031D44',
     },
     cancelText: {
       fontSize: 13.5,
       fontWeight: '600',
-      color: themeColors.textSecondary,
+      color: themeColors.textMuted,
     },
     fieldLabel: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: themeColors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#475569',
       marginBottom: 6,
       marginTop: 10,
     },
@@ -820,39 +1008,39 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     },
     typeChip: {
       flex: 1,
+      flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 10,
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 11,
       borderRadius: 16,
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
     },
     typeChipActive: {
-      borderColor: isDark ? 'rgba(165, 180, 252, 0.5)' : '#4F46E5',
-      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.14)' : '#EDEFFD',
-    },
-    typeChipEmoji: {
-      fontSize: 18,
+      borderColor: isDark ? '#F58A07' : '#084887',
+      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.14)' : '#EDF3FA',
     },
     typeChipText: {
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: '600',
-      color: themeColors.textSecondary,
-      marginTop: 3,
+      color: isDark ? 'rgba(255, 255, 255, 0.7)' : '#475569',
     },
     typeChipTextActive: {
-      color: isDark ? '#A5B4FC' : '#4338CA',
+      color: isDark ? '#F9AB55' : '#084887',
       fontWeight: '700',
     },
     input: {
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
-      borderRadius: 24,
-      paddingHorizontal: 16,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderRadius: 16,
+      paddingHorizontal: 15,
       paddingVertical: 12,
-      fontSize: 14.5,
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      fontSize: 15,
+      fontWeight: '600',
+      color: isDark ? '#FFFFFF' : '#031D44',
     },
     suggestionsRow: {
       marginTop: 8,
@@ -860,7 +1048,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     suggestionPill: {
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 999,
@@ -868,7 +1056,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     },
     suggestionText: {
       fontSize: 12,
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#FFFFFF' : '#031D44',
       fontWeight: '600',
     },
     defaultToggleRow: {
@@ -887,53 +1075,62 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       justifyContent: 'center',
     },
     checkboxChecked: {
-      backgroundColor: '#4F46E5',
-      borderColor: '#4F46E5',
+      backgroundColor: isDark ? '#F58A07' : '#084887',
+      borderColor: isDark ? '#F58A07' : '#084887',
     },
     defaultToggleLabel: {
       fontSize: 13,
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#FFFFFF' : '#031D44',
       fontWeight: '500',
     },
     saveBtn: {
       marginTop: 16,
-      backgroundColor: isDark ? 'rgba(165, 180, 252, 0.18)' : '#EDEFFD',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(165, 180, 252, 0.38)' : '#D7DCFA',
-      borderRadius: 999,
-      paddingVertical: 13,
+      backgroundColor: isDark ? '#F58A07' : '#084887',
+      borderRadius: 16,
+      paddingVertical: 14,
       alignItems: 'center',
     },
     saveBtnText: {
-      color: isDark ? '#A5B4FC' : '#4338CA',
+      color: isDark ? '#000000' : '#FFFFFF',
       fontSize: 15,
       fontWeight: '800',
     },
     listSection: {
       gap: 10,
     },
+    listHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 2,
+    },
     sectionTitle: {
-      fontSize: 15,
+      fontSize: 16,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#FFFFFF' : '#031D44',
+    },
+    listHintText: {
+      fontSize: 11.5,
+      color: themeColors.textMuted,
+      fontWeight: '500',
     },
     emptyBox: {
-      padding: 20,
+      padding: 24,
       borderRadius: 24,
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
       alignItems: 'center',
-      gap: 6,
+      gap: 8,
     },
     emptyTitle: {
-      fontSize: 15,
+      fontSize: 15.5,
       fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      color: isDark ? '#FFFFFF' : '#031D44',
     },
     emptySubtitle: {
       fontSize: 13,
-      color: themeColors.textSecondary,
+      color: themeColors.textMuted,
       textAlign: 'center',
       lineHeight: 19,
     },
@@ -943,7 +1140,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       justifyContent: 'space-between',
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       padding: 14,
-      borderRadius: 20,
+      borderRadius: 22,
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
     },
@@ -958,9 +1155,6 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       width: 42,
       height: 42,
       borderRadius: 14,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -972,91 +1166,36 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     accountName: {
       fontSize: 15,
       fontWeight: '700',
-      color: themeColors.textPrimary,
+      color: isDark ? '#FFFFFF' : '#031D44',
       flexShrink: 1,
     },
     defaultBadge: {
-      backgroundColor: isDark ? 'rgba(37, 99, 235, 0.2)' : '#DBEAFE',
+      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.18)' : '#EDF3FA',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(245, 138, 7, 0.38)' : '#CFE0F2',
       paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: 8,
+      paddingVertical: 1.5,
+      borderRadius: 999,
     },
     defaultBadgeText: {
       fontSize: 10,
       fontWeight: '700',
-      color: colors.bluePrimary,
+      color: isDark ? '#F9AB55' : '#084887',
     },
     accountTypeLabel: {
       fontSize: 12,
-      color: themeColors.textSecondary,
+      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
       marginTop: 2,
-      textTransform: 'capitalize',
     },
     accountRight: {
-      alignItems: 'flex-end',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
     },
     accountBalance: {
       fontSize: 15.5,
       fontWeight: '800',
-      color: themeColors.textPrimary,
-    },
-    listHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-    },
-    listHintText: {
-      fontSize: 11.5,
-      color: themeColors.textMuted,
-      fontWeight: '500',
-    },
-    menuBackdrop: {
-      flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.45)',
-      justifyContent: 'flex-end',
-      padding: 16,
-    },
-    menuSheet: {
-      backgroundColor: themeColors.cardBackground,
-      borderRadius: 20,
-      padding: 16,
-      gap: 10,
-    },
-    menuTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: themeColors.textPrimary,
-    },
-    menuSubtitle: {
-      fontSize: 12.5,
-      color: themeColors.textSecondary,
-      marginBottom: 4,
-    },
-    menuActionBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingVertical: 13,
-      paddingHorizontal: 14,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#18181B' : '#F8FAFC',
-    },
-    menuActionDanger: {
-      backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : '#FEF2F2',
-    },
-    menuActionText: {
-      fontSize: 14.5,
-      fontWeight: '700',
-      color: themeColors.textPrimary,
-    },
-    menuCancelBtn: {
-      paddingVertical: 12,
-      alignItems: 'center',
-      marginTop: 2,
-    },
-    menuCancelText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: themeColors.textSecondary,
+      color: isDark ? '#FFFFFF' : '#031D44',
+      fontVariant: ['tabular-nums'],
     },
   });

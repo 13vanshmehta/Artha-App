@@ -24,7 +24,7 @@ import { Icon } from '../components/common/Icon';
 import { AppIcon, AppIconName } from '../components/icons/AppIcon';
 import { AccountPageSheetModal } from '../components/common/AccountPageSheetModal';
 import { PhoneNumberInput } from '../components/common/PhoneNumberInput';
-import { SessionsSkeleton } from '../components/common/Skeleton';
+import { AccountTabSkeleton, SessionsSkeleton } from '../components/common/Skeleton';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { isValidUpiId } from '../utils/upi';
@@ -46,6 +46,7 @@ import { socialApi } from '../api/social';
 import { fetchGoogleAccountPhoneNumber } from '../services/socialAuth';
 
 interface AccountScreenProps {
+  onRefresh?: () => Promise<void> | void;
   onScrollingChange?: (isScrolling: boolean) => void;
 }
 
@@ -110,7 +111,8 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const AccountScreen: React.FC<AccountScreenProps> = ({
+export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
+  onRefresh: onAppRefresh,
   onScrollingChange,
 }) => {
   const {
@@ -398,13 +400,16 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await refreshProfile();
+      await Promise.allSettled([
+        Promise.resolve(onAppRefresh?.()),
+        refreshProfile(),
+      ]);
     } catch {
       // Ignore
     } finally {
       setRefreshing(false);
     }
-  }, [refreshProfile]);
+  }, [onAppRefresh, refreshProfile]);
 
   // Initials generator
   const getInitials = (name?: string | null): string => {
@@ -1089,6 +1094,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
         style={styles.scrollArea}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         onScroll={handleScroll}
         scrollEventThrottle={16}
         refreshControl={
@@ -1101,6 +1107,10 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           />
         }
       >
+        {refreshing ? (
+          <AccountTabSkeleton embedded />
+        ) : (
+        <>
         {/* ======================================================== */}
         {/* 1. TOP HEADER                                            */}
         {/* ======================================================== */}
@@ -1116,6 +1126,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             onPress={() => setActiveSheet('my_qr')}
             accessibilityRole="button"
             accessibilityLabel="Open my QR code and share link"
+            delayPressIn={0}
           >
             <AppIcon
               name="QrCode"
@@ -1251,6 +1262,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 borderWidth: 1,
                 borderColor: 'rgba(255, 255, 255, 0.25)',
               }}
+              delayPressIn={0}
             >
               <AppIcon name="QrCode" size={18} color="#FFFFFF" />
             </TouchableOpacity>
@@ -1337,6 +1349,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                     borderRadius: 999,
                     backgroundColor: '#FFFFFF',
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Pencil" size={13} color="#0F172A" />
                   <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#0F172A' }}>
@@ -1358,6 +1371,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('account_settings')}
               activeOpacity={0.7}
               testID="account-settings-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="SlidersHorizontal" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1377,6 +1391,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('account_security')}
               activeOpacity={0.7}
               testID="account-open-security-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="Shield" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1416,6 +1431,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   testID="theme-light-btn"
                   accessibilityRole="button"
                   accessibilityLabel="Switch to Light theme"
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="Sun"
@@ -1442,6 +1458,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   testID="theme-dark-btn"
                   accessibilityRole="button"
                   accessibilityLabel="Switch to Dark theme"
+                  delayPressIn={0}
                 >
                   <AppIcon
                     name="Moon"
@@ -1468,6 +1485,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('notifications')}
               activeOpacity={0.7}
               testID="notifications-settings-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="Bell" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1491,6 +1509,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('applock')}
               activeOpacity={0.7}
               testID="account-applock-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="Lock" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1510,6 +1529,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('sessions')}
               activeOpacity={0.7}
               testID="account-sessions-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="Laptop" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1532,6 +1552,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('help_center')}
               activeOpacity={0.7}
               testID="help-center-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="CircleHelp" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1550,6 +1571,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('privacy_security')}
               activeOpacity={0.7}
               testID="privacy-security-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="Shield" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1568,6 +1590,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={handleInviteFriends}
               activeOpacity={0.7}
               testID="invite-friends-btn"
+              delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
                 <AppIcon name="Share2" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -1588,6 +1611,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             onPress={() => setLogoutConfirmVisible(true)}
             activeOpacity={0.8}
             testID="logout-btn"
+            delayPressIn={0}
           >
             <AppIcon name="LogOut" size={17} color="#EF4444" />
             <Text style={styles.logoutBtnText}>Log Out</Text>
@@ -1595,6 +1619,8 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
         </View>
 
         <View style={styles.footerSpacing} />
+        </>
+        )}
       </ScrollView>
 
       {/* ========================================================================= */}
@@ -1674,6 +1700,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               borderWidth: 1,
               borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
             }}
+            delayPressIn={0}
           >
             <AppIcon name="Share2" size={16} color={isDark ? '#E0E7FF' : '#312E81'} />
             <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#E0E7FF' : '#312E81' }}>
@@ -1742,6 +1769,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 disabled={requestingEmailOtp}
                 activeOpacity={0.8}
                 testID="request-email-change-otp-btn"
+                delayPressIn={0}
               >
                 {requestingEmailOtp ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -1753,6 +1781,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               <TouchableOpacity
                 style={styles.cancelLink}
                 onPress={() => setShowEmailPasswordStep(false)}
+                delayPressIn={0}
               >
                 <Text style={styles.cancelLinkText}>Cancel</Text>
               </TouchableOpacity>
@@ -1783,6 +1812,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 disabled={verifyingEmailOtp}
                 activeOpacity={0.8}
                 testID="confirm-email-otp-btn"
+                delayPressIn={0}
               >
                 {verifyingEmailOtp ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -1794,6 +1824,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               <TouchableOpacity
                 style={styles.cancelLink}
                 onPress={() => setShowEmailVerifyStep(false)}
+                delayPressIn={0}
               >
                 <Text style={styles.cancelLinkText}>Cancel</Text>
               </TouchableOpacity>
@@ -1930,6 +1961,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 disabled={savingProfile}
                 activeOpacity={0.8}
                 testID="edit-profile-save-bottom-btn"
+                delayPressIn={0}
               >
                 {savingProfile ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -1973,6 +2005,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => toggleDropdown('currency')}
               activeOpacity={0.7}
               testID="currency-dropdown-trigger"
+              delayPressIn={0}
             >
               <Text style={styles.dropdownSelectedText}>
                 {CURRENCIES.find((c) => c.code === currency)?.label || currency}
@@ -2002,6 +2035,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                       }}
                       activeOpacity={0.7}
                       testID={`currency-option-${c.code}`}
+                      delayPressIn={0}
                     >
                       <Text
                         style={[
@@ -2032,6 +2066,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => toggleDropdown('timezone')}
               activeOpacity={0.7}
               testID="timezone-dropdown-trigger"
+              delayPressIn={0}
             >
               <Text style={styles.dropdownSelectedText}>
                 {TIMEZONES.find((tz) => tz.id === timezone)?.label || timezone}
@@ -2061,6 +2096,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                       }}
                       activeOpacity={0.7}
                       testID={`timezone-option-${tz.id}`}
+                      delayPressIn={0}
                     >
                       <Text
                         style={[
@@ -2091,6 +2127,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => toggleDropdown('language')}
               activeOpacity={0.7}
               testID="language-dropdown-trigger"
+              delayPressIn={0}
             >
               <Text style={styles.dropdownSelectedText}>
                 {LANGUAGES.find((lang) => lang.code === language)?.label || language}
@@ -2120,6 +2157,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                       }}
                       activeOpacity={0.7}
                       testID={`language-option-${lang.code}`}
+                      delayPressIn={0}
                     >
                       <Text
                         style={[
@@ -2149,6 +2187,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setActiveSheet('blocked_users')}
               activeOpacity={0.7}
               testID="blocked-users-btn"
+              delayPressIn={0}
             >
               <View style={styles.advancedRowLeft}>
                 <AppIcon name="X" size={17} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -2163,6 +2202,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               onPress={() => setShowDeleteDialog(true)}
               activeOpacity={0.7}
               testID="delete-account-advanced-btn"
+              delayPressIn={0}
             >
               <View style={styles.advancedRowLeft}>
                 <AppIcon name="Trash2" size={17} color="#EF4444" />
@@ -2262,6 +2302,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.actionPillBtn}
                 onPress={handleConfirmSecurityForgot}
                 disabled={sendingSecurityForgotOtp}
+                delayPressIn={0}
               >
                 {sendingSecurityForgotOtp ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -2273,6 +2314,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               <TouchableOpacity
                 style={styles.cancelLink}
                 onPress={() => setSecurityForgotStep('idle')}
+                delayPressIn={0}
               >
                 <Text style={styles.cancelLinkText}>Back</Text>
               </TouchableOpacity>
@@ -2311,6 +2353,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.actionPillBtn}
                 onPress={handleChangePassword}
                 disabled={updatingPassword}
+                delayPressIn={0}
               >
                 {updatingPassword ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -2324,6 +2367,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.forgotPassBtn}
                 onPress={handleSendSecurityForgotOtp}
                 disabled={sendingSecurityForgotOtp}
+                delayPressIn={0}
               >
                 <Text style={styles.forgotPassText}>Forgot password? Send reset code</Text>
               </TouchableOpacity>
@@ -2350,51 +2394,88 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.cleanToggleList}>
-            <View style={styles.cleanToggleRow}>
-              <Text style={styles.cleanToggleTitle}>Expense Reminders</Text>
-              <Switch
-                value={notifExpense}
-                onValueChange={setNotifExpense}
-                trackColor={{ false: isDark ? 'rgba(255, 255, 255, 0.2)' : '#CBD5E1', true: isDark ? '#F58A07' : colors.navyPrimary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
+            {(
+              [
+                {
+                  key: 'expense',
+                  title: 'Expense Reminders',
+                  value: notifExpense,
+                  setValue: setNotifExpense,
+                },
+                {
+                  key: 'group',
+                  title: 'Group & Split Updates',
+                  value: notifGroup,
+                  setValue: setNotifGroup,
+                },
+                {
+                  key: 'budget',
+                  title: 'Budget Alerts',
+                  value: notifBudget,
+                  setValue: setNotifBudget,
+                },
+                {
+                  key: 'weekly',
+                  title: 'Weekly Digest',
+                  value: notifWeekly,
+                  setValue: setNotifWeekly,
+                },
+              ] as const
+            ).map((item, idx) => (
+              <React.Fragment key={item.key}>
+                {idx > 0 ? <View style={styles.divider} /> : null}
+                <View style={styles.cleanToggleRow}>
+                  <Text style={styles.cleanToggleTitle} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                  <View style={styles.themeSegmentTrack}>
+                    <TouchableOpacity
+                      style={[
+                        styles.themeSegmentBtn,
+                        item.value && styles.themeSegmentBtnActive,
+                      ]}
+                      delayPressIn={0}
+                      onPress={() => item.setValue(true)}
+                      activeOpacity={0.7}
+                      testID={`notif-${item.key}-enabled-btn`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Enable ${item.title}`}
+                    >
+                      <Text
+                        style={[
+                          styles.themeSegmentText,
+                          item.value && styles.themeSegmentTextActive,
+                        ]}
+                      >
+                        Enabled
+                      </Text>
+                    </TouchableOpacity>
 
-            <View style={styles.divider} />
-
-            <View style={styles.cleanToggleRow}>
-              <Text style={styles.cleanToggleTitle}>Group & Split Updates</Text>
-              <Switch
-                value={notifGroup}
-                onValueChange={setNotifGroup}
-                trackColor={{ false: isDark ? 'rgba(255, 255, 255, 0.2)' : '#CBD5E1', true: isDark ? '#F58A07' : colors.navyPrimary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.cleanToggleRow}>
-              <Text style={styles.cleanToggleTitle}>Budget Alerts</Text>
-              <Switch
-                value={notifBudget}
-                onValueChange={setNotifBudget}
-                trackColor={{ false: isDark ? 'rgba(255, 255, 255, 0.2)' : '#CBD5E1', true: isDark ? '#F58A07' : colors.navyPrimary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.cleanToggleRow}>
-              <Text style={styles.cleanToggleTitle}>Weekly Digest</Text>
-              <Switch
-                value={notifWeekly}
-                onValueChange={setNotifWeekly}
-                trackColor={{ false: isDark ? 'rgba(255, 255, 255, 0.2)' : '#CBD5E1', true: isDark ? '#F58A07' : colors.navyPrimary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.themeSegmentBtn,
+                        !item.value && styles.themeSegmentBtnActive,
+                      ]}
+                      delayPressIn={0}
+                      onPress={() => item.setValue(false)}
+                      activeOpacity={0.7}
+                      testID={`notif-${item.key}-disabled-btn`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Disable ${item.title}`}
+                    >
+                      <Text
+                        style={[
+                          styles.themeSegmentText,
+                          !item.value && styles.themeSegmentTextActive,
+                        ]}
+                      >
+                        Disabled
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </React.Fragment>
+            ))}
           </View>
         </ScrollView>
       </AccountPageSheetModal>
@@ -2438,6 +2519,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                     testID="biometrics-enable-btn"
                     accessibilityRole="button"
                     accessibilityLabel="Enable Biometric Login"
+                    delayPressIn={0}
                   >
                     <Text
                       style={[
@@ -2460,6 +2542,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                     testID="biometrics-disable-btn"
                     accessibilityRole="button"
                     accessibilityLabel="Disable Biometric Login"
+                    delayPressIn={0}
                   >
                     <Text
                       style={[
@@ -2502,6 +2585,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   testID="pin-enable-btn"
                   accessibilityRole="button"
                   accessibilityLabel="Enable App Lock PIN"
+                  delayPressIn={0}
                 >
                   <Text
                     style={[
@@ -2524,6 +2608,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   testID="pin-disable-btn"
                   accessibilityRole="button"
                   accessibilityLabel="Disable App Lock PIN"
+                  delayPressIn={0}
                 >
                   <Text
                     style={[
@@ -2546,6 +2631,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   onPress={openChangePinModal}
                   activeOpacity={0.7}
                   testID="change-pin-btn"
+                  delayPressIn={0}
                 >
                   <View style={styles.cleanSwitchItemLeft}>
                     <AppIcon name="Key" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
@@ -2586,6 +2672,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.pinModalCloseBtn}
                 accessibilityRole="button"
                 accessibilityLabel="Close PIN Setup"
+                delayPressIn={0}
               >
                 <AppIcon name="X" size={16} color="#64748B" />
               </TouchableOpacity>
@@ -2640,6 +2727,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                         disabled={savingPin}
                         onPress={() => handlePinDigitPress(key)}
                         testID={`pin-setup-key-${key}`}
+                        delayPressIn={0}
                       >
                         <Text style={styles.pinKeypadKeyText}>
                           {key === 'DEL' ? '⌫' : key}
@@ -2683,6 +2771,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.pinModalCloseBtn}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
+                delayPressIn={0}
               >
                 <AppIcon name="X" size={16} color="#64748B" />
               </TouchableOpacity>
@@ -2733,6 +2822,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                         disabled={disablingPin}
                         onPress={() => handlePinDisableDigitPress(key)}
                         testID={`pin-disable-key-${key}`}
+                        delayPressIn={0}
                       >
                         <Text style={styles.pinKeypadKeyText}>
                           {key === 'DEL' ? '⌫' : key}
@@ -2782,6 +2872,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.pinModalCloseBtn}
                 accessibilityRole="button"
                 accessibilityLabel="Close Change PIN"
+                delayPressIn={0}
               >
                 <AppIcon name="X" size={16} color="#64748B" />
               </TouchableOpacity>
@@ -2841,6 +2932,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                         disabled={changingPin}
                         onPress={() => handleChangePinDigitPress(key)}
                         testID={`pin-change-key-${key}`}
+                        delayPressIn={0}
                       >
                         <Text style={styles.pinKeypadKeyText}>
                           {key === 'DEL' ? '⌫' : key}
@@ -2941,6 +3033,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   <TouchableOpacity
                     style={styles.currentDeviceSignOutBtn}
                     onPress={() => setCurrentDeviceLogoutConfirmVisible(true)}
+                    delayPressIn={0}
                   >
                     <AppIcon name="LogOut" size={13} color="#64748B" />
                     <Text style={styles.currentDeviceSignOutText}>Sign Out This Device</Text>
@@ -3019,6 +3112,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                             )
                           }
                           disabled={sessionActionBusy === sess.id}
+                          delayPressIn={0}
                         >
                           <AppIcon name="AlertTriangle" size={13} color="#D97706" />
                           <Text style={styles.unknownDeviceBtnText}>
@@ -3036,6 +3130,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                             )
                           }
                           disabled={sessionActionBusy === sess.id}
+                          delayPressIn={0}
                         >
                           {sessionActionBusy === sess.id ? (
                             <ActivityIndicator size="small" color="#DC2626" />
@@ -3059,6 +3154,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               style={styles.revokeAllBtn}
               onPress={() => setRevokeAllConfirmVisible(true)}
               disabled={revokingAll}
+              delayPressIn={0}
             >
               <AppIcon name="LogOut" size={16} color="#DC2626" />
               <Text style={styles.revokeAllBtnText}>Sign Out All Other Devices</Text>
@@ -3088,6 +3184,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.dialogCancelBtn}
                 onPress={() => setCurrentDeviceLogoutConfirmVisible(false)}
                 disabled={loggingOut}
+                delayPressIn={0}
               >
                 <Text style={styles.dialogCancelText}>Cancel</Text>
               </TouchableOpacity>
@@ -3098,6 +3195,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   await handleLogoutConfirm();
                 }}
                 disabled={loggingOut}
+                delayPressIn={0}
               >
                 {loggingOut ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
@@ -3139,6 +3237,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   setActiveSheet('account_security');
                   setSecurityForgotStep('idle');
                 }}
+                delayPressIn={0}
               >
                 <View style={styles.passwordOptionIconCircle}>
                   <AppIcon name="Key" size={18} color={isDark ? '#FFFFFF' : colors.navyDeep} />
@@ -3157,6 +3256,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   setActiveSheet('account_security');
                   await handleSendSecurityForgotOtp();
                 }}
+                delayPressIn={0}
               >
                 <View style={styles.passwordOptionIconCircle}>
                   <AppIcon name="Mail" size={18} color={isDark ? '#FFFFFF' : colors.navyDeep} />
@@ -3172,6 +3272,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             <TouchableOpacity
               style={styles.passwordChoiceCancelBtn}
               onPress={() => setPasswordChoiceModalVisible(false)}
+              delayPressIn={0}
             >
               <Text style={styles.passwordChoiceCancelText}>Maybe Later</Text>
             </TouchableOpacity>
@@ -3199,6 +3300,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.dialogCancelBtn}
                 onPress={() => setRevokeAllConfirmVisible(false)}
                 disabled={revokingAll}
+                delayPressIn={0}
               >
                 <Text style={styles.dialogCancelText}>Cancel</Text>
               </TouchableOpacity>
@@ -3206,6 +3308,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={[styles.dialogConfirmBtn, { backgroundColor: '#DC2626' }]}
                 onPress={handleRevokeAllOther}
                 disabled={revokingAll}
+                delayPressIn={0}
               >
                 {revokingAll ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
@@ -3355,6 +3458,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   toast.success('User added to blocked list.', 'Blocked');
                 }
               }}
+              delayPressIn={0}
             >
               <Text style={styles.blockAddBtnText}>Block</Text>
             </TouchableOpacity>
@@ -3375,6 +3479,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                     setBlockedUsers((prev) => prev.filter((_, i) => i !== idx));
                     toast.info('User unblocked.', 'Unblocked');
                   }}
+                  delayPressIn={0}
                 >
                   <Text style={styles.unblockText}>Unblock</Text>
                 </TouchableOpacity>
@@ -3427,6 +3532,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                   setDeletePasswordInput('');
                 }}
                 disabled={deletingAccount}
+                delayPressIn={0}
               >
                 <Text style={styles.dialogCancelText}>Cancel</Text>
               </TouchableOpacity>
@@ -3435,6 +3541,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 onPress={handleDeleteAccountWithPassword}
                 disabled={deletingAccount || (user?.hasPassword !== false && !deletePasswordInput.trim())}
                 testID="delete-account-submit-btn"
+                delayPressIn={0}
               >
                 {deletingAccount ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -3466,6 +3573,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.dialogCancelBtn}
                 onPress={() => setLogoutConfirmVisible(false)}
                 disabled={loggingOut}
+                delayPressIn={0}
               >
                 <Text style={styles.dialogCancelText}>Cancel</Text>
               </TouchableOpacity>
@@ -3473,6 +3581,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
                 style={styles.dialogLogoutConfirmBtn}
                 onPress={handleLogoutConfirm}
                 disabled={loggingOut}
+                delayPressIn={0}
               >
                 {loggingOut ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
@@ -3486,7 +3595,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
       </Modal>
     </View>
   );
-};
+});
 
 const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   StyleSheet.create({
@@ -4093,10 +4202,12 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
   cleanToggleTitle: {
+    flex: 1,
     fontSize: 14,
     fontWeight: '600',
     color: isDark ? '#FFFFFF' : themeColors.textPrimary,

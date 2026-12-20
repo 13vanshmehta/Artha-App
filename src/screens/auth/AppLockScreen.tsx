@@ -232,6 +232,7 @@ export const AppLockScreen: React.FC = () => {
                         activeOpacity={0.5}
                         testID="applock-biometric-keypad-btn"
                         accessibilityLabel="Unlock with Biometrics"
+                        delayPressIn={0}
                       >
                         <Text style={styles.keypadBioText}>BIO</Text>
                       </TouchableOpacity>
@@ -254,6 +255,7 @@ export const AppLockScreen: React.FC = () => {
                       onPress={() => handleDigitPress(k)}
                       activeOpacity={0.4}
                       testID={`applock-key-${k}`}
+                      delayPressIn={0}
                     >
                       <Text style={styles.keypadDigitText}>
                         {k === 'DEL' ? '⌫' : k}
@@ -276,6 +278,7 @@ export const AppLockScreen: React.FC = () => {
               onPress={() => verifyPin(pin)}
               activeOpacity={0.8}
               testID="applock-submit-pin-btn"
+              delayPressIn={0}
             >
               <Text style={styles.verifyButtonText}>
                 {isBusy ? 'Verifying…' : 'Verify'}
@@ -286,6 +289,7 @@ export const AppLockScreen: React.FC = () => {
               style={styles.logoutLink}
               onPress={() => logout()}
               testID="applock-logout-btn"
+              delayPressIn={0}
             >
               <Text style={styles.logoutLinkText}>Log out of account</Text>
             </TouchableOpacity>
@@ -312,6 +316,7 @@ export const AppLockScreen: React.FC = () => {
             activeOpacity={0.85}
             disabled={isBusy}
             testID="applock-biometric-btn"
+            delayPressIn={0}
           >
             {isBusy ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
@@ -327,6 +332,7 @@ export const AppLockScreen: React.FC = () => {
             style={styles.logoutLink}
             onPress={() => logout()}
             testID="applock-logout-btn"
+            delayPressIn={0}
           >
             <Text style={styles.logoutLinkText}>Log out of account</Text>
           </TouchableOpacity>

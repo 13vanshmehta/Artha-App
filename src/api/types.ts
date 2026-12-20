@@ -220,6 +220,34 @@ export interface UpdateTransactionDto {
   originalTransactionId?: string;
 }
 
+export type SpendGoalStatus = 'ON_TRACK' | 'WATCH_PACE' | 'OVER_GOAL';
+
+export interface SpendGoalAnalysis {
+  currency: string;
+  monthlyLimit: number;
+  monthlyLimitMinor: string;
+  spent: number;
+  spentMinor: string;
+  remaining: number;
+  remainingMinor: string;
+  usedPercent: number;
+  dailyBudget: number;
+  dailyBudgetMinor: string;
+  dailyCap: number;
+  dailyCapMinor: string;
+  dailyPace: number;
+  dailyPaceMinor: string;
+  projectedMonthSpend: number;
+  projectedMonthSpendMinor: string;
+  projectedVariance: number;
+  projectedVarianceMinor: string;
+  status: SpendGoalStatus;
+  daysElapsed: number;
+  daysInMonth: number;
+  daysLeft: number;
+  updatedAt: string;
+}
+
 export interface HomeDashboardData {
   thisMonth: {
     monthLabel: string;
@@ -243,6 +271,8 @@ export interface HomeDashboardData {
     totalBalance: number;
     accountCount: number;
   };
+  /** Server-stored & analyzed monthly spend goal (null if not set). */
+  spendGoal?: SpendGoalAnalysis | null;
 }
 
 export interface AnalyticsSummaryData {

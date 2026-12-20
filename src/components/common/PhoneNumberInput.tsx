@@ -175,6 +175,7 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
             borderWidth: 1,
             borderColor,
           }}
+          delayPressIn={0}
         >
           <Text style={{ fontSize: 15 }}>{activeCountry.flag}</Text>
           <Text style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary }}>
@@ -222,6 +223,7 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
             justifyContent: 'center',
             padding: 24,
           }}
+          delayPressIn={0}
         >
           <TouchableOpacity
             activeOpacity={1}
@@ -232,6 +234,7 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
               padding: 16,
               gap: 12,
             }}
+            delayPressIn={0}
           >
             <View
               style={{
@@ -243,7 +246,7 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
               <Text style={{ fontSize: 16, fontWeight: '700', color: c.textPrimary }}>
                 Select Country Code
               </Text>
-              <TouchableOpacity onPress={() => setPickerOpen(false)}>
+              <TouchableOpacity onPress={() => setPickerOpen(false)} delayPressIn={0}>
                 <AppIcon name="X" size={18} color={c.textMuted} />
               </TouchableOpacity>
             </View>
@@ -282,6 +285,7 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
                       borderRadius: 8,
                       backgroundColor: active ? boxBg : 'transparent',
                     }}
+                    delayPressIn={0}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                       <Text style={{ fontSize: 18 }}>{item.flag}</Text>

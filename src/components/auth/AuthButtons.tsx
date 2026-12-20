@@ -43,6 +43,7 @@ export const AuthPrimaryButton: React.FC<AuthButtonProps> = ({
       accessibilityLabel={accessibilityLabel || label}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       testID={testID}
+      delayPressIn={0}
     >
       {loading ? (
         <ActivityIndicator color={isDark ? themeColors.onAccent : '#FFFFFF'} />
@@ -72,6 +73,7 @@ export const AuthSecondaryButton: React.FC<AuthButtonProps> = ({
       accessibilityLabel={accessibilityLabel || label}
       accessibilityState={{ disabled }}
       testID={testID}
+      delayPressIn={0}
     >
       <Text style={styles.secondaryButtonText}>{label}</Text>
     </TouchableOpacity>
@@ -125,6 +127,7 @@ export const SocialAuthGroup: React.FC<SocialAuthGroupProps> = ({
             busy: googleLoading,
           }}
           testID={googleTestID}
+          delayPressIn={0}
         >
           {googleLoading ? (
             <ActivityIndicator size="small" color={themeColors.textPrimary} />
@@ -151,6 +154,7 @@ export const SocialAuthGroup: React.FC<SocialAuthGroupProps> = ({
           accessibilityLabel="Continue with Apple"
           accessibilityState={{ disabled }}
           testID={appleTestID}
+          delayPressIn={0}
         >
           <View style={styles.socialIconSlot}>
             <Icon name="apple" size={18} color={themeColors.textPrimary} />

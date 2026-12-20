@@ -9,6 +9,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Banknote,
+  Landmark,
   Utensils,
   Bus,
   Car,
@@ -54,6 +55,7 @@ import {
   GraduationCap,
   Tag,
   CircleAlert,
+  Info,
   HelpCircle,
   BarChart3,
   Flag,
@@ -77,6 +79,8 @@ import {
   Scale,
   ListChecks,
   ArrowLeftRight,
+  ArrowUpDown,
+  BookUser,
   Repeat,
   Filter,
   Heart,
@@ -99,6 +103,7 @@ export type AppIconName =
   | 'ArrowDownLeft'
   | 'ArrowUpRight'
   | 'Banknote'
+  | 'Landmark'
   | 'Utensils'
   | 'Bus'
   | 'Car'
@@ -144,6 +149,7 @@ export type AppIconName =
   | 'GraduationCap'
   | 'Tag'
   | 'CircleAlert'
+  | 'Info'
   | 'HelpCircle'
   | 'BarChart3'
   | 'Flag'
@@ -167,6 +173,8 @@ export type AppIconName =
   | 'Scale'
   | 'ListChecks'
   | 'ArrowLeftRight'
+  | 'ArrowUpDown'
+  | 'BookUser'
   | 'Repeat'
   | 'Filter'
   | 'Heart'
@@ -187,6 +195,7 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   ArrowDownLeft,
   ArrowUpRight,
   Banknote,
+  Landmark,
   Utensils,
   Bus,
   Car,
@@ -232,6 +241,7 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   GraduationCap,
   Tag,
   CircleAlert,
+  Info,
   HelpCircle,
   BarChart3,
   Flag,
@@ -255,6 +265,8 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Scale,
   ListChecks,
   ArrowLeftRight,
+  ArrowUpDown,
+  BookUser,
   Repeat,
   Filter,
   Heart,

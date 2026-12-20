@@ -712,6 +712,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
                   accessibilityRole="button"
                   accessibilityLabel="Forgot Password?"
                   testID="login-forgot-password-btn"
+                  delayPressIn={0}
                 >
                   <Text style={styles.forgotLinkText}>Forgot Password?</Text>
                 </TouchableOpacity>
@@ -741,6 +742,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
                 accessibilityRole="button"
                 accessibilityLabel="Don't have an account? Sign up"
                 testID="login-to-register-btn"
+                delayPressIn={0}
               >
                 <Text style={styles.footerSwitchPrompt}>
                   Don&apos;t have an account?{' '}
@@ -854,6 +856,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
                 accessibilityRole="button"
                 accessibilityLabel="Already have an account? Log in"
                 testID="register-to-login-btn"
+                delayPressIn={0}
               >
                 <Text style={styles.footerSwitchPrompt}>
                   Already have an account?{' '}
@@ -946,6 +949,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
                 onPress={() => navigateStep('login')}
                 disabled={isSubmitting}
                 testID="otp-back-to-login-btn"
+                delayPressIn={0}
               >
                 <Text style={styles.footerSwitchAction}>
                   Back to Log in
@@ -1008,6 +1012,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
                 style={styles.footerSwitchBtn}
                 onPress={() => navigateStep('login')}
                 disabled={isSubmitting}
+                delayPressIn={0}
               >
                 <Text style={styles.footerSwitchAction}>Back to Log in</Text>
               </TouchableOpacity>
@@ -1099,6 +1104,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
                 style={styles.footerSwitchBtn}
                 onPress={() => navigateStep('login')}
                 disabled={isSubmitting}
+                delayPressIn={0}
               >
                 <Text style={styles.footerSwitchAction}>Back to Log in</Text>
               </TouchableOpacity>

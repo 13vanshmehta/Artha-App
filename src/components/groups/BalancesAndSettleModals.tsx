@@ -161,6 +161,7 @@ export const OverallBalancesModal: React.FC<{
                           justifyContent: 'space-between',
                         },
                       ]}
+                      delayPressIn={0}
                     >
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
                         <Avatar
@@ -215,6 +216,7 @@ export const OverallBalancesModal: React.FC<{
                               borderRadius: 8,
                               backgroundColor: c.accent,
                             }}
+                            delayPressIn={0}
                           >
                             <Text style={{ fontSize: 11, fontWeight: '700', color: c.onAccent }}>
                               Settle Up
@@ -337,6 +339,7 @@ export const GroupBalancesModal: React.FC<{
                             });
                           }}
                           style={[s.primaryBtn, { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 }]}
+                          delayPressIn={0}
                         >
                           <Text style={{ color: c.onAccent, fontSize: 12, fontWeight: '700' }}>
                             Settle
@@ -547,6 +550,7 @@ export const SettleUpModal: React.FC<{
                         ? c.midnightSubtle
                         : c.backgroundSecondary,
                   }}
+                  delayPressIn={0}
                 >
                   <Text
                     style={{
@@ -582,6 +586,7 @@ export const SettleUpModal: React.FC<{
                           ? c.midnightSubtle
                           : c.backgroundSecondary,
                       }}
+                      delayPressIn={0}
                     >
                       <Avatar name={conn.displayName} avatarUrl={conn.avatarUrl} size={22} />
                       <Text
@@ -635,6 +640,7 @@ export const SettleUpModal: React.FC<{
                 borderRadius: 12,
                 backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
               }}
+              delayPressIn={0}
             >
               <Text style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary }}>
                 {settledAt.toLocaleDateString('en-IN', {
@@ -666,6 +672,7 @@ export const SettleUpModal: React.FC<{
                         ? c.midnightSubtle
                         : c.backgroundSecondary,
                   }}
+                  delayPressIn={0}
                 >
                   <Text
                     style={{
@@ -702,6 +709,7 @@ export const SettleUpModal: React.FC<{
             onPress={handleSettle}
             disabled={submitting}
             style={[s.primaryBtn, submitting && { opacity: 0.6 }]}
+            delayPressIn={0}
           >
             <Text style={s.primaryBtnText}>{submitting ? 'Recording...' : 'Record Settlement'}</Text>
           </TouchableOpacity>
@@ -857,6 +865,7 @@ export const SettlementDetailModal: React.FC<{
                     borderWidth: 1,
                     borderColor: isDark ? 'rgba(74, 222, 128, 0.38)' : '#BFE8D6',
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="Check" size={16} color={isDark ? '#4ADE80' : '#059669'} strokeWidth={2.6} />
                   <Text style={{ fontSize: 13.5, fontWeight: '800', color: isDark ? '#4ADE80' : '#065F46' }}>
@@ -879,6 +888,7 @@ export const SettlementDetailModal: React.FC<{
                     borderWidth: 1,
                     borderColor: isDark ? 'rgba(248, 113, 113, 0.34)' : '#FECACA',
                   }}
+                  delayPressIn={0}
                 >
                   <AppIcon name="X" size={16} color={isDark ? '#FCA5A5' : '#DC2626'} strokeWidth={2.4} />
                   <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#FCA5A5' : '#B91C1C' }}>
@@ -888,7 +898,7 @@ export const SettlementDetailModal: React.FC<{
               </View>
             </View>
           ) : !settlement.isReversed ? (
-            <TouchableOpacity onPress={handleReverse} disabled={busy} style={s.secondaryBtn}>
+            <TouchableOpacity onPress={handleReverse} disabled={busy} style={s.secondaryBtn} delayPressIn={0}>
               <AppIcon name="RotateCcw" size={16} color={c.negative} />
               <Text style={[s.secondaryBtnText, { color: c.negative }]}>
                 {busy ? 'Reversing...' : 'Reverse Settlement'}

@@ -209,10 +209,20 @@ export function computeSmartInsights(params: {
   }
 
   if (spikePoint) {
+    let readableLabel = spikePoint.label;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(spikePoint.label)) {
+      const parsed = new Date(`${spikePoint.label}T00:00:00`);
+      if (!Number.isNaN(parsed.getTime())) {
+        readableLabel = parsed.toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+        });
+      }
+    }
     signals.push({
       id: 'spike',
       tone: 'warning',
-      title: `Spending spike detected on ${spikePoint.label}`,
+      title: `Spending spike on ${readableLabel}`,
       detail: `Spent ₹${Math.round(spikePoint.amount).toLocaleString('en-IN')} — ${spikePoint.ratio}× higher than your typical ₹${Math.round(bucketMean).toLocaleString('en-IN')} average.`,
         metric: `${spikePoint.ratio}× avg`,
     });

@@ -30,14 +30,15 @@ export const StaggerReveal: React.FC<StaggerRevealProps> = ({
   style,
   children,
 }) => {
-  const anim = useRef(new Animated.Value(isTestEnv() ? 1 : 0)).current;
+  const skipAnimation = isTestEnv() || index >= 8;
+  const anim = useRef(new Animated.Value(skipAnimation ? 1 : 0)).current;
 
   useEffect(() => {
-    if (isTestEnv()) {
+    if (skipAnimation) {
       anim.setValue(1);
       return;
     }
-    const cappedDelay = Math.min(index, 8) * stepMs;
+    const cappedDelay = index * stepMs;
     const animation = Animated.timing(anim, {
       toValue: 1,
       duration: durationMs,
@@ -49,7 +50,7 @@ export const StaggerReveal: React.FC<StaggerRevealProps> = ({
     return () => {
       animation.stop();
     };
-  }, [anim, index, stepMs, durationMs]);
+  }, [anim, index, stepMs, durationMs, skipAnimation]);
 
   const scale = anim.interpolate({
     inputRange: [0, 1],

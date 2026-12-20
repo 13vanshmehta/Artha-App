@@ -224,6 +224,7 @@ export const PeopleBalancesSection: React.FC<{
           disabled={!row.person.userId || !onOpenFriend}
           onPress={() => row.person.userId && onOpenFriend?.(row.person.userId)}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
+          delayPressIn={0}
         >
           <Avatar
             name={row.person.displayName}
@@ -244,7 +245,20 @@ export const PeopleBalancesSection: React.FC<{
             <Text style={{ fontSize: 11, fontWeight: '600', color: c.textMuted }}>
               {iOwe ? 'You owe' : 'Owes you'}
             </Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: iOwe ? c.negative : c.positive }}>
+            <Text
+              style={{
+                fontSize: 16,
+                fontWeight: '800',
+                color: iOwe
+                  ? isDark
+                    ? '#FB7185'
+                    : '#E11D48'
+                  : isDark
+                    ? '#6BDFB9'
+                    : '#059669',
+                fontVariant: ['tabular-nums'],
+              }}
+            >
               {amount}
             </Text>
           </View>
@@ -260,6 +274,8 @@ export const PeopleBalancesSection: React.FC<{
           {iOwe ? (
             <TouchableOpacity
               testID={`person-pay-${row.key}`}
+              delayPressIn={0}
+              activeOpacity={0.78}
               onPress={() => setActive({ row, direction: 'YOU_PAY' })}
               style={[s.primaryBtn, { flex: 1, paddingVertical: 10 }]}
             >
@@ -269,6 +285,8 @@ export const PeopleBalancesSection: React.FC<{
             <>
               <TouchableOpacity
                 testID={`person-request-${row.key}`}
+                delayPressIn={0}
+                activeOpacity={0.78}
                 onPress={() => requestMoney(row)}
                 style={[s.secondaryBtn, { flex: 1, paddingVertical: 10 }]}
               >
@@ -276,6 +294,8 @@ export const PeopleBalancesSection: React.FC<{
               </TouchableOpacity>
               <TouchableOpacity
                 testID={`person-received-${row.key}`}
+                delayPressIn={0}
+                activeOpacity={0.78}
                 onPress={() => setActive({ row, direction: 'THEY_PAY' })}
                 style={[s.primaryBtn, { flex: 1, paddingVertical: 10 }]}
               >
@@ -292,45 +312,67 @@ export const PeopleBalancesSection: React.FC<{
     <View style={{ gap: 10 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-          <Text style={s.sectionTitle}>People</Text>
-          <Text style={{ fontSize: 12, color: c.textMuted }}>Across all groups</Text>
+          <Text
+            style={{
+              fontSize: 19,
+              fontWeight: '700',
+              color: isDark ? '#F8F8FA' : '#031D44',
+              letterSpacing: -0.4,
+            }}
+          >
+            People
+          </Text>
+          <Text style={{ fontSize: 12, color: isDark ? '#8F8F9A' : '#64748B' }}>
+            Across all groups
+          </Text>
         </View>
         {rows.length > 1 ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <TouchableOpacity
+              delayPressIn={0}
               onPress={() => goToIndex(safeIndex - 1)}
               hitSlop={8}
               style={{
-                width: 26,
-                height: 26,
-                borderRadius: 13,
-                backgroundColor: c.surface,
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                backgroundColor: isDark ? '#141416' : '#FFFFFF',
                 borderWidth: 1,
-                borderColor: c.border,
+                borderColor: isDark ? '#29292C' : '#DCE3F0',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <ChevronLeft size={14} color={c.textPrimary} />
+              <ChevronLeft size={15} color={isDark ? '#F8F8FA' : '#031D44'} />
             </TouchableOpacity>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: c.textSecondary, minWidth: 34, textAlign: 'center' }}>
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: '700',
+                color: isDark ? '#B9B9C1' : '#475569',
+                minWidth: 34,
+                textAlign: 'center',
+                fontVariant: ['tabular-nums'],
+              }}
+            >
               {safeIndex + 1} / {rows.length}
             </Text>
             <TouchableOpacity
+              delayPressIn={0}
               onPress={() => goToIndex(safeIndex + 1)}
               hitSlop={8}
               style={{
-                width: 26,
-                height: 26,
-                borderRadius: 13,
-                backgroundColor: c.surface,
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                backgroundColor: isDark ? '#141416' : '#FFFFFF',
                 borderWidth: 1,
-                borderColor: c.border,
+                borderColor: isDark ? '#29292C' : '#DCE3F0',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <ChevronRight size={14} color={c.textPrimary} />
+              <ChevronRight size={15} color={isDark ? '#F8F8FA' : '#031D44'} />
             </TouchableOpacity>
           </View>
         ) : null}
@@ -365,11 +407,11 @@ export const PeopleBalancesSection: React.FC<{
             onHorizontalScrollLock?.(false);
             handleScrollEnd(e);
           }}
-          style={{ overflow: 'hidden', borderRadius: 16 }}
+          style={{ overflow: 'hidden', borderRadius: 23 }}
         >
           {rows.map((row) => {
-            const cardBg = isDark ? '#15181E' : c.surface;
-            const cardBorder = isDark ? 'rgba(255, 255, 255, 0.12)' : c.border;
+            const cardBg = isDark ? '#141416' : '#FFFFFF';
+            const cardBorder = isDark ? '#29292C' : '#DCE3F0';
 
             return (
               <View key={row.key} style={{ width: deckWidth, overflow: 'hidden' }}>
@@ -380,10 +422,11 @@ export const PeopleBalancesSection: React.FC<{
                     {
                       backgroundColor: cardBg,
                       borderColor: cardBorder,
+                      borderRadius: 23,
                       minHeight: 144,
                       justifyContent: 'space-between',
-                      gap: 10,
-                      padding: 14,
+                      gap: 12,
+                      padding: 16,
                     },
                   ]}
                 >
@@ -410,7 +453,8 @@ export const PeopleBalancesSection: React.FC<{
                   borderRadius: 3,
                   backgroundColor: isActive ? c.accent : c.border,
                 }}
-              />
+                              delayPressIn={0}
+/>
             );
           })}
         </View>

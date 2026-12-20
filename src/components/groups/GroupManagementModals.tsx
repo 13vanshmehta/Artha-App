@@ -11,6 +11,7 @@ import {
   PermissionsAndroid,
   ActivityIndicator,
 } from 'react-native';
+import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { PhoneNumberInput } from '../common/PhoneNumberInput';
 import { CompactListSkeleton } from '../common/Skeleton';
@@ -398,6 +399,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                         ? c.midnightSubtle
                         : c.backgroundSecondary,
                     }}
+                    delayPressIn={0}
                   >
                     <AppIcon
                       name={meta.icon}
@@ -436,6 +438,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                         ? c.midnightSubtle
                         : c.backgroundSecondary,
                     }}
+                    delayPressIn={0}
                   >
                     <Text
                       style={{
@@ -464,6 +467,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                 justifyContent: 'space-between',
                 paddingVertical: 4,
               }}
+              delayPressIn={0}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <AppIcon name="Users" size={18} color={c.accent} />
@@ -497,6 +501,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                         borderRadius: 16,
                         backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
                       }}
+                      delayPressIn={0}
                     >
                       <Text style={{ fontSize: 12, fontWeight: '600', color: c.textPrimary }}>
                         {label}
@@ -543,6 +548,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                             justifyContent: 'space-between',
                             paddingVertical: 6,
                           }}
+                          delayPressIn={0}
                         >
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                             <Avatar name={conn.displayName} avatarUrl={conn.avatarUrl} size={32} />
@@ -592,6 +598,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                             justifyContent: 'space-between',
                             paddingVertical: 6,
                           }}
+                          delayPressIn={0}
                         >
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                             <Avatar name={u.displayName} avatarUrl={u.avatarUrl} size={32} />
@@ -624,6 +631,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                   <TouchableOpacity
                     onPress={loadDeviceContacts}
                     style={[s.secondaryBtn, { paddingVertical: 8 }]}
+                    delayPressIn={0}
                   >
                     <AppIcon name="UserPlus" size={15} color={c.textPrimary} />
                     <Text style={[s.secondaryBtnText, { fontSize: 12 }]}>
@@ -670,6 +678,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                             );
                           }}
                           style={[s.secondaryBtn, { paddingVertical: 5, paddingHorizontal: 10 }]}
+                          delayPressIn={0}
                         >
                           <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>
                             + Guest
@@ -710,7 +719,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
               onChangeText={setGuestPhone}
               placeholder="Mobile number (optional)"
             />
-            <TouchableOpacity onPress={handleAddGuest} style={s.secondaryBtn}>
+            <TouchableOpacity onPress={handleAddGuest} style={s.secondaryBtn} delayPressIn={0}>
               <AppIcon name="UserPlus" size={16} color={c.textPrimary} />
               <Text style={s.secondaryBtnText}>Add Guest</Text>
             </TouchableOpacity>
@@ -732,6 +741,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                 </Text>
                 <TouchableOpacity
                   onPress={() => setGuests((prev) => prev.filter((_, i) => i !== idx))}
+                  delayPressIn={0}
                 >
                   <AppIcon name="X" size={16} color={c.negative} />
                 </TouchableOpacity>
@@ -743,6 +753,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             onPress={handleCreate}
             disabled={submitting}
             style={[s.primaryBtn, submitting && { opacity: 0.6 }]}
+            delayPressIn={0}
           >
             <Text style={s.primaryBtnText}>{submitting ? 'Creating...' : 'Create Group'}</Text>
           </TouchableOpacity>
@@ -847,6 +858,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
                         ? c.midnightSubtle
                         : c.backgroundSecondary,
                     }}
+                    delayPressIn={0}
                   >
                     <Text
                       style={{
@@ -867,6 +879,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
             onPress={handleSave}
             disabled={saving}
             style={[s.primaryBtn, saving && { opacity: 0.6 }]}
+            delayPressIn={0}
           >
             <Text style={s.primaryBtnText}>{saving ? 'Saving...' : 'Save Changes'}</Text>
           </TouchableOpacity>
@@ -982,6 +995,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                   borderRadius: 10,
                   backgroundColor: c.accent,
                 }}
+                delayPressIn={0}
               >
                 <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 13 }}>+ Add</Text>
               </TouchableOpacity>
@@ -1045,6 +1059,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                           onPress={() => handleToggleAdmin(m)}
                           disabled={isBusy}
                           style={[s.secondaryBtn, { paddingVertical: 7, paddingHorizontal: 10 }]}
+                          delayPressIn={0}
                         >
                           <Text style={{ fontSize: 12, fontWeight: '600', color: c.textPrimary }}>
                             {m.role === GroupRole.ADMIN ? 'Make Member' : 'Make Admin'}
@@ -1054,6 +1069,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                           onPress={() => handleTransferOwnership(m)}
                           disabled={isBusy}
                           style={[s.secondaryBtn, { paddingVertical: 7, paddingHorizontal: 10 }]}
+                          delayPressIn={0}
                         >
                           <Text style={{ fontSize: 12, fontWeight: '600', color: c.textPrimary }}>
                             Transfer Owner
@@ -1067,6 +1083,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                         onPress={() => handleRemoveMember(m)}
                         disabled={isBusy}
                         style={[s.secondaryBtn, { paddingVertical: 7, paddingHorizontal: 10 }]}
+                        delayPressIn={0}
                       >
                         <Text style={{ fontSize: 12, fontWeight: '600', color: c.negative }}>
                           Remove
@@ -1220,7 +1237,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
           contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 48 }}
           keyboardShouldPersistTaps="handled"
         >
-          <TouchableOpacity onPress={handleShareInviteLink} style={s.primaryBtn}>
+          <TouchableOpacity onPress={handleShareInviteLink} style={s.primaryBtn} delayPressIn={0}>
             <AppIcon name="Link" size={18} color={c.onAccent} />
             <Text style={s.primaryBtnText}>Share Group Invite Link</Text>
           </TouchableOpacity>
@@ -1243,6 +1260,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
                     onPress={() => handleAddUser(conn.userId, conn.displayName)}
                     disabled={busy}
                     style={[s.secondaryBtn, { paddingVertical: 6, paddingHorizontal: 12 }]}
+                    delayPressIn={0}
                   >
                     <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>Add</Text>
                   </TouchableOpacity>
@@ -1278,6 +1296,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
                     onPress={() => handleAddUser(u.id, u.displayName)}
                     disabled={busy}
                     style={[s.secondaryBtn, { paddingVertical: 6, paddingHorizontal: 12 }]}
+                    delayPressIn={0}
                   >
                     <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>Add</Text>
                   </TouchableOpacity>
@@ -1301,6 +1320,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
                 onPress={handleInviteByEmail}
                 disabled={busy}
                 style={[s.primaryBtn, { paddingHorizontal: 16 }]}
+                delayPressIn={0}
               >
                 <Text style={s.primaryBtnText}>Invite</Text>
               </TouchableOpacity>
@@ -1330,7 +1350,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
               onChangeText={setGuestPhone}
               placeholder="Guest mobile number (optional)"
             />
-            <TouchableOpacity onPress={handleAddGuest} disabled={busy} style={s.secondaryBtn}>
+            <TouchableOpacity onPress={handleAddGuest} disabled={busy} style={s.secondaryBtn} delayPressIn={0}>
               <Text style={s.secondaryBtnText}>Add Guest Member</Text>
             </TouchableOpacity>
           </View>
@@ -1458,6 +1478,7 @@ export const GroupSettingsModal: React.FC<GroupSettingsModalProps> = ({
               onEditGroup();
             }}
             style={[s.card, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 15, fontWeight: '600', color: c.textPrimary }}>
               Edit Group Details
@@ -1471,6 +1492,7 @@ export const GroupSettingsModal: React.FC<GroupSettingsModalProps> = ({
               onOpenMembers();
             }}
             style={[s.card, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}
+            delayPressIn={0}
           >
             <Text style={{ fontSize: 15, fontWeight: '600', color: c.textPrimary }}>
               Members & Roles ({group.members.length})
@@ -1503,6 +1525,7 @@ export const GroupSettingsModal: React.FC<GroupSettingsModalProps> = ({
             onPress={handleArchiveToggle}
             disabled={busy}
             style={[s.secondaryBtn, { marginTop: 8 }]}
+            delayPressIn={0}
           >
             <AppIcon name={group.isArchived ? 'RotateCcw' : 'Archive'} size={16} color={c.textPrimary} />
             <Text style={s.secondaryBtnText}>
@@ -1510,13 +1533,13 @@ export const GroupSettingsModal: React.FC<GroupSettingsModalProps> = ({
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={handleLeave} disabled={busy} style={s.secondaryBtn}>
+          <TouchableOpacity onPress={handleLeave} disabled={busy} style={s.secondaryBtn} delayPressIn={0}>
             <AppIcon name="LogOut" size={16} color={c.negative} />
             <Text style={[s.secondaryBtnText, { color: c.negative }]}>Leave Group</Text>
           </TouchableOpacity>
 
           {isOwner ? (
-            <TouchableOpacity onPress={handleDelete} disabled={busy} style={s.secondaryBtn}>
+            <TouchableOpacity onPress={handleDelete} disabled={busy} style={s.secondaryBtn} delayPressIn={0}>
               <AppIcon name="Trash2" size={16} color={c.negative} />
               <Text style={[s.secondaryBtnText, { color: c.negative }]}>Delete Group</Text>
             </TouchableOpacity>
@@ -1608,6 +1631,7 @@ export const InvitationsModal: React.FC<{
                       onPress={() => handleAccept(inv.token)}
                       disabled={isBusy}
                       style={[s.primaryBtn, { flex: 1, paddingVertical: 10 }]}
+                      delayPressIn={0}
                     >
                       <Text style={s.primaryBtnText}>Accept</Text>
                     </TouchableOpacity>
@@ -1615,6 +1639,7 @@ export const InvitationsModal: React.FC<{
                       onPress={() => handleDecline(inv.token)}
                       disabled={isBusy}
                       style={[s.secondaryBtn, { flex: 1, paddingVertical: 10 }]}
+                      delayPressIn={0}
                     >
                       <Text style={s.secondaryBtnText}>Decline</Text>
                     </TouchableOpacity>
@@ -1652,59 +1677,85 @@ export const ArchivedGroupsModal: React.FC<{
   };
 
   return (
-    <BottomSheetModal visible={visible} onClose={onClose} height="84%" maxHeight="90%">
-      <View style={{ flex: 1 }}>
-        <GroupsModalHeader title="Archived Groups" onBack={onClose} />
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-          {isLoading ? (
-            <GroupsLoadingBlock label="Loading archived groups..." />
-          ) : isError ? (
-            <GroupsErrorState
-              message={error?.message || 'Unable to load archived groups.'}
-              onRetry={() => refetch()}
-            />
-          ) : archived.length === 0 ? (
-            <GroupsEmptyState
-              icon="Archive"
-              title="No archived groups"
-              description="Settled or archived groups you hide from your main dashboard will appear here."
-            />
-          ) : (
-            archived.map((g) => (
-              <TouchableOpacity
-                key={g.id}
-                onPress={() => {
-                  onClose();
-                  onSelectGroup(g.id);
-                }}
-                style={[
-                  s.card,
-                  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-                ]}
-              >
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={{ fontSize: 15, fontWeight: '700', color: c.textPrimary }}>
-                    {g.name}
-                  </Text>
-                  <BalanceSummaryText
-                    amountMinor={g.myNetBalanceMinor}
-                    currency={g.currency}
-                    direction={g.balanceDirection}
-                    compact
-                  />
-                </View>
-                <TouchableOpacity
-                  onPress={() => handleRestore(g.id, g.name)}
-                  style={[s.secondaryBtn, { paddingVertical: 8, paddingHorizontal: 12 }]}
+    <AccountPageSheetModal
+      visible={visible}
+      onClose={onClose}
+      topLabel="ARCHIVED"
+      title="Archived Groups"
+      closeButtonTestID="archived-groups-close-btn"
+      testID="archived-groups-sheet"
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 36, gap: 10 }}
+      >
+        {isLoading ? (
+          <GroupsLoadingBlock label="Loading archived groups..." />
+        ) : isError ? (
+          <GroupsErrorState
+            message={error?.message || 'Unable to load archived groups.'}
+            onRetry={() => refetch()}
+          />
+        ) : archived.length === 0 ? (
+          <GroupsEmptyState
+            icon="Archive"
+            title="No archived groups"
+            description="Settled or archived groups you hide from your main dashboard will appear here."
+          />
+        ) : (
+          archived.map((g) => (
+            <TouchableOpacity
+              key={g.id}
+              delayPressIn={0}
+              activeOpacity={0.8}
+              onPress={() => {
+                onClose();
+                onSelectGroup(g.id);
+              }}
+              style={{
+                backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                borderRadius: 20,
+                borderWidth: 1,
+                borderColor: isDark ? '#29292C' : '#DCE3F0',
+                paddingHorizontal: 15,
+                paddingVertical: 13,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text
+                  style={{ fontSize: 15, fontWeight: '700', color: isDark ? '#F8F8FA' : '#031D44' }}
+                  numberOfLines={1}
                 >
-                  <AppIcon name="RotateCcw" size={14} color={c.accent} />
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>Restore</Text>
-                </TouchableOpacity>
+                  {g.name}
+                </Text>
+                <BalanceSummaryText
+                  amountMinor={g.myNetBalanceMinor}
+                  currency={g.currency}
+                  direction={g.balanceDirection}
+                  compact
+                />
+              </View>
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={0.78}
+                onPress={() => handleRestore(g.id, g.name)}
+                style={[s.primaryBtn, { paddingVertical: 8, paddingHorizontal: 13, gap: 5 }]}
+              >
+                <AppIcon
+                  name="RotateCcw"
+                  size={13}
+                  color={isDark ? '#F9AB55' : c.navyPrimary}
+                />
+                <Text style={[s.primaryBtnText, { fontSize: 12.5 }]}>Restore</Text>
               </TouchableOpacity>
-            ))
-          )}
-        </ScrollView>
-      </View>
-    </BottomSheetModal>
+            </TouchableOpacity>
+          ))
+        )}
+      </ScrollView>
+    </AccountPageSheetModal>
   );
 };

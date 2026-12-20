@@ -1,13 +1,17 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
   TextInput,
+  StyleSheet,
+  ActivityIndicator,
 } from 'react-native';
-import { BottomSheetModal } from '../common/BottomSheetModal';
-import { AppIcon } from '../icons/AppIcon';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
+import { SkeletonBox } from '../common/Skeleton';
+import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { CalendarPickerModal } from '../common/CalendarPickerModal';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
@@ -15,7 +19,13 @@ import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
 import { describeApiError } from '../../utils/apiErrors';
 import { generateClientTransactionId } from '../../utils/idempotency';
-import { decimalInputToPaiseMinor, formatPaise, paiseMinorToDecimal, toPaiseBigInt } from '../../utils/money';
+import { isSameLocalDay } from '../../utils/date';
+import {
+  decimalInputToPaiseMinor,
+  formatPaise,
+  paiseMinorToDecimal,
+  toPaiseBigInt,
+} from '../../utils/money';
 import {
   calculateAdjustmentSplits,
   calculateEqualSplits,
@@ -43,17 +53,18 @@ import {
   useGroupDetail,
   useGroupsList,
 } from '../../hooks/useGroupsQueries';
-import { Avatar, GroupsModalHeader, makeSharedGroupStyles } from './GroupsSharedUI';
+import { useSkeletonTransition } from '../../hooks/useSkeletonTransition';
+import { Avatar, GROUP_CATEGORY_META, makeSharedGroupStyles } from './GroupsSharedUI';
 
-const EXPENSE_CATEGORIES = [
-  'Food & Dining',
-  'Transport',
-  'Shopping',
-  'Bills & Utilities',
-  'Travel',
-  'Entertainment',
-  'Rent & Home',
-  'Other',
+const EXPENSE_CATEGORIES: Array<{ name: string; icon: AppIconName }> = [
+  { name: 'Food & Dining', icon: 'Utensils' },
+  { name: 'Transport', icon: 'Car' },
+  { name: 'Shopping', icon: 'ShoppingBag' },
+  { name: 'Bills & Utilities', icon: 'Zap' },
+  { name: 'Travel', icon: 'Plane' },
+  { name: 'Entertainment', icon: 'Film' },
+  { name: 'Rent & Home', icon: 'Home' },
+  { name: 'Other', icon: 'Tag' },
 ];
 
 const SPLIT_METHODS: SplitMethod[] = [
@@ -66,12 +77,17 @@ const SPLIT_METHODS: SplitMethod[] = [
 
 const SPLIT_METHOD_LABELS: Record<SplitMethod, string> = {
   [SplitMethod.EQUAL]: 'Equally',
-  [SplitMethod.EXACT]: 'Unequally',
-  [SplitMethod.PERCENTAGE]: 'By Percentages',
-  [SplitMethod.SHARES]: 'By Shares',
-  [SplitMethod.ADJUSTMENT]: 'By Adjustment',
+  [SplitMethod.EXACT]: 'Exact',
+  [SplitMethod.PERCENTAGE]: 'Percent',
+  [SplitMethod.SHARES]: 'Shares',
+  [SplitMethod.ADJUSTMENT]: 'Adjust',
   [SplitMethod.ITEMIZED]: 'Itemized',
 };
+
+function firstName(displayName: string): string {
+  const cleaned = displayName.replace(/\s*\(You\)\s*$/i, '').trim();
+  return cleaned.split(/\s+/)[0] || 'Friend';
+}
 
 interface SharedExpenseModalProps {
   visible: boolean;
@@ -99,17 +115,19 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   const [contextMode, setContextMode] = useState<'GROUP' | 'DIRECT'>('GROUP');
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
-  const { data: fetchedGroupDetail } = useGroupDetail(
+  const { data: fetchedGroupDetail, isLoading: groupDetailLoading } = useGroupDetail(
     visible && contextMode === 'GROUP' ? selectedGroupId : null,
   );
 
   const [title, setTitle] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const [amountFocused, setAmountFocused] = useState(false);
   const [currency, setCurrency] = useState('INR');
   const [category, setCategory] = useState('Food & Dining');
   const [occurredAt, setOccurredAt] = useState<Date>(new Date());
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [notes, setNotes] = useState('');
+  const [notesOpen, setNotesOpen] = useState(false);
   const [receiptUrl, setReceiptUrl] = useState('');
 
   // Payers
@@ -125,8 +143,10 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   const [shareInputs, setShareInputs] = useState<Record<string, string>>({});
   const [adjustmentInputs, setAdjustmentInputs] = useState<Record<string, string>>({});
 
-  // Itemized
-  const [items, setItems] = useState<Array<{ name: string; amountText: string; assignedMemberIds: string[] }>>([]);
+  // Itemized (preserved for editing existing itemized expenses)
+  const [items, setItems] = useState<
+    Array<{ name: string; amountText: string; assignedMemberIds: string[] }>
+  >([]);
   const [taxInput, setTaxInput] = useState('');
   const [tipInput, setTipInput] = useState('');
   const [serviceInput, setServiceInput] = useState('');
@@ -139,6 +159,9 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   const [paidByDropdownOpen, setPaidByDropdownOpen] = useState(false);
   const [splitBetweenDropdownOpen, setSplitBetweenDropdownOpen] = useState(false);
 
+  const contextTransition = useSkeletonTransition(160);
+  const splitTransition = useSkeletonTransition(150);
+
   // Active participants pool from selected group or direct friend
   const activeGroup = useMemo(() => {
     if (defaultGroup && defaultGroup.id === selectedGroupId) return defaultGroup;
@@ -148,10 +171,25 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     return null;
   }, [defaultGroup, fetchedGroupDetail, selectedGroupId]);
 
+  const avatarByMemberId = useMemo(() => {
+    const map = new Map<string, string | null>();
+    if (contextMode === 'GROUP' && activeGroup) {
+      for (const m of activeGroup.members) {
+        map.set(m.userId ?? m.id, m.avatarUrl ?? null);
+      }
+    }
+    if (contextMode === 'DIRECT') {
+      if (user?.id) map.set(user.id, user.avatarUrl ?? null);
+      if (selectedFriendId) {
+        const friend = (connectionsData?.items ?? []).find((f) => f.userId === selectedFriendId);
+        map.set(selectedFriendId, friend?.avatarUrl ?? null);
+      }
+    }
+    return map;
+  }, [contextMode, activeGroup, selectedFriendId, connectionsData?.items, user?.id, user?.avatarUrl]);
+
   const allPoolMembers: SplitParticipant[] = useMemo(() => {
     if (contextMode === 'GROUP' && activeGroup) {
-      // A participant's id is their userId, or the guest id for guests; the
-      // expense API and expense views use the same ids.
       return activeGroup.members.map((m) => ({
         memberId: m.userId ?? m.id,
         userId: m.userId,
@@ -160,10 +198,14 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     }
     if (contextMode === 'DIRECT' && selectedFriendId) {
       const friend = (connectionsData?.items ?? []).find((f) => f.userId === selectedFriendId);
-      const friendName =
-        friend?.displayName ?? defaultDirectFriend?.displayName ?? 'Friend';
+      const friendName = friend?.displayName ?? defaultDirectFriend?.displayName ?? 'Friend';
+      const myLabel = user?.displayName ? `${user.displayName} (You)` : 'You';
       return [
-        { memberId: user?.id ?? 'me', userId: user?.id, displayName: `${user?.displayName || 'You'} (You)` },
+        {
+          memberId: user?.id ?? 'me',
+          userId: user?.id,
+          displayName: myLabel,
+        },
         { memberId: selectedFriendId, userId: selectedFriendId, displayName: friendName },
       ];
     }
@@ -177,6 +219,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     setFriendDropdownOpen(false);
     setPaidByDropdownOpen(false);
     setSplitBetweenDropdownOpen(false);
+    setAmountFocused(false);
     if (editingExpense) {
       const resolveParticipantId = (item: {
         memberId?: string;
@@ -202,10 +245,11 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
       setAmountInput(String(paiseMinorToDecimal(editingExpense.totalAmountMinor)));
       setCurrency(editingExpense.currency);
       setCategory(expAny.categoryKey || editingExpense.category || 'Food & Dining');
-      const rawDate =
-        editingExpense.occurredAt || expAny.expenseDate || editingExpense.createdAt;
+      const rawDate = editingExpense.occurredAt || expAny.expenseDate || editingExpense.createdAt;
       setOccurredAt(isDuplicate ? new Date() : new Date(rawDate));
-      setNotes(editingExpense.notes ?? '');
+      const existingNotes = editingExpense.notes ?? '';
+      setNotes(existingNotes);
+      setNotesOpen(Boolean(existingNotes));
       setReceiptUrl(editingExpense.receiptUrl ?? '');
       setSplitMethod(editingExpense.splitMethod);
       setMultiplePayers(editingExpense.payers.length > 1);
@@ -218,9 +262,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
         if (pid) pMap[pid] = String(paiseMinorToDecimal(p.paidAmountMinor));
       });
       setPayerAmountsInput(pMap);
-      setIncludedMemberIds(
-        editingExpense.splits.map(resolveParticipantId).filter(Boolean),
-      );
+      setIncludedMemberIds(editingExpense.splits.map(resolveParticipantId).filter(Boolean));
 
       const eMap: Record<string, string> = {};
       const pctMap: Record<string, string> = {};
@@ -232,7 +274,9 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
         eMap[pid] = String(paiseMinorToDecimal(sp.owedAmountMinor));
         if (sp.percentageBps !== undefined) pctMap[pid] = (sp.percentageBps / 100).toFixed(2);
         if (sp.shares !== undefined) shMap[pid] = String(sp.shares);
-        if (sp.adjustmentMinor !== undefined) adjMap[pid] = String(paiseMinorToDecimal(sp.adjustmentMinor));
+        if (sp.adjustmentMinor !== undefined) {
+          adjMap[pid] = String(paiseMinorToDecimal(sp.adjustmentMinor));
+        }
       });
       setExactInputs(eMap);
       setPercentInputs(pctMap);
@@ -247,13 +291,14 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
         setContextMode('GROUP');
         const gId = defaultGroup?.id ?? groupsData?.groups?.[0]?.id ?? null;
         setSelectedGroupId(gId);
-        setCurrency(defaultGroup?.currency ?? 'INR');
+        setCurrency(defaultGroup?.currency ?? groupsData?.groups?.[0]?.currency ?? 'INR');
       }
       setTitle('');
       setAmountInput('');
       setCategory('Food & Dining');
       setOccurredAt(new Date());
       setNotes('');
+      setNotesOpen(false);
       setReceiptUrl('');
       setSplitMethod(SplitMethod.EQUAL);
       setMultiplePayers(false);
@@ -268,7 +313,15 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
       setServiceInput('');
       setDiscountInput('');
     }
-  }, [visible, editingExpense, isDuplicate, defaultGroup, defaultDirectFriend, groupsData?.groups, user?.id]);
+  }, [
+    visible,
+    editingExpense,
+    isDuplicate,
+    defaultGroup,
+    defaultDirectFriend,
+    groupsData?.groups,
+    user?.id,
+  ]);
 
   // Sync default included members & payer when pool changes
   useEffect(() => {
@@ -400,6 +453,29 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   );
 
   const sym = getCurrencySymbol(currency);
+  const totalBig = toPaiseBigInt(effectiveTotalMinor);
+
+  // Live net impact for the signed-in user
+  const myNetImpact = useMemo(() => {
+    if (totalBig <= 0n || allPoolMembers.length === 0) return null;
+    const me = allPoolMembers.find((m) => m.userId === user?.id) ?? null;
+    if (!me) return null;
+    const myPaid = payersPayload
+      .filter((p) => p.memberId === me.memberId)
+      .reduce((acc, p) => acc + toPaiseBigInt(p.paidAmountMinor), 0n);
+    const myOwed = splitResult.splits
+      .filter((sp) => sp.memberId === me.memberId)
+      .reduce((acc, sp) => acc + toPaiseBigInt(sp.owedAmountMinor), 0n);
+    return myPaid - myOwed;
+  }, [totalBig, allPoolMembers, payersPayload, splitResult.splits, user?.id]);
+
+  // Direct split helpers (2-person instant presets)
+  const directPair = useMemo(() => {
+    if (contextMode !== 'DIRECT' || allPoolMembers.length !== 2) return null;
+    const me = allPoolMembers.find((m) => m.userId === user?.id) ?? allPoolMembers[0];
+    const friend = allPoolMembers.find((m) => m.memberId !== me.memberId) ?? allPoolMembers[1];
+    return { me, friend, friendShort: firstName(friend.displayName) };
+  }, [contextMode, allPoolMembers, user?.id]);
 
   const toggleParticipant = (memberId: string) => {
     setIncludedMemberIds((prev) =>
@@ -414,14 +490,51 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     ]);
   };
 
+  const handleAutoFillMethod = useCallback(() => {
+    if (participants.length === 0) return;
+    if (splitMethod === SplitMethod.EXACT) {
+      const even = calculateEqualSplits(effectiveTotalMinor, participants);
+      const next: Record<string, string> = {};
+      even.splits.forEach((sp) => {
+        next[sp.memberId] = String(paiseMinorToDecimal(sp.owedAmountMinor));
+      });
+      splitTransition.trigger(() => setExactInputs(next));
+    } else if (splitMethod === SplitMethod.PERCENTAGE) {
+      const base = Math.floor(10000 / participants.length);
+      const rem = 10000 - base * participants.length;
+      const next: Record<string, string> = {};
+      participants.forEach((p, idx) => {
+        const bps = base + (idx === participants.length - 1 ? rem : 0);
+        next[p.memberId] = (bps / 100).toFixed(2).replace(/\.00$/, '');
+      });
+      splitTransition.trigger(() => setPercentInputs(next));
+    } else if (splitMethod === SplitMethod.SHARES) {
+      const next: Record<string, string> = {};
+      participants.forEach((p) => {
+        next[p.memberId] = '1';
+      });
+      splitTransition.trigger(() => setShareInputs(next));
+    } else if (splitMethod === SplitMethod.ADJUSTMENT) {
+      splitTransition.trigger(() => setAdjustmentInputs({}));
+    }
+  }, [participants, splitMethod, effectiveTotalMinor, splitTransition]);
+
   const handleSubmit = async () => {
     if (submitting) return;
     if (!title.trim()) {
       toast.error('Please enter a description for this expense.', 'Missing Description');
       return;
     }
-    if (toPaiseBigInt(effectiveTotalMinor) <= 0n) {
+    if (totalBig <= 0n) {
       toast.error('Enter an amount greater than zero.', 'Invalid Amount');
+      return;
+    }
+    if (contextMode === 'GROUP' && !selectedGroupId) {
+      toast.error('Choose a group to split this expense in.', 'Select Group');
+      return;
+    }
+    if (contextMode === 'DIRECT' && !selectedFriendId) {
+      toast.error('Choose a friend to split this expense with.', 'Select Friend');
       return;
     }
     if (!payersValidation.isValid) {
@@ -433,8 +546,6 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
       return;
     }
 
-    // Catch the same bill logged twice (often by two different people).
-    // Skipped for edits and for an intentional "Duplicate" of an expense.
     if (!editingExpense && !isDuplicate) {
       setSubmitting(true);
       const dupes = await sharedExpensesApi.findLikelyDuplicates({
@@ -453,9 +564,10 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
         });
         const proceed = await alert.confirm({
           title: 'Possible duplicate',
-          message: `${d.createdByName} already added "${d.title}" for ${formatPaise(d.totalAmountMinor, {
-            currencySymbol: getCurrencySymbol(d.currency),
-          })} on ${when}${dupes.length > 1 ? ` (and ${dupes.length - 1} more like it)` : ''}. Add this one anyway?`,
+          message: `${d.createdByName} already added "${d.title}" for ${formatPaise(
+            d.totalAmountMinor,
+            { currencySymbol: getCurrencySymbol(d.currency) },
+          )} on ${when}${dupes.length > 1 ? ` (and ${dupes.length - 1} more like it)` : ''}. Add this one anyway?`,
           confirmText: 'Add anyway',
           cancelText: 'Go back',
           type: 'warning',
@@ -510,705 +622,321 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
 
   const canSubmit =
     title.trim().length > 0 &&
-    toPaiseBigInt(effectiveTotalMinor) > 0n &&
+    totalBig > 0n &&
+    (contextMode === 'GROUP' ? Boolean(selectedGroupId) : Boolean(selectedFriendId)) &&
     payersValidation.isValid &&
     splitResult.isValid &&
     !submitting;
 
-  return (
-    <BottomSheetModal visible={visible} onClose={onClose} height="88%" maxHeight="92%">
-      <View style={{ flex: 1 }}>
-        <GroupsModalHeader
-          title={
-            editingExpense && !isDuplicate
-              ? 'Edit Shared Expense'
-              : isDuplicate
-              ? 'Duplicate Expense'
-              : 'Add Shared Expense'
-          }
-          onBack={onClose}
-        />
+  // Palette matching Artha's dual-theme flagship system
+  const cardBg = isDark ? '#141416' : '#FFFFFF';
+  const heroBg = isDark ? '#141416' : '#FFFFFF';
+  const cardBorder = isDark ? '#29292C' : '#DCE3F0';
+  const heroBorder = isDark ? '#36302D' : '#DCE3F0';
+  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
+  const textPrimary = isDark ? '#F8F8FA' : '#031D44';
+  const textMuted = isDark ? '#8F8F9A' : '#64748B';
+  const accent = isDark ? '#FF9D43' : '#084887';
+  const pillBg = isDark ? '#000000' : '#EDF3FA';
+  const pillBorder = isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2';
+  const pillTint = isDark ? '#F9AB55' : '#084887';
+  const green = isDark ? '#6BDFB9' : '#059669';
+  const greenBg = isDark ? 'rgba(107,223,185,0.12)' : '#ECFDF5';
+  const rose = isDark ? '#FB7185' : '#E11D48';
+  const roseBg = isDark ? 'rgba(251,113,133,0.13)' : '#FFF1F2';
 
+  const datePillText = isSameLocalDay(occurredAt, new Date())
+    ? 'Today'
+    : occurredAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+  const sheetTitle =
+    editingExpense && !isDuplicate
+      ? 'Edit Split'
+      : isDuplicate
+        ? 'Duplicate Split'
+        : 'Split Expense';
+
+  const sheetSubtitle =
+    contextMode === 'GROUP'
+      ? activeGroup
+        ? `${activeGroup.name} · ${activeGroup.members.length} members`
+        : 'Choose a group to split with'
+      : directPair
+        ? `Direct with ${directPair.friend.displayName}`
+        : 'Split 1-on-1 with a friend';
+
+  const perPersonEqualMinor =
+    splitMethod === SplitMethod.EQUAL && participants.length > 0 && totalBig > 0n
+      ? (totalBig / BigInt(participants.length)).toString()
+      : null;
+
+  const autoFillLabel =
+    splitMethod === SplitMethod.EXACT
+      ? 'Fill evenly'
+      : splitMethod === SplitMethod.PERCENTAGE
+        ? 'Split 100%'
+        : splitMethod === SplitMethod.SHARES
+          ? 'Reset 1 each'
+          : splitMethod === SplitMethod.ADJUSTMENT
+            ? 'Clear'
+            : null;
+
+  const showMemberSkeleton =
+    contextTransition.transitioning ||
+    (contextMode === 'GROUP' && Boolean(selectedGroupId) && groupDetailLoading && !activeGroup);
+
+  const impactLabel = (() => {
+    if (myNetImpact === null) return null;
+    if (myNetImpact === 0n) {
+      return { text: 'Balanced · ₹0 net', color: textMuted, bg: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA' };
+    }
+    const amt = formatPaise((myNetImpact < 0n ? -myNetImpact : myNetImpact).toString(), {
+      currencySymbol: sym,
+    });
+    if (myNetImpact > 0n) {
+      return {
+        text: directPair ? `${directPair.friendShort} owes you ${amt}` : `You'll get back ${amt}`,
+        color: green,
+        bg: greenBg,
+      };
+    }
+    return {
+      text: directPair ? `You owe ${directPair.friendShort} ${amt}` : `You owe ${amt}`,
+      color: rose,
+      bg: roseBg,
+    };
+  })();
+
+  const selectedGrpSummary =
+    (groupsData?.groups ?? []).find((g) => g.id === selectedGroupId) ?? groupsData?.groups?.[0];
+  const friendsList = connectionsData?.items ?? [];
+  const selectedFriend = friendsList.find((f) => f.userId === selectedFriendId);
+
+  return (
+    <AccountPageSheetModal
+      visible={visible}
+      onClose={onClose}
+      topLabel={contextMode === 'GROUP' ? 'GROUP SPLIT' : 'DIRECT SPLIT'}
+      title={sheetTitle}
+      subtitle={sheetSubtitle}
+      closeButtonTestID="split-close-btn"
+      testID="split-expense-sheet"
+    >
+      <View style={{ flex: 1 }}>
         <ScrollView
-          contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 48 }}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 24, gap: 14 }}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Context Switch (Group vs Direct) when creating */}
+          {/* 1. Group vs Direct Segmented Pill Switcher */}
           {!editingExpense && !defaultGroup && !defaultDirectFriend ? (
             <View
               style={{
                 flexDirection: 'row',
-                backgroundColor: isDark ? c.midnightCard : c.backgroundSecondary,
-                borderRadius: 12,
                 padding: 4,
+                borderRadius: 999,
+                backgroundColor: cardBg,
+                borderWidth: 1,
+                borderColor: cardBorder,
+                gap: 4,
               }}
             >
-              {(['GROUP', 'DIRECT'] as const).map((mode) => (
-                <TouchableOpacity
-                  key={mode}
-                  onPress={() => setContextMode(mode)}
-                  style={{
-                    flex: 1,
-                    paddingVertical: 9,
-                    borderRadius: 9,
-                    alignItems: 'center',
-                    backgroundColor: contextMode === mode ? c.accent : 'transparent',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontWeight: '700',
-                      fontSize: 13,
-                      color: contextMode === mode ? c.onAccent : c.textMuted,
-                    }}
-                  >
-                    {mode === 'GROUP' ? 'Group Expense' : 'Direct with Friend'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          ) : null}
-
-          {contextMode === 'GROUP' && !editingExpense && (groupsData?.groups?.length ?? 0) > 0 ? (
-            <View style={[s.card, { gap: 10 }]}>
-              <Text style={s.sectionTitle}>Group</Text>
-              {(() => {
-                const selectedGrp =
-                  (groupsData?.groups ?? []).find((g) => g.id === selectedGroupId) ??
-                  groupsData?.groups?.[0];
-                return (
-                  <>
-                    <TouchableOpacity
-                      onPress={() => setGroupDropdownOpen((v) => !v)}
-                      activeOpacity={0.8}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: groupDropdownOpen ? c.accent : c.border,
-                        backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                      }}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                        {selectedGrp ? (
-                          <Avatar name={selectedGrp.name} avatarUrl={selectedGrp.imageUrl} size={24} />
-                        ) : null}
-                        <Text
-                          style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary, flex: 1 }}
-                          numberOfLines={1}
-                        >
-                          {selectedGrp ? selectedGrp.name : 'Select a group'}
-                        </Text>
-                      </View>
-                      <AppIcon
-                        name={groupDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
-                        size={16}
-                        color={c.textMuted}
-                      />
-                    </TouchableOpacity>
-
-                    {groupDropdownOpen ? (
-                      <View
-                        style={{
-                          borderRadius: 12,
-                          borderWidth: 1,
-                          borderColor: c.border,
-                          backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                          overflow: 'hidden',
-                        }}
-                      >
-                        {(groupsData?.groups ?? []).map((grp, idx) => {
-                          const active = selectedGroupId === grp.id;
-                          return (
-                            <TouchableOpacity
-                              key={grp.id}
-                              onPress={() => {
-                                setSelectedGroupId(grp.id);
-                                setCurrency(grp.currency || 'INR');
-                                setGroupDropdownOpen(false);
-                              }}
-                              style={{
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                paddingHorizontal: 12,
-                                paddingVertical: 10,
-                                borderTopWidth: idx === 0 ? 0 : 1,
-                                borderTopColor: c.border,
-                                backgroundColor: active
-                                  ? isDark
-                                    ? 'rgba(249, 115, 22, 0.14)'
-                                    : c.bluePale
-                                  : 'transparent',
-                              }}
-                            >
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                                <Avatar name={grp.name} avatarUrl={grp.imageUrl} size={24} />
-                                <Text
-                                  style={{
-                                    fontSize: 14,
-                                    fontWeight: active ? '700' : '500',
-                                    color: c.textPrimary,
-                                    flex: 1,
-                                  }}
-                                  numberOfLines={1}
-                                >
-                                  {grp.name}
-                                </Text>
-                              </View>
-                              {active ? <AppIcon name="Check" size={16} color={c.accent} /> : null}
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                    ) : null}
-                  </>
-                );
-              })()}
-            </View>
-          ) : null}
-
-          {contextMode === 'DIRECT' && !defaultDirectFriend ? (
-            <View style={[s.card, { gap: 10 }]}>
-              <Text style={s.sectionTitle}>Friend</Text>
-              {(() => {
-                const friends = connectionsData?.items ?? [];
-                const selectedFriend = friends.find((f) => f.userId === selectedFriendId);
-                return (
-                  <>
-                    <TouchableOpacity
-                      onPress={() => setFriendDropdownOpen((v) => !v)}
-                      activeOpacity={0.8}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: friendDropdownOpen ? c.accent : c.border,
-                        backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                      }}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                        {selectedFriend ? (
-                          <Avatar
-                            name={selectedFriend.displayName}
-                            avatarUrl={selectedFriend.avatarUrl}
-                            size={24}
-                          />
-                        ) : (
-                          <AppIcon name="User" size={18} color={c.accent} />
-                        )}
-                        <Text
-                          style={{
-                            fontSize: 14,
-                            fontWeight: '600',
-                            color: selectedFriend ? c.textPrimary : c.textMuted,
-                            flex: 1,
-                          }}
-                          numberOfLines={1}
-                        >
-                          {selectedFriend ? selectedFriend.displayName : 'Select a friend'}
-                        </Text>
-                      </View>
-                      <AppIcon
-                        name={friendDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
-                        size={16}
-                        color={c.textMuted}
-                      />
-                    </TouchableOpacity>
-
-                    {friendDropdownOpen ? (
-                      <View
-                        style={{
-                          borderRadius: 12,
-                          borderWidth: 1,
-                          borderColor: c.border,
-                          backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                          overflow: 'hidden',
-                        }}
-                      >
-                        {friends.length === 0 ? (
-                          <Text style={{ padding: 12, fontSize: 13, color: c.textMuted }}>
-                            No connected friends yet.
-                          </Text>
-                        ) : (
-                          friends.map((conn, idx) => {
-                            const active = selectedFriendId === conn.userId;
-                            return (
-                              <TouchableOpacity
-                                key={conn.userId}
-                                onPress={() => {
-                                  setSelectedFriendId(conn.userId);
-                                  setFriendDropdownOpen(false);
-                                }}
-                                style={{
-                                  flexDirection: 'row',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 10,
-                                  borderTopWidth: idx === 0 ? 0 : 1,
-                                  borderTopColor: c.border,
-                                  backgroundColor: active
-                                    ? isDark
-                                      ? 'rgba(249, 115, 22, 0.14)'
-                                      : c.bluePale
-                                    : 'transparent',
-                                }}
-                              >
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                                  <Avatar
-                                    name={conn.displayName}
-                                    avatarUrl={conn.avatarUrl}
-                                    size={24}
-                                  />
-                                  <Text
-                                    style={{
-                                      fontSize: 14,
-                                      fontWeight: active ? '700' : '500',
-                                      color: c.textPrimary,
-                                      flex: 1,
-                                    }}
-                                    numberOfLines={1}
-                                  >
-                                    {conn.displayName}
-                                  </Text>
-                                </View>
-                                {active ? <AppIcon name="Check" size={16} color={c.accent} /> : null}
-                              </TouchableOpacity>
-                            );
-                          })
-                        )}
-                      </View>
-                    ) : null}
-                  </>
-                );
-              })()}
-            </View>
-          ) : null}
-
-          {/* Core Expense Info */}
-          <View style={[s.card, { gap: 12 }]}>
-            <Text style={s.sectionTitle}>Expense Details</Text>
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="What was this expense for?"
-              placeholderTextColor={c.textMuted}
-              style={s.input}
-            />
-
-            {splitMethod !== SplitMethod.ITEMIZED ? (
-              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                <View
-                  style={{
-                    paddingHorizontal: 14,
-                    paddingVertical: 12,
-                    borderRadius: 12,
-                    backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                  }}
-                >
-                  <Text style={{ fontSize: 16, fontWeight: '700', color: c.textPrimary }}>
-                    {currency} ({sym})
-                  </Text>
-                </View>
-                <TextInput
-                  value={amountInput}
-                  onChangeText={setAmountInput}
-                  placeholder="0.00"
-                  placeholderTextColor={c.textMuted}
-                  keyboardType="decimal-pad"
-                  style={[s.input, { flex: 1, fontSize: 20, fontWeight: '700' }]}
-                />
-              </View>
-            ) : (
-              <View
-                style={{
-                  padding: 12,
-                  borderRadius: 12,
-                  backgroundColor: isDark ? c.midnightSubtle : c.bluePale,
-                  flexDirection: 'row',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <Text style={{ fontSize: 13, fontWeight: '600', color: c.textPrimary }}>
-                  Computed Itemized Total
-                </Text>
-                <Text style={{ fontSize: 16, fontWeight: '800', color: c.accent }}>
-                  {formatPaise(effectiveTotalMinor, { currencySymbol: sym })}
-                </Text>
-              </View>
-            )}
-
-            <TouchableOpacity
-              onPress={() => setCalendarOpen(true)}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                paddingVertical: 10,
-                paddingHorizontal: 12,
-                borderRadius: 12,
-                backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <AppIcon name="Calendar" size={16} color={c.accent} />
-                <Text style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary }}>
-                  {occurredAt.toLocaleDateString('en-IN', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </Text>
-              </View>
-              <Text style={{ fontSize: 12, color: c.accent, fontWeight: '600' }}>Change</Text>
-            </TouchableOpacity>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {EXPENSE_CATEGORIES.map((cat) => {
-                const active = category === cat;
+              {(
+                [
+                  { mode: 'GROUP', label: 'Group', icon: 'Users' },
+                  { mode: 'DIRECT', label: 'Direct with Friend', icon: 'User' },
+                ] as const
+              ).map((opt) => {
+                const active = contextMode === opt.mode;
                 return (
                   <TouchableOpacity
-                    key={cat}
-                    onPress={() => setCategory(cat)}
+                    key={opt.mode}
+                    testID={`split-mode-${opt.mode}`}
+                    delayPressIn={0}
+                    activeOpacity={0.82}
+                    onPress={() => {
+                      if (opt.mode === contextMode) return;
+                      contextTransition.trigger(() => {
+                        setContextMode(opt.mode);
+                        setGroupDropdownOpen(false);
+                        setFriendDropdownOpen(false);
+                        setPaidByDropdownOpen(false);
+                        setSplitBetweenDropdownOpen(false);
+                        setMultiplePayers(false);
+                        if (opt.mode === 'GROUP' && selectedGrpSummary) {
+                          setCurrency(selectedGrpSummary.currency || 'INR');
+                        } else if (opt.mode === 'DIRECT') {
+                          setCurrency('INR');
+                        }
+                      });
+                    }}
                     style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 7,
+                      flex: 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      paddingVertical: 9,
                       borderRadius: 999,
-                      backgroundColor: active
-                        ? c.accent
-                        : isDark
-                        ? c.midnightSubtle
-                        : c.backgroundSecondary,
+                      backgroundColor: active ? pillBg : 'transparent',
+                      borderWidth: 1,
+                      borderColor: active ? pillBorder : 'transparent',
                     }}
                   >
+                    <AppIcon
+                      name={opt.icon}
+                      size={15}
+                      color={active ? pillTint : textMuted}
+                      strokeWidth={2.2}
+                    />
                     <Text
                       style={{
-                        fontSize: 12,
-                        fontWeight: '600',
-                        color: active ? c.onAccent : c.textPrimary,
+                        fontSize: 13,
+                        fontWeight: '700',
+                        color: active ? pillTint : textMuted,
                       }}
                     >
-                      {cat}
+                      {opt.label}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
-            </ScrollView>
-          </View>
-
-          {/* Paid By Dropdown (Single or Multiple Payers) */}
-          {allPoolMembers.length > 0 ? (
-            <View style={[s.card, { gap: 10 }]}>
-              <Text style={s.sectionTitle}>Paid By</Text>
-              {(() => {
-                const selectedPayer = allPoolMembers.find((m) => m.memberId === singlePayerMemberId);
-                const paidByLabel = multiplePayers
-                  ? 'Multiple people'
-                  : selectedPayer?.displayName ?? 'Select payer';
-                return (
-                  <>
-                    <TouchableOpacity
-                      onPress={() => setPaidByDropdownOpen((v) => !v)}
-                      activeOpacity={0.8}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: paidByDropdownOpen ? c.accent : c.border,
-                        backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                      }}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                        {!multiplePayers && selectedPayer ? (
-                          <Avatar name={selectedPayer.displayName} size={24} />
-                        ) : (
-                          <AppIcon name="Users" size={18} color={c.accent} />
-                        )}
-                        <Text
-                          style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary, flex: 1 }}
-                          numberOfLines={1}
-                        >
-                          {paidByLabel}
-                        </Text>
-                      </View>
-                      <AppIcon
-                        name={paidByDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
-                        size={16}
-                        color={c.textMuted}
-                      />
-                    </TouchableOpacity>
-
-                    {paidByDropdownOpen ? (
-                      <View
-                        style={{
-                          borderRadius: 12,
-                          borderWidth: 1,
-                          borderColor: c.border,
-                          backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                          overflow: 'hidden',
-                        }}
-                      >
-                        {allPoolMembers.map((m, idx) => {
-                          const active = !multiplePayers && singlePayerMemberId === m.memberId;
-                          return (
-                            <TouchableOpacity
-                              key={m.memberId}
-                              onPress={() => {
-                                setMultiplePayers(false);
-                                setSinglePayerMemberId(m.memberId);
-                                setPaidByDropdownOpen(false);
-                              }}
-                              style={{
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                paddingHorizontal: 12,
-                                paddingVertical: 10,
-                                borderTopWidth: idx === 0 ? 0 : 1,
-                                borderTopColor: c.border,
-                                backgroundColor: active
-                                  ? isDark
-                                    ? 'rgba(249, 115, 22, 0.14)'
-                                    : c.bluePale
-                                  : 'transparent',
-                              }}
-                            >
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                                <Avatar name={m.displayName} size={24} />
-                                <Text
-                                  style={{
-                                    fontSize: 14,
-                                    fontWeight: active ? '700' : '500',
-                                    color: c.textPrimary,
-                                    flex: 1,
-                                  }}
-                                  numberOfLines={1}
-                                >
-                                  {m.displayName}
-                                </Text>
-                              </View>
-                              {active ? <AppIcon name="Check" size={16} color={c.accent} /> : null}
-                            </TouchableOpacity>
-                          );
-                        })}
-                        <TouchableOpacity
-                          onPress={() => {
-                            setMultiplePayers(true);
-                            setPaidByDropdownOpen(false);
-                          }}
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            paddingHorizontal: 12,
-                            paddingVertical: 10,
-                            borderTopWidth: 1,
-                            borderTopColor: c.border,
-                            backgroundColor: multiplePayers
-                              ? isDark
-                                ? 'rgba(249, 115, 22, 0.14)'
-                                : c.bluePale
-                              : 'transparent',
-                          }}
-                        >
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                            <AppIcon name="Users" size={18} color={c.accent} />
-                            <Text
-                              style={{
-                                fontSize: 14,
-                                fontWeight: multiplePayers ? '700' : '600',
-                                color: c.accent,
-                              }}
-                            >
-                              Multiple people
-                            </Text>
-                          </View>
-                          {multiplePayers ? <AppIcon name="Check" size={16} color={c.accent} /> : null}
-                        </TouchableOpacity>
-                      </View>
-                    ) : null}
-                  </>
-                );
-              })()}
-
-              {multiplePayers ? (
-                <View style={{ gap: 8, paddingTop: 4 }}>
-                  {allPoolMembers.map((m) => (
-                    <View
-                      key={m.memberId}
-                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
-                    >
-                      <Text style={{ fontSize: 14, color: c.textPrimary, flex: 1 }}>
-                        {m.displayName}
-                      </Text>
-                      <TextInput
-                        value={payerAmountsInput[m.memberId] ?? ''}
-                        onChangeText={(txt) =>
-                          setPayerAmountsInput((prev) => ({ ...prev, [m.memberId]: txt }))
-                        }
-                        placeholder="0.00"
-                        placeholderTextColor={c.textMuted}
-                        keyboardType="decimal-pad"
-                        style={[s.input, { width: 110, paddingVertical: 8, textAlign: 'right' }]}
-                      />
-                    </View>
-                  ))}
-                  {!payersValidation.isValid ? (
-                    <Text style={{ fontSize: 12, color: c.negative, fontWeight: '600' }}>
-                      Remaining to allocate:{' '}
-                      {formatPaise(payersValidation.remainingMinor, { currencySymbol: sym })}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
             </View>
           ) : null}
 
-          {/* Split Between Dropdown */}
-          {allPoolMembers.length > 0 ? (
-            <View style={[s.card, { gap: 10 }]}>
-              <Text style={s.sectionTitle}>
-                Split Between ({participants.length}/{allPoolMembers.length})
-              </Text>
+          {/* 2. Compact Target Selector (Group or Friend) */}
+          {contextMode === 'GROUP' && !editingExpense && (groupsData?.groups?.length ?? 0) > 0 ? (
+            <View style={{ gap: 8 }}>
               <TouchableOpacity
-                onPress={() => setSplitBetweenDropdownOpen((v) => !v)}
-                activeOpacity={0.8}
+                testID="split-group-selector"
+                delayPressIn={0}
+                activeOpacity={0.82}
+                onPress={() => setGroupDropdownOpen((v) => !v)}
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  borderRadius: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                  borderRadius: 18,
+                  backgroundColor: cardBg,
                   borderWidth: 1,
-                  borderColor: splitBetweenDropdownOpen ? c.accent : c.border,
-                  backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
+                  borderColor: groupDropdownOpen ? accent : cardBorder,
+                  gap: 10,
                 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                  <AppIcon name="Users" size={18} color={c.accent} />
-                  <Text
-                    style={{ fontSize: 14, fontWeight: '600', color: c.textPrimary, flex: 1 }}
-                    numberOfLines={1}
-                  >
-                    {participants.length === 0
-                      ? 'Select participants'
-                      : participants.length === allPoolMembers.length
-                        ? `All ${allPoolMembers.length} people`
-                        : participants.map((p) => p.displayName).join(', ')}
-                  </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                  {selectedGrpSummary ? (
+                    selectedGrpSummary.imageUrl ? (
+                      <Avatar
+                        name={selectedGrpSummary.name}
+                        avatarUrl={selectedGrpSummary.imageUrl}
+                        size={32}
+                      />
+                    ) : (
+                      <View
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 11,
+                          backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <AppIcon
+                          name={GROUP_CATEGORY_META[selectedGrpSummary.category]?.icon ?? 'Users'}
+                          size={16}
+                          color={accent}
+                        />
+                      </View>
+                    )
+                  ) : null}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: textMuted, letterSpacing: 0.6 }}>
+                      GROUP
+                    </Text>
+                    <Text
+                      style={{ fontSize: 14.5, fontWeight: '700', color: textPrimary }}
+                      numberOfLines={1}
+                    >
+                      {selectedGrpSummary ? selectedGrpSummary.name : 'Select a group'}
+                    </Text>
+                  </View>
                 </View>
-                <AppIcon
-                  name={splitBetweenDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
-                  size={16}
-                  color={c.textMuted}
-                />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {selectedGrpSummary ? (
+                    <Text style={{ fontSize: 11.5, color: textMuted, fontWeight: '600' }}>
+                      {selectedGrpSummary.memberCount} members
+                    </Text>
+                  ) : null}
+                  <AppIcon
+                    name={groupDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
+                    size={16}
+                    color={textMuted}
+                  />
+                </View>
               </TouchableOpacity>
 
-              {splitBetweenDropdownOpen ? (
+              {groupDropdownOpen ? (
                 <View
                   style={{
-                    borderRadius: 12,
+                    borderRadius: 18,
                     borderWidth: 1,
-                    borderColor: c.border,
-                    backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
+                    borderColor: cardBorder,
+                    backgroundColor: cardBg,
                     overflow: 'hidden',
                   }}
                 >
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderBottomWidth: 1,
-                      borderBottomColor: c.border,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: c.textMuted }}>
-                      {participants.length} selected
-                    </Text>
-                    <View style={{ flexDirection: 'row', gap: 12 }}>
-                      <TouchableOpacity
-                        onPress={() => setIncludedMemberIds(allPoolMembers.map((m) => m.memberId))}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>
-                          Select All
-                        </Text>
-                      </TouchableOpacity>
-                      {participants.length > 0 ? (
-                        <TouchableOpacity onPress={() => setIncludedMemberIds([])}>
-                          <Text style={{ fontSize: 12, fontWeight: '600', color: c.textMuted }}>
-                            Clear
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  {allPoolMembers.map((m, idx) => {
-                    const selected = includedMemberIds.includes(m.memberId);
+                  {(groupsData?.groups ?? []).map((grp, idx) => {
+                    const active = selectedGroupId === grp.id;
                     return (
                       <TouchableOpacity
-                        key={m.memberId}
-                        onPress={() => toggleParticipant(m.memberId)}
+                        key={grp.id}
+                        delayPressIn={0}
+                        onPress={() => {
+                          setGroupDropdownOpen(false);
+                          if (selectedGroupId === grp.id) return;
+                          contextTransition.trigger(() => {
+                            setSelectedGroupId(grp.id);
+                            setCurrency(grp.currency || 'INR');
+                            setMultiplePayers(false);
+                          });
+                        }}
                         style={{
                           flexDirection: 'row',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          paddingHorizontal: 12,
-                          paddingVertical: 10,
-                          borderTopWidth: idx === 0 ? 0 : 1,
-                          borderTopColor: c.border,
-                          backgroundColor: selected
+                          paddingHorizontal: 14,
+                          paddingVertical: 11,
+                          borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
+                          borderTopColor: hairline,
+                          backgroundColor: active
                             ? isDark
-                              ? 'rgba(249, 115, 22, 0.12)'
-                              : c.bluePale
+                              ? 'rgba(255,157,67,0.10)'
+                              : '#F0F5FC'
                             : 'transparent',
                         }}
                       >
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                          <Avatar name={m.displayName} size={24} />
-                          <Text
-                            style={{
-                              fontSize: 14,
-                              fontWeight: selected ? '700' : '500',
-                              color: selected ? c.textPrimary : c.textMuted,
-                              flex: 1,
-                            }}
-                            numberOfLines={1}
-                          >
-                            {m.displayName}
-                          </Text>
+                          <Avatar name={grp.name} avatarUrl={grp.imageUrl} size={28} />
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={{
+                                fontSize: 14,
+                                fontWeight: active ? '700' : '600',
+                                color: textPrimary,
+                              }}
+                              numberOfLines={1}
+                            >
+                              {grp.name}
+                            </Text>
+                            <Text style={{ fontSize: 11, color: textMuted }}>
+                              {grp.memberCount} members · {grp.currency}
+                            </Text>
+                          </View>
                         </View>
-                        <View
-                          style={{
-                            width: 22,
-                            height: 22,
-                            borderRadius: 6,
-                            borderWidth: 1.5,
-                            borderColor: selected ? c.accent : c.border,
-                            backgroundColor: selected ? c.accent : 'transparent',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          {selected ? <AppIcon name="Check" size={13} color={c.onAccent} /> : null}
-                        </View>
+                        {active ? <AppIcon name="Check" size={16} color={pillTint} /> : null}
                       </TouchableOpacity>
                     );
                   })}
@@ -1217,313 +945,1488 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
             </View>
           ) : null}
 
-          {/* Split Method & Live Preview */}
-          <View style={[s.card, { gap: 12 }]}>
-            <Text style={s.sectionTitle}>Split Method</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {SPLIT_METHODS.map((method) => {
-                const active = splitMethod === method;
-                return (
-                  <TouchableOpacity
-                    key={method}
-                    onPress={() => setSplitMethod(method)}
+          {contextMode === 'DIRECT' && !defaultDirectFriend && !editingExpense ? (
+            <View style={{ gap: 8 }}>
+              <TouchableOpacity
+                testID="split-friend-selector"
+                delayPressIn={0}
+                activeOpacity={0.82}
+                onPress={() => setFriendDropdownOpen((v) => !v)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                  borderRadius: 18,
+                  backgroundColor: cardBg,
+                  borderWidth: 1,
+                  borderColor: friendDropdownOpen ? accent : cardBorder,
+                  gap: 10,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                  {selectedFriend ? (
+                    <Avatar
+                      name={selectedFriend.displayName}
+                      avatarUrl={selectedFriend.avatarUrl}
+                      size={32}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 16,
+                        backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <AppIcon name="User" size={16} color={accent} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: textMuted, letterSpacing: 0.6 }}>
+                      SPLIT WITH
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 14.5,
+                        fontWeight: '700',
+                        color: selectedFriend ? textPrimary : textMuted,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {selectedFriend ? selectedFriend.displayName : 'Choose a friend'}
+                    </Text>
+                  </View>
+                </View>
+                <AppIcon
+                  name={friendDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
+                  size={16}
+                  color={textMuted}
+                />
+              </TouchableOpacity>
+
+              {friendDropdownOpen ? (
+                <View
+                  style={{
+                    borderRadius: 18,
+                    borderWidth: 1,
+                    borderColor: cardBorder,
+                    backgroundColor: cardBg,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {friendsList.length === 0 ? (
+                    <Text style={{ padding: 14, fontSize: 13, color: textMuted, textAlign: 'center' }}>
+                      No connected friends yet. Add friends first to start a direct split.
+                    </Text>
+                  ) : (
+                    friendsList.map((conn, idx) => {
+                      const active = selectedFriendId === conn.userId;
+                      return (
+                        <TouchableOpacity
+                          key={conn.userId}
+                          delayPressIn={0}
+                          onPress={() => {
+                            setFriendDropdownOpen(false);
+                            if (selectedFriendId === conn.userId) return;
+                            contextTransition.trigger(() => {
+                              setSelectedFriendId(conn.userId);
+                              setMultiplePayers(false);
+                            });
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingHorizontal: 14,
+                            paddingVertical: 11,
+                            borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
+                            borderTopColor: hairline,
+                            backgroundColor: active
+                              ? isDark
+                                ? 'rgba(255,157,67,0.10)'
+                                : '#F0F5FC'
+                              : 'transparent',
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                            <Avatar name={conn.displayName} avatarUrl={conn.avatarUrl} size={28} />
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={{
+                                  fontSize: 14,
+                                  fontWeight: active ? '700' : '600',
+                                  color: textPrimary,
+                                }}
+                                numberOfLines={1}
+                              >
+                                {conn.displayName}
+                              </Text>
+                              {conn.username ? (
+                                <Text style={{ fontSize: 11, color: textMuted }}>
+                                  @{conn.username}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
+                          {active ? <AppIcon name="Check" size={16} color={pillTint} /> : null}
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* 3. Amount & Description Hero Card */}
+          <View
+            style={{
+              borderRadius: 24,
+              paddingHorizontal: 18,
+              paddingVertical: 18,
+              backgroundColor: heroBg,
+              borderWidth: 1,
+              borderColor: amountFocused ? pillBorder : heroBorder,
+              gap: 12,
+            }}
+          >
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
+            >
+              <Svg
+                style={StyleSheet.absoluteFill}
+                width="100%"
+                height="100%"
+                preserveAspectRatio="none"
+                viewBox="0 0 100 100"
+              >
+                <Defs>
+                  <LinearGradient id="splitHeroGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
+                    <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
+                  </LinearGradient>
+                  <RadialGradient
+                    id="splitHeroGlow"
+                    cx="98"
+                    cy="0"
+                    r="82"
+                    fx="98"
+                    fy="0"
+                    gradientUnits="userSpaceOnUse"
+                  >
+                    <Stop
+                      offset="0"
+                      stopColor={isDark ? '#4A2C19' : '#FFEAD1'}
+                      stopOpacity={isDark ? '0.62' : '0.78'}
+                    />
+                    <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100" height="100" fill="url(#splitHeroGrad)" />
+                <Rect x="0" y="0" width="100" height="100" fill="url(#splitHeroGlow)" />
+              </Svg>
+            </View>
+
+            {/* Centered Amount Input */}
+            {splitMethod !== SplitMethod.ITEMIZED ? (
+              <View style={{ alignItems: 'center', gap: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+                  <Text
                     style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: 10,
-                      backgroundColor: active
-                        ? c.accent
-                        : isDark
-                        ? c.midnightSubtle
-                        : c.backgroundSecondary,
+                      fontSize: 30,
+                      fontWeight: '700',
+                      color: totalBig > 0n ? textPrimary : textMuted,
+                      marginRight: 4,
+                    }}
+                  >
+                    {sym}
+                  </Text>
+                  <TextInput
+                    testID="split-amount-input"
+                    value={amountInput}
+                    onChangeText={setAmountInput}
+                    onFocus={() => setAmountFocused(true)}
+                    onBlur={() => setAmountFocused(false)}
+                    placeholder="0.00"
+                    placeholderTextColor={isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1'}
+                    keyboardType="decimal-pad"
+                    style={{
+                      fontSize: 40,
+                      fontWeight: '800',
+                      color: textPrimary,
+                      minWidth: 110,
+                      maxWidth: 260,
+                      textAlign: 'center',
+                      letterSpacing: -1.4,
+                      paddingVertical: 0,
+                      includeFontPadding: false,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  />
+                </View>
+
+                {perPersonEqualMinor ? (
+                  <View
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.08)',
                     }}
                   >
                     <Text
                       style={{
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: '700',
-                        color: active ? c.onAccent : c.textPrimary,
+                        color: pillTint,
+                        fontVariant: ['tabular-nums'],
                       }}
                     >
-                      {SPLIT_METHOD_LABELS[method] ?? formatSplitMethodLabel(method)}
+                      {formatPaise(perPersonEqualMinor, { currencySymbol: sym })} each ·{' '}
+                      {participants.length} {participants.length === 1 ? 'person' : 'people'}
                     </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            {/* Per-method inputs */}
-            {splitMethod === SplitMethod.ITEMIZED ? (
-              <View style={{ gap: 10 }}>
-                {items.map((item, idx) => (
-                  <View
-                    key={idx}
-                    style={{
-                      padding: 10,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: c.border,
-                      gap: 8,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <TextInput
-                        value={item.name}
-                        onChangeText={(txt) =>
-                          setItems((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, name: txt } : x)),
-                          )
-                        }
-                        placeholder="Item name"
-                        placeholderTextColor={c.textMuted}
-                        style={[s.input, { flex: 1, paddingVertical: 8 }]}
-                      />
-                      <TextInput
-                        value={item.amountText}
-                        onChangeText={(txt) =>
-                          setItems((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, amountText: txt } : x)),
-                          )
-                        }
-                        placeholder="0.00"
-                        placeholderTextColor={c.textMuted}
-                        keyboardType="decimal-pad"
-                        style={[s.input, { width: 95, paddingVertical: 8, textAlign: 'right' }]}
-                      />
-                      <TouchableOpacity
-                        onPress={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                        style={{ justifyContent: 'center', paddingHorizontal: 4 }}
-                      >
-                        <AppIcon name="Trash2" size={16} color={c.negative} />
-                      </TouchableOpacity>
-                    </View>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                      {participants.map((p) => {
-                        const assigned = item.assignedMemberIds.includes(p.memberId);
-                        return (
-                          <TouchableOpacity
-                            key={p.memberId}
-                            onPress={() =>
-                              setItems((prev) =>
-                                prev.map((x, i) => {
-                                  if (i !== idx) return x;
-                                  const nextIds = assigned
-                                    ? x.assignedMemberIds.filter((id) => id !== p.memberId)
-                                    : [...x.assignedMemberIds, p.memberId];
-                                  return { ...x, assignedMemberIds: nextIds };
-                                }),
-                              )
-                            }
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 4,
-                              borderRadius: 8,
-                              backgroundColor: assigned ? c.accent : c.backgroundSecondary,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                fontSize: 11,
-                                fontWeight: '600',
-                                color: assigned ? c.onAccent : c.textMuted,
-                              }}
-                            >
-                              {p.displayName}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
                   </View>
-                ))}
-
-                <TouchableOpacity onPress={handleAddItem} style={s.secondaryBtn}>
-                  <AppIcon name="Plus" size={15} color={c.textPrimary} />
-                  <Text style={s.secondaryBtnText}>Add Item</Text>
-                </TouchableOpacity>
-
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <TextInput
-                    value={taxInput}
-                    onChangeText={setTaxInput}
-                    placeholder="Tax"
-                    placeholderTextColor={c.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[s.input, { flex: 1, paddingVertical: 8, fontSize: 13 }]}
-                  />
-                  <TextInput
-                    value={tipInput}
-                    onChangeText={setTipInput}
-                    placeholder="Tip"
-                    placeholderTextColor={c.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[s.input, { flex: 1, paddingVertical: 8, fontSize: 13 }]}
-                  />
-                  <TextInput
-                    value={serviceInput}
-                    onChangeText={setServiceInput}
-                    placeholder="Service"
-                    placeholderTextColor={c.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[s.input, { flex: 1, paddingVertical: 8, fontSize: 13 }]}
-                  />
-                  <TextInput
-                    value={discountInput}
-                    onChangeText={setDiscountInput}
-                    placeholder="Discount"
-                    placeholderTextColor={c.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[s.input, { flex: 1, paddingVertical: 8, fontSize: 13 }]}
-                  />
-                </View>
-
-                <TouchableOpacity
-                  onPress={() =>
-                    setExtraAllocMode((m) => (m === 'PROPORTIONAL' ? 'EQUAL' : 'PROPORTIONAL'))
-                  }
-                >
-                  <Text style={{ fontSize: 12, color: c.accent, fontWeight: '600' }}>
-                    Extra charges allocation: {extraAllocMode} (tap to toggle)
-                  </Text>
-                </TouchableOpacity>
+                ) : null}
               </View>
             ) : (
-              <View style={{ gap: 8 }}>
-                {participants.map((p) => {
-                  const sp = splitResult.splits.find((x) => x.memberId === p.memberId);
-                  const owedLabel = formatPaise(sp?.owedAmountMinor ?? '0', { currencySymbol: sym });
-                  return (
-                    <View
-                      key={p.memberId}
+              <View style={{ alignItems: 'center', gap: 2 }}>
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: textMuted }}>
+                  ITEMIZED TOTAL
+                </Text>
+                <Text style={{ fontSize: 34, fontWeight: '800', color: pillTint }}>
+                  {formatPaise(effectiveTotalMinor, { currencySymbol: sym })}
+                </Text>
+              </View>
+            )}
+
+            {/* Description Input */}
+            <View
+              style={{
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: hairline,
+                paddingTop: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <TextInput
+                testID="split-title-input"
+                value={title}
+                onChangeText={setTitle}
+                placeholder={
+                  contextMode === 'DIRECT'
+                    ? 'What did you split? (Coffee, cab, dinner...)'
+                    : 'What was this expense for?'
+                }
+                placeholderTextColor={isDark ? 'rgba(255,255,255,0.38)' : '#94A3B8'}
+                style={{
+                  flex: 1,
+                  fontSize: 15,
+                  fontWeight: '600',
+                  color: textPrimary,
+                  paddingVertical: 4,
+                  textAlign: 'center',
+                }}
+              />
+            </View>
+
+            {/* Compact Meta Pills: Date, Currency, Note */}
+            <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={0.8}
+                onPress={() => setCalendarOpen(true)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 11,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA',
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                }}
+              >
+                <AppIcon name="Calendar" size={13} color={pillTint} />
+                <Text style={{ fontSize: 12, fontWeight: '600', color: textPrimary }}>
+                  {datePillText}
+                </Text>
+              </TouchableOpacity>
+
+              <View
+                style={{
+                  paddingHorizontal: 11,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA',
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: textMuted }}>
+                  {currency}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={0.8}
+                onPress={() => setNotesOpen((v) => !v)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 11,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  backgroundColor: notesOpen || notes.trim()
+                    ? isDark
+                      ? 'rgba(255,157,67,0.14)'
+                      : 'rgba(8,72,135,0.09)'
+                    : isDark
+                      ? 'rgba(255,255,255,0.06)'
+                      : '#F1F5FA',
+                  borderWidth: 1,
+                  borderColor: notesOpen || notes.trim() ? pillBorder : cardBorder,
+                }}
+              >
+                <AppIcon name="MessageSquare" size={12.5} color={notesOpen || notes.trim() ? pillTint : textMuted} />
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '600',
+                    color: notesOpen || notes.trim() ? pillTint : textMuted,
+                  }}
+                >
+                  {notes.trim() ? 'Note added' : 'Add note'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {notesOpen ? (
+              <TextInput
+                value={notes}
+                onChangeText={setNotes}
+                placeholder="Optional note (table number, split details...)"
+                placeholderTextColor={textMuted}
+                multiline
+                style={{
+                  borderRadius: 14,
+                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  fontSize: 13,
+                  color: textPrimary,
+                  minHeight: 42,
+                }}
+              />
+            ) : null}
+          </View>
+
+          {/* 4. Category Icon Pills */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 7, paddingRight: 4 }}
+          >
+            {EXPENSE_CATEGORIES.map((cat) => {
+              const active = category === cat.name;
+              return (
+                <TouchableOpacity
+                  key={cat.name}
+                  delayPressIn={0}
+                  activeOpacity={0.8}
+                  onPress={() => setCategory(cat.name)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: active ? pillBg : cardBg,
+                    borderWidth: 1,
+                    borderColor: active ? pillBorder : cardBorder,
+                  }}
+                >
+                  <AppIcon
+                    name={cat.icon}
+                    size={13.5}
+                    color={active ? pillTint : textMuted}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: active ? '700' : '600',
+                      color: active ? pillTint : textPrimary,
+                    }}
+                  >
+                    {cat.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* 5. Quick 1-Tap Direct Split Presets (2-person flow) */}
+          {showMemberSkeleton ? (
+            <View
+              testID="split-members-skeleton"
+              style={{
+                backgroundColor: cardBg,
+                borderRadius: 22,
+                borderWidth: 1,
+                borderColor: cardBorder,
+                padding: 16,
+                gap: 12,
+              }}
+            >
+              <SkeletonBox width="45%" height={12} borderRadius={5} />
+              <SkeletonBox width="100%" height={40} borderRadius={12} />
+              <SkeletonBox width="100%" height={40} borderRadius={12} />
+            </View>
+          ) : (
+            <>
+              {directPair ? (
+                <View style={{ gap: 8 }}>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      letterSpacing: 0.7,
+                      color: textMuted,
+                      paddingHorizontal: 4,
+                    }}
+                  >
+                    QUICK SPLIT
+                  </Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {[
+                      {
+                        key: 'me-equal',
+                        label: 'You paid · split equally',
+                        active:
+                          !multiplePayers &&
+                          singlePayerMemberId === directPair.me.memberId &&
+                          includedMemberIds.length === 2 &&
+                          splitMethod === SplitMethod.EQUAL,
+                        apply: () => {
+                          setMultiplePayers(false);
+                          setSinglePayerMemberId(directPair.me.memberId);
+                          setIncludedMemberIds([directPair.me.memberId, directPair.friend.memberId]);
+                          setSplitMethod(SplitMethod.EQUAL);
+                        },
+                      },
+                      {
+                        key: 'friend-equal',
+                        label: `${directPair.friendShort} paid · equally`,
+                        active:
+                          !multiplePayers &&
+                          singlePayerMemberId === directPair.friend.memberId &&
+                          includedMemberIds.length === 2 &&
+                          splitMethod === SplitMethod.EQUAL,
+                        apply: () => {
+                          setMultiplePayers(false);
+                          setSinglePayerMemberId(directPair.friend.memberId);
+                          setIncludedMemberIds([directPair.me.memberId, directPair.friend.memberId]);
+                          setSplitMethod(SplitMethod.EQUAL);
+                        },
+                      },
+                      {
+                        key: 'me-full',
+                        label: `You paid · ${directPair.friendShort} owes all`,
+                        active:
+                          !multiplePayers &&
+                          singlePayerMemberId === directPair.me.memberId &&
+                          includedMemberIds.length === 1 &&
+                          includedMemberIds[0] === directPair.friend.memberId &&
+                          splitMethod === SplitMethod.EQUAL,
+                        apply: () => {
+                          setMultiplePayers(false);
+                          setSinglePayerMemberId(directPair.me.memberId);
+                          setIncludedMemberIds([directPair.friend.memberId]);
+                          setSplitMethod(SplitMethod.EQUAL);
+                        },
+                      },
+                      {
+                        key: 'friend-full',
+                        label: `${directPair.friendShort} paid · you owe all`,
+                        active:
+                          !multiplePayers &&
+                          singlePayerMemberId === directPair.friend.memberId &&
+                          includedMemberIds.length === 1 &&
+                          includedMemberIds[0] === directPair.me.memberId &&
+                          splitMethod === SplitMethod.EQUAL,
+                        apply: () => {
+                          setMultiplePayers(false);
+                          setSinglePayerMemberId(directPair.friend.memberId);
+                          setIncludedMemberIds([directPair.me.memberId]);
+                          setSplitMethod(SplitMethod.EQUAL);
+                        },
+                      },
+                    ].map((preset) => (
+                      <TouchableOpacity
+                        key={preset.key}
+                        testID={`split-preset-${preset.key}`}
+                        delayPressIn={0}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          if (preset.active) return;
+                          splitTransition.trigger(preset.apply);
+                        }}
+                        style={{
+                          width: '48.7%',
+                          paddingHorizontal: 11,
+                          paddingVertical: 10,
+                          borderRadius: 15,
+                          backgroundColor: preset.active ? pillBg : cardBg,
+                          borderWidth: 1,
+                          borderColor: preset.active ? pillBorder : cardBorder,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: 16,
+                            height: 16,
+                            borderRadius: 8,
+                            borderWidth: 1.5,
+                            borderColor: preset.active ? pillTint : cardBorder,
+                            backgroundColor: preset.active ? pillTint : 'transparent',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {preset.active ? (
+                            <AppIcon
+                              name="Check"
+                              size={10}
+                              color={isDark ? '#160D00' : '#FFFFFF'}
+                              strokeWidth={3}
+                            />
+                          ) : null}
+                        </View>
+                        <Text
+                          style={{
+                            flex: 1,
+                            fontSize: 11.5,
+                            fontWeight: preset.active ? '700' : '600',
+                            color: preset.active ? pillTint : textPrimary,
+                          }}
+                          numberOfLines={2}
+                        >
+                          {preset.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* 6. Grouped Paid By + Split Between Card */}
+              {allPoolMembers.length > 0 ? (
+                <View
+                  style={{
+                    backgroundColor: cardBg,
+                    borderRadius: 22,
+                    borderWidth: 1,
+                    borderColor: cardBorder,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {/* Paid By Row */}
+                  {(() => {
+                    const selectedPayer = allPoolMembers.find(
+                      (m) => m.memberId === singlePayerMemberId,
+                    );
+                    const paidByLabel = multiplePayers
+                      ? 'Multiple people'
+                      : selectedPayer?.displayName ?? 'Select payer';
+                    return (
+                      <View>
+                        <TouchableOpacity
+                          delayPressIn={0}
+                          activeOpacity={0.8}
+                          onPress={() => {
+                            setPaidByDropdownOpen((v) => !v);
+                            setSplitBetweenDropdownOpen(false);
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingHorizontal: 16,
+                            paddingVertical: 13,
+                            gap: 10,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                            {!multiplePayers && selectedPayer ? (
+                              <Avatar
+                                name={selectedPayer.displayName}
+                                avatarUrl={avatarByMemberId.get(selectedPayer.memberId)}
+                                size={32}
+                              />
+                            ) : (
+                              <View
+                                style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 16,
+                                  backgroundColor: isDark
+                                    ? 'rgba(255,157,67,0.14)'
+                                    : 'rgba(8,72,135,0.09)',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <AppIcon name="Users" size={16} color={accent} />
+                              </View>
+                            )}
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>
+                                Paid by
+                              </Text>
+                              <Text
+                                style={{ fontSize: 14.5, fontWeight: '700', color: textPrimary }}
+                                numberOfLines={1}
+                              >
+                                {paidByLabel}
+                              </Text>
+                            </View>
+                          </View>
+                          <AppIcon
+                            name={paidByDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
+                            size={16}
+                            color={textMuted}
+                          />
+                        </TouchableOpacity>
+
+                        {paidByDropdownOpen ? (
+                          <View
+                            style={{
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: hairline,
+                              backgroundColor: isDark ? '#0E0E11' : '#F8FAFD',
+                            }}
+                          >
+                            {allPoolMembers.map((m, idx) => {
+                              const active = !multiplePayers && singlePayerMemberId === m.memberId;
+                              return (
+                                <TouchableOpacity
+                                  key={m.memberId}
+                                  delayPressIn={0}
+                                  onPress={() => {
+                                    setMultiplePayers(false);
+                                    setSinglePayerMemberId(m.memberId);
+                                    setPaidByDropdownOpen(false);
+                                  }}
+                                  style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    paddingHorizontal: 16,
+                                    paddingVertical: 10,
+                                    borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
+                                    borderTopColor: hairline,
+                                  }}
+                                >
+                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                    <Avatar
+                                      name={m.displayName}
+                                      avatarUrl={avatarByMemberId.get(m.memberId)}
+                                      size={26}
+                                    />
+                                    <Text
+                                      style={{
+                                        fontSize: 14,
+                                        fontWeight: active ? '700' : '500',
+                                        color: active ? pillTint : textPrimary,
+                                      }}
+                                      numberOfLines={1}
+                                    >
+                                      {m.displayName}
+                                    </Text>
+                                  </View>
+                                  {active ? <AppIcon name="Check" size={16} color={pillTint} /> : null}
+                                </TouchableOpacity>
+                              );
+                            })}
+                            <TouchableOpacity
+                              delayPressIn={0}
+                              onPress={() => {
+                                setMultiplePayers(true);
+                                setPaidByDropdownOpen(false);
+                              }}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                paddingHorizontal: 16,
+                                paddingVertical: 10,
+                                borderTopWidth: StyleSheet.hairlineWidth,
+                                borderTopColor: hairline,
+                              }}
+                            >
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                <AppIcon name="Users" size={16} color={pillTint} />
+                                <Text style={{ fontSize: 14, fontWeight: '700', color: pillTint }}>
+                                  Multiple people
+                                </Text>
+                              </View>
+                              {multiplePayers ? (
+                                <AppIcon name="Check" size={16} color={pillTint} />
+                              ) : null}
+                            </TouchableOpacity>
+                          </View>
+                        ) : null}
+
+                        {multiplePayers ? (
+                          <View
+                            style={{
+                              paddingHorizontal: 16,
+                              paddingBottom: 12,
+                              gap: 8,
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: hairline,
+                              paddingTop: 10,
+                            }}
+                          >
+                            {allPoolMembers.map((m) => (
+                              <View
+                                key={m.memberId}
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 10,
+                                }}
+                              >
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                                  <Avatar
+                                    name={m.displayName}
+                                    avatarUrl={avatarByMemberId.get(m.memberId)}
+                                    size={24}
+                                  />
+                                  <Text style={{ fontSize: 13.5, color: textPrimary, flex: 1 }} numberOfLines={1}>
+                                    {m.displayName}
+                                  </Text>
+                                </View>
+                                <TextInput
+                                  value={payerAmountsInput[m.memberId] ?? ''}
+                                  onChangeText={(txt) =>
+                                    setPayerAmountsInput((prev) => ({ ...prev, [m.memberId]: txt }))
+                                  }
+                                  placeholder="0.00"
+                                  placeholderTextColor={textMuted}
+                                  keyboardType="decimal-pad"
+                                  style={{
+                                    width: 106,
+                                    paddingHorizontal: 11,
+                                    paddingVertical: 7,
+                                    borderRadius: 12,
+                                    backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                    borderWidth: 1,
+                                    borderColor: cardBorder,
+                                    color: textPrimary,
+                                    fontSize: 14,
+                                    fontWeight: '700',
+                                    textAlign: 'right',
+                                    fontVariant: ['tabular-nums'],
+                                  }}
+                                />
+                              </View>
+                            ))}
+                            {!payersValidation.isValid ? (
+                              <Text style={{ fontSize: 12, color: rose, fontWeight: '600' }}>
+                                Remaining to allocate:{' '}
+                                {formatPaise(payersValidation.remainingMinor, { currencySymbol: sym })}
+                              </Text>
+                            ) : null}
+                          </View>
+                        ) : null}
+                      </View>
+                    );
+                  })()}
+
+                  {/* Split Between Row (hairline divided inside the same card) */}
+                  <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }}>
+                    <TouchableOpacity
+                      delayPressIn={0}
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        setSplitBetweenDropdownOpen((v) => !v);
+                        setPaidByDropdownOpen(false);
+                      }}
                       style={{
                         flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: 'space-between',
+                        paddingHorizontal: 16,
+                        paddingVertical: 13,
                         gap: 10,
                       }}
                     >
-                      <Text style={{ fontSize: 14, color: c.textPrimary, flex: 1 }}>
-                        {p.displayName}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                        <View style={{ flexDirection: 'row' }}>
+                          {participants.slice(0, 3).map((p, idx) => (
+                            <View
+                              key={p.memberId}
+                              style={{
+                                marginLeft: idx === 0 ? 0 : -8,
+                                borderRadius: 14,
+                                borderWidth: 1.5,
+                                borderColor: cardBg,
+                              }}
+                            >
+                              <Avatar
+                                name={p.displayName}
+                                avatarUrl={avatarByMemberId.get(p.memberId)}
+                                size={26}
+                              />
+                            </View>
+                          ))}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>
+                            Split between ({participants.length}/{allPoolMembers.length})
+                          </Text>
+                          <Text
+                            style={{ fontSize: 14.5, fontWeight: '700', color: textPrimary }}
+                            numberOfLines={1}
+                          >
+                            {participants.length === 0
+                              ? 'Select participants'
+                              : participants.length === allPoolMembers.length
+                                ? `All ${allPoolMembers.length} people`
+                                : participants.map((p) => firstName(p.displayName)).join(', ')}
+                          </Text>
+                        </View>
+                      </View>
+                      <AppIcon
+                        name={splitBetweenDropdownOpen ? 'ChevronUp' : 'ChevronDown'}
+                        size={16}
+                        color={textMuted}
+                      />
+                    </TouchableOpacity>
 
-                      {splitMethod === SplitMethod.EXACT ? (
-                        <TextInput
-                          value={exactInputs[p.memberId] ?? ''}
-                          onChangeText={(txt) =>
-                            setExactInputs((prev) => ({ ...prev, [p.memberId]: txt }))
-                          }
-                          placeholder="0.00"
-                          placeholderTextColor={c.textMuted}
-                          keyboardType="decimal-pad"
-                          style={[s.input, { width: 105, paddingVertical: 7, textAlign: 'right' }]}
-                        />
-                      ) : splitMethod === SplitMethod.PERCENTAGE ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <TextInput
-                            value={percentInputs[p.memberId] ?? ''}
-                            onChangeText={(txt) =>
-                              setPercentInputs((prev) => ({ ...prev, [p.memberId]: txt }))
-                            }
-                            placeholder="0"
-                            placeholderTextColor={c.textMuted}
-                            keyboardType="decimal-pad"
-                            style={[s.input, { width: 72, paddingVertical: 7, textAlign: 'right' }]}
-                          />
-                          <Text style={{ fontSize: 13, color: c.textMuted }}>% ({owedLabel})</Text>
+                    {splitBetweenDropdownOpen ? (
+                      <View
+                        style={{
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: hairline,
+                          backgroundColor: isDark ? '#0E0E11' : '#F8FAFD',
+                        }}
+                      >
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            paddingHorizontal: 16,
+                            paddingVertical: 8,
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: hairline,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: textMuted }}>
+                            {participants.length} selected
+                          </Text>
+                          <View style={{ flexDirection: 'row', gap: 14 }}>
+                            <TouchableOpacity
+                              delayPressIn={0}
+                              onPress={() =>
+                                setIncludedMemberIds(allPoolMembers.map((m) => m.memberId))
+                              }
+                            >
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: pillTint }}>
+                                Select all
+                              </Text>
+                            </TouchableOpacity>
+                            {participants.length > 0 ? (
+                              <TouchableOpacity
+                                delayPressIn={0}
+                                onPress={() => setIncludedMemberIds([])}
+                              >
+                                <Text style={{ fontSize: 12, fontWeight: '600', color: textMuted }}>
+                                  Clear
+                                </Text>
+                              </TouchableOpacity>
+                            ) : null}
+                          </View>
                         </View>
-                      ) : splitMethod === SplitMethod.SHARES ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <TextInput
-                            value={shareInputs[p.memberId] ?? '1'}
-                            onChangeText={(txt) =>
-                              setShareInputs((prev) => ({ ...prev, [p.memberId]: txt }))
-                            }
-                            placeholder="1"
-                            placeholderTextColor={c.textMuted}
-                            keyboardType="number-pad"
-                            style={[s.input, { width: 60, paddingVertical: 7, textAlign: 'right' }]}
-                          />
-                          <Text style={{ fontSize: 13, color: c.textMuted }}>sh ({owedLabel})</Text>
-                        </View>
-                      ) : splitMethod === SplitMethod.ADJUSTMENT ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <TextInput
-                            value={adjustmentInputs[p.memberId] ?? ''}
-                            onChangeText={(txt) =>
-                              setAdjustmentInputs((prev) => ({ ...prev, [p.memberId]: txt }))
-                            }
-                            placeholder="+/- 0"
-                            placeholderTextColor={c.textMuted}
-                            keyboardType="numbers-and-punctuation"
-                            style={[s.input, { width: 80, paddingVertical: 7, textAlign: 'right' }]}
-                          />
-                          <Text style={{ fontSize: 13, color: c.textMuted }}>({owedLabel})</Text>
-                        </View>
-                      ) : (
-                        <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>
-                          {owedLabel}
-                        </Text>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-            )}
+                        {allPoolMembers.map((m, idx) => {
+                          const selected = includedMemberIds.includes(m.memberId);
+                          return (
+                            <TouchableOpacity
+                              key={m.memberId}
+                              delayPressIn={0}
+                              onPress={() => toggleParticipant(m.memberId)}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                paddingHorizontal: 16,
+                                paddingVertical: 10,
+                                borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
+                                borderTopColor: hairline,
+                              }}
+                            >
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                <Avatar
+                                  name={m.displayName}
+                                  avatarUrl={avatarByMemberId.get(m.memberId)}
+                                  size={26}
+                                />
+                                <Text
+                                  style={{
+                                    fontSize: 14,
+                                    fontWeight: selected ? '700' : '500',
+                                    color: selected ? textPrimary : textMuted,
+                                  }}
+                                  numberOfLines={1}
+                                >
+                                  {m.displayName}
+                                </Text>
+                              </View>
+                              <View
+                                style={{
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: 7,
+                                  borderWidth: 1.5,
+                                  borderColor: selected ? pillTint : cardBorder,
+                                  backgroundColor: selected ? pillTint : 'transparent',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                {selected ? (
+                                  <AppIcon
+                                    name="Check"
+                                    size={13}
+                                    color={isDark ? '#160D00' : '#FFFFFF'}
+                                    strokeWidth={2.6}
+                                  />
+                                ) : null}
+                              </View>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
 
-            {/* Real-time remaining / validation feedback */}
-            {!splitResult.isValid ? (
+              {/* 7. Split Method & Live Preview Card */}
               <View
                 style={{
-                  padding: 10,
-                  borderRadius: 10,
-                  backgroundColor: c.negativeBg,
-                  gap: 4,
+                  backgroundColor: cardBg,
+                  borderRadius: 22,
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                  padding: 16,
+                  gap: 12,
                 }}
               >
-                {splitResult.errors.map((err, i) => (
-                  <Text key={i} style={{ fontSize: 12, color: c.negative, fontWeight: '600' }}>
-                    • {err}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      letterSpacing: 0.7,
+                      color: textMuted,
+                    }}
+                  >
+                    SPLIT BREAKDOWN
                   </Text>
-                ))}
-                {toPaiseBigInt(splitResult.remainingMinor) !== 0n ? (
-                  <Text style={{ fontSize: 12, color: c.negative, fontWeight: '700' }}>
-                    Remaining: {formatPaise(splitResult.remainingMinor, { currencySymbol: sym })}
-                  </Text>
+                  {autoFillLabel && participants.length > 0 ? (
+                    <TouchableOpacity delayPressIn={0} onPress={handleAutoFillMethod}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: pillTint }}>
+                        {autoFillLabel}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ gap: 7 }}
+                >
+                  {SPLIT_METHODS.map((method) => {
+                    const active = splitMethod === method;
+                    return (
+                      <TouchableOpacity
+                        key={method}
+                        testID={`split-method-${method}`}
+                        delayPressIn={0}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          if (method === splitMethod) return;
+                          splitTransition.trigger(() => setSplitMethod(method));
+                        }}
+                        style={{
+                          paddingHorizontal: 13,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          backgroundColor: active
+                            ? pillBg
+                            : isDark
+                              ? '#1E1E22'
+                              : '#F1F5FA',
+                          borderWidth: 1,
+                          borderColor: active ? pillBorder : 'transparent',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: active ? pillTint : textMuted,
+                          }}
+                        >
+                          {SPLIT_METHOD_LABELS[method] ?? formatSplitMethodLabel(method)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
+                {splitTransition.transitioning ? (
+                  <View testID="split-breakdown-skeleton" style={{ gap: 10, paddingVertical: 4 }}>
+                    {Array.from({ length: Math.min(Math.max(participants.length, 2), 4) }).map(
+                      (_, idx) => (
+                        <View
+                          key={idx}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                        >
+                          <SkeletonBox width={30} height={30} borderRadius={15} />
+                          <SkeletonBox width="44%" height={13} borderRadius={5} style={{ flex: 1 }} />
+                          <SkeletonBox width={68} height={15} borderRadius={6} />
+                        </View>
+                      ),
+                    )}
+                  </View>
+                ) : splitMethod === SplitMethod.ITEMIZED ? (
+                  <View style={{ gap: 10 }}>
+                    {items.map((item, idx) => (
+                      <View
+                        key={idx}
+                        style={{
+                          padding: 10,
+                          borderRadius: 14,
+                          borderWidth: 1,
+                          borderColor: cardBorder,
+                          gap: 8,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                          <TextInput
+                            value={item.name}
+                            onChangeText={(txt) =>
+                              setItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, name: txt } : x)),
+                              )
+                            }
+                            placeholder="Item name"
+                            placeholderTextColor={textMuted}
+                            style={[s.input, { flex: 1, paddingVertical: 8, borderRadius: 12 }]}
+                          />
+                          <TextInput
+                            value={item.amountText}
+                            onChangeText={(txt) =>
+                              setItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, amountText: txt } : x)),
+                              )
+                            }
+                            placeholder="0.00"
+                            placeholderTextColor={textMuted}
+                            keyboardType="decimal-pad"
+                            style={[
+                              s.input,
+                              { width: 92, paddingVertical: 8, borderRadius: 12, textAlign: 'right' },
+                            ]}
+                          />
+                          <TouchableOpacity
+                            delayPressIn={0}
+                            onPress={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                            style={{ justifyContent: 'center', paddingHorizontal: 4 }}
+                          >
+                            <AppIcon name="Trash2" size={16} color={rose} />
+                          </TouchableOpacity>
+                        </View>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                          {participants.map((p) => {
+                            const assigned = item.assignedMemberIds.includes(p.memberId);
+                            return (
+                              <TouchableOpacity
+                                key={p.memberId}
+                                delayPressIn={0}
+                                onPress={() =>
+                                  setItems((prev) =>
+                                    prev.map((x, i) => {
+                                      if (i !== idx) return x;
+                                      const nextIds = assigned
+                                        ? x.assignedMemberIds.filter((id) => id !== p.memberId)
+                                        : [...x.assignedMemberIds, p.memberId];
+                                      return { ...x, assignedMemberIds: nextIds };
+                                    }),
+                                  )
+                                }
+                                style={{
+                                  paddingHorizontal: 9,
+                                  paddingVertical: 5,
+                                  borderRadius: 999,
+                                  backgroundColor: assigned ? pillBg : isDark ? '#1E1E22' : '#F1F5FA',
+                                  borderWidth: 1,
+                                  borderColor: assigned ? pillBorder : 'transparent',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: '600',
+                                    color: assigned ? pillTint : textMuted,
+                                  }}
+                                >
+                                  {p.displayName}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ))}
+
+                    <TouchableOpacity
+                      delayPressIn={0}
+                      onPress={handleAddItem}
+                      style={[s.secondaryBtn, { paddingVertical: 10 }]}
+                    >
+                      <AppIcon name="Plus" size={15} color={textPrimary} />
+                      <Text style={s.secondaryBtnText}>Add Item</Text>
+                    </TouchableOpacity>
+
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {[
+                        { val: taxInput, set: setTaxInput, label: 'Tax' },
+                        { val: tipInput, set: setTipInput, label: 'Tip' },
+                        { val: serviceInput, set: setServiceInput, label: 'Service' },
+                        { val: discountInput, set: setDiscountInput, label: 'Discount' },
+                      ].map((f) => (
+                        <TextInput
+                          key={f.label}
+                          value={f.val}
+                          onChangeText={f.set}
+                          placeholder={f.label}
+                          placeholderTextColor={textMuted}
+                          keyboardType="decimal-pad"
+                          style={[
+                            s.input,
+                            { flex: 1, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, fontSize: 12.5 },
+                          ]}
+                        />
+                      ))}
+                    </View>
+
+                    <TouchableOpacity
+                      delayPressIn={0}
+                      onPress={() =>
+                        setExtraAllocMode((m) =>
+                          m === 'PROPORTIONAL' ? 'EQUAL' : 'PROPORTIONAL',
+                        )
+                      }
+                    >
+                      <Text style={{ fontSize: 12, color: pillTint, fontWeight: '600' }}>
+                        Extra charges allocation: {extraAllocMode} (tap to toggle)
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View>
+                    {participants.map((p, idx) => {
+                      const sp = splitResult.splits.find((x) => x.memberId === p.memberId);
+                      const owedLabel = formatPaise(sp?.owedAmountMinor ?? '0', {
+                        currencySymbol: sym,
+                      });
+                      return (
+                        <View
+                          key={p.memberId}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            paddingVertical: 9,
+                            ...(idx > 0
+                              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }
+                              : {}),
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 }}>
+                            <Avatar
+                              name={p.displayName}
+                              avatarUrl={avatarByMemberId.get(p.memberId)}
+                              size={28}
+                            />
+                            <Text
+                              style={{ fontSize: 13.5, fontWeight: '600', color: textPrimary, flex: 1 }}
+                              numberOfLines={1}
+                            >
+                              {p.displayName}
+                            </Text>
+                          </View>
+
+                          {splitMethod === SplitMethod.EXACT ? (
+                            <TextInput
+                              value={exactInputs[p.memberId] ?? ''}
+                              onChangeText={(txt) =>
+                                setExactInputs((prev) => ({ ...prev, [p.memberId]: txt }))
+                              }
+                              placeholder="0.00"
+                              placeholderTextColor={textMuted}
+                              keyboardType="decimal-pad"
+                              style={{
+                                width: 96,
+                                paddingHorizontal: 10,
+                                paddingVertical: 6,
+                                borderRadius: 11,
+                                backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                borderWidth: 1,
+                                borderColor: cardBorder,
+                                color: textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: '700',
+                                textAlign: 'right',
+                                fontVariant: ['tabular-nums'],
+                              }}
+                            />
+                          ) : splitMethod === SplitMethod.PERCENTAGE ? (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <TextInput
+                                value={percentInputs[p.memberId] ?? ''}
+                                onChangeText={(txt) =>
+                                  setPercentInputs((prev) => ({ ...prev, [p.memberId]: txt }))
+                                }
+                                placeholder="0"
+                                placeholderTextColor={textMuted}
+                                keyboardType="decimal-pad"
+                                style={{
+                                  width: 64,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 6,
+                                  borderRadius: 11,
+                                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                  borderWidth: 1,
+                                  borderColor: cardBorder,
+                                  color: textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: '700',
+                                  textAlign: 'right',
+                                  fontVariant: ['tabular-nums'],
+                                }}
+                              />
+                              <Text style={{ fontSize: 12, color: textMuted, minWidth: 64 }}>
+                                % · {owedLabel}
+                              </Text>
+                            </View>
+                          ) : splitMethod === SplitMethod.SHARES ? (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <TextInput
+                                value={shareInputs[p.memberId] ?? '1'}
+                                onChangeText={(txt) =>
+                                  setShareInputs((prev) => ({ ...prev, [p.memberId]: txt }))
+                                }
+                                placeholder="1"
+                                placeholderTextColor={textMuted}
+                                keyboardType="number-pad"
+                                style={{
+                                  width: 54,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 6,
+                                  borderRadius: 11,
+                                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                  borderWidth: 1,
+                                  borderColor: cardBorder,
+                                  color: textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: '700',
+                                  textAlign: 'right',
+                                  fontVariant: ['tabular-nums'],
+                                }}
+                              />
+                              <Text style={{ fontSize: 12, color: textMuted, minWidth: 64 }}>
+                                sh · {owedLabel}
+                              </Text>
+                            </View>
+                          ) : splitMethod === SplitMethod.ADJUSTMENT ? (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <TextInput
+                                value={adjustmentInputs[p.memberId] ?? ''}
+                                onChangeText={(txt) =>
+                                  setAdjustmentInputs((prev) => ({
+                                    ...prev,
+                                    [p.memberId]: txt,
+                                  }))
+                                }
+                                placeholder="±0"
+                                placeholderTextColor={textMuted}
+                                keyboardType="numbers-and-punctuation"
+                                style={{
+                                  width: 70,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 6,
+                                  borderRadius: 11,
+                                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                  borderWidth: 1,
+                                  borderColor: cardBorder,
+                                  color: textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: '700',
+                                  textAlign: 'right',
+                                  fontVariant: ['tabular-nums'],
+                                }}
+                              />
+                              <Text style={{ fontSize: 12, color: textMuted, minWidth: 58 }}>
+                                {owedLabel}
+                              </Text>
+                            </View>
+                          ) : (
+                            <Text
+                              style={{
+                                fontSize: 14,
+                                fontWeight: '800',
+                                color: textPrimary,
+                                fontVariant: ['tabular-nums'],
+                              }}
+                            >
+                              {owedLabel}
+                            </Text>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {/* Validation Status Strip */}
+                {!splitResult.isValid ? (
+                  <View
+                    style={{
+                      padding: 10,
+                      borderRadius: 12,
+                      backgroundColor: roseBg,
+                      gap: 3,
+                    }}
+                  >
+                    {splitResult.errors.map((err, i) => (
+                      <Text key={i} style={{ fontSize: 12, color: rose, fontWeight: '600' }}>
+                        • {err}
+                      </Text>
+                    ))}
+                    {toPaiseBigInt(splitResult.remainingMinor) !== 0n ? (
+                      <Text style={{ fontSize: 12, color: rose, fontWeight: '700' }}>
+                        Remaining: {formatPaise(splitResult.remainingMinor, { currencySymbol: sym })}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : totalBig > 0n ? (
+                  <View
+                    style={{
+                      paddingHorizontal: 11,
+                      paddingVertical: 8,
+                      borderRadius: 12,
+                      backgroundColor: greenBg,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <AppIcon name="CheckCircle2" size={14} color={green} />
+                    <Text style={{ fontSize: 12, color: green, fontWeight: '700' }}>
+                      Split balanced ({formatPaise(splitResult.allocatedMinor, { currencySymbol: sym })})
+                    </Text>
+                  </View>
                 ) : null}
               </View>
-            ) : (
-              <View
+            </>
+          )}
+        </ScrollView>
+
+        {/* Pinned Bottom Summary & Save CTA */}
+        <View
+          style={{
+            paddingHorizontal: 16,
+            paddingTop: 10,
+            paddingBottom: 14,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: hairline,
+            backgroundColor: isDark ? '#000000' : '#FAFCFF',
+            gap: 9,
+          }}
+        >
+          {impactLabel ? (
+            <View
+              testID="split-net-impact"
+              style={{
+                alignSelf: 'center',
+                paddingHorizontal: 12,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: impactLabel.bg,
+              }}
+            >
+              <Text
                 style={{
-                  padding: 10,
-                  borderRadius: 10,
-                  backgroundColor: c.positiveBg,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
+                  fontSize: 12,
+                  fontWeight: '700',
+                  color: impactLabel.color,
+                  fontVariant: ['tabular-nums'],
                 }}
               >
-                <AppIcon name="CheckCircle2" size={15} color={c.positive} />
-                <Text style={{ fontSize: 12, color: c.positive, fontWeight: '700' }}>
-                  Split balanced ({formatPaise(splitResult.allocatedMinor, { currencySymbol: sym })})
-                </Text>
-              </View>
-            )}
-          </View>
+                {impactLabel.text}
+              </Text>
+            </View>
+          ) : null}
 
           <TouchableOpacity
+            testID="split-save-btn"
+            delayPressIn={0}
+            activeOpacity={0.78}
             onPress={handleSubmit}
             disabled={!canSubmit}
-            style={[s.primaryBtn, !canSubmit && { opacity: 0.5 }]}
+            style={[s.primaryBtn, { paddingVertical: 13 }, !canSubmit && { opacity: 0.45 }]}
           >
+            {submitting ? (
+              <ActivityIndicator size="small" color={pillTint} />
+            ) : (
+              <AppIcon name="Check" size={16} color={pillTint} strokeWidth={2.5} />
+            )}
             <Text style={s.primaryBtnText}>
               {submitting
                 ? 'Saving...'
                 : editingExpense && !isDuplicate
-                ? 'Save Changes'
-                : 'Save Expense'}
+                  ? 'Save Changes'
+                  : 'Save Split'}
             </Text>
           </TouchableOpacity>
-        </ScrollView>
+        </View>
 
         <CalendarPickerModal
           visible={calendarOpen}
@@ -1537,6 +2440,6 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
           onClose={() => setCalendarOpen(false)}
         />
       </View>
-    </BottomSheetModal>
+    </AccountPageSheetModal>
   );
 };

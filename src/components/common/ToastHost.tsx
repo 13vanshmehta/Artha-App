@@ -214,6 +214,7 @@ export const ToastCard: React.FC<ToastCardProps> = ({
               accessibilityRole="button"
               accessibilityLabel={item.action.label}
               testID={`toast-action-${item.id}`}
+              delayPressIn={0}
             >
               <Text style={styles.actionButtonText}>{item.action.label}</Text>
             </TouchableOpacity>
@@ -228,6 +229,7 @@ export const ToastCard: React.FC<ToastCardProps> = ({
           accessibilityRole="button"
           accessibilityLabel={`Dismiss ${item.title || item.type} notification`}
           testID={`toast-close-${item.id}`}
+          delayPressIn={0}
         >
           <Icon name="close" size={13} color={isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B'} />
         </TouchableOpacity>

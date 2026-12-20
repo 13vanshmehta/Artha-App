@@ -39,6 +39,7 @@ export const AuthBrandHeader: React.FC<AuthBrandHeaderProps> = ({
             accessibilityRole="button"
             accessibilityLabel="Go back"
             testID={backTestID}
+            delayPressIn={0}
           >
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
