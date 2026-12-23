@@ -2,6 +2,8 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 # Getting Started
 
+[Telegram mobile verification setup](../docs/TELEGRAM_PHONE_VERIFICATION.md) covers the optional Account flow, server credentials, callback, migrations and device tests. Only the backend receives Telegram credentials. WhatsApp invitations and reminders remain user-sent.
+
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
 ## Step 1: Start Metro

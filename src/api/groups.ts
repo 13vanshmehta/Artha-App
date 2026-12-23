@@ -360,7 +360,7 @@ export const groupsApi = {
       inviteUrl: string;
     }>(`/groups/${encodeURIComponent(groupId)}/invitations`, {
       method: 'POST',
-      body: { channel: 'LINK', maxUses: 25 },
+      body: { channel: 'LINK', maxUses: 1 },
     });
     return {
       token: res.inviteToken,

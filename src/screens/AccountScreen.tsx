@@ -23,7 +23,7 @@ import { spacing, shadows } from '../theme/spacing';
 import { Icon } from '../components/common/Icon';
 import { AppIcon, AppIconName } from '../components/icons/AppIcon';
 import { AccountPageSheetModal } from '../components/common/AccountPageSheetModal';
-import { PhoneNumberInput } from '../components/common/PhoneNumberInput';
+import { MobileVerification } from '../components/groups/MobileVerification';
 import { AccountTabSkeleton, SessionsSkeleton } from '../components/common/Skeleton';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -43,11 +43,12 @@ import { UserQrCode } from '../components/common/UserQrCode';
 import { getOrStoreUserQrPayload } from '../utils/qrCode';
 import { useMySocialProfile } from '../hooks/useGroupsQueries';
 import { socialApi } from '../api/social';
-import { fetchGoogleAccountPhoneNumber } from '../services/socialAuth';
+import { useKeepFocusedInputVisible } from '../hooks/useKeepFocusedInputVisible';
 
 interface AccountScreenProps {
   onRefresh?: () => Promise<void> | void;
   onScrollingChange?: (isScrolling: boolean) => void;
+  upiFocusTrigger?: number;
 }
 
 
@@ -114,6 +115,7 @@ const FAQ_ITEMS = [
 export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
   onRefresh: onAppRefresh,
   onScrollingChange,
+  upiFocusTrigger,
 }) => {
   const {
     user,
@@ -128,6 +130,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
     confirmPasswordReset,
     supportedBiometry,
     toggleBiometrics,
+    confirmBiometricIdentity,
     configurePin,
     unlockWithPin,
   } = useAuth();
@@ -228,8 +231,38 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
     message?: string;
   }>({ status: 'idle' });
   const [profileEmailInput, setProfileEmailInput] = useState(user?.email ?? '');
-  const [profilePhoneInput, setProfilePhoneInput] = useState(user?.phoneNumber ?? '');
   const [profileUpiInput, setProfileUpiInput] = useState(user?.upiId ?? '');
+  const upiInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const profileScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useKeepFocusedInputVisible(profileScrollRef);
+  const upiFieldYRef = useRef<number>(0);
+  const shouldFocusUpiRef = useRef(false);
+
+  const openEditProfileToUpi = useCallback(() => {
+    shouldFocusUpiRef.current = true;
+    setShowEmailPasswordStep(false);
+    setShowEmailVerifyStep(false);
+    setActiveSheet('manage_profile');
+  }, []);
+
+  useEffect(() => {
+    if (upiFocusTrigger && upiFocusTrigger > 0) {
+      openEditProfileToUpi();
+    }
+  }, [upiFocusTrigger, openEditProfileToUpi]);
+
+  useEffect(() => {
+    if (activeSheet !== 'manage_profile' || !shouldFocusUpiRef.current) return;
+    const timer = setTimeout(() => {
+      shouldFocusUpiRef.current = false;
+      profileScrollRef.current?.scrollTo({
+        y: Math.max(0, upiFieldYRef.current - 24),
+        animated: true,
+      });
+      upiInputRef.current?.focus();
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [activeSheet]);
   const [savingProfile, setSavingProfile] = useState(false);
   const [nameFieldError, setNameFieldError] = useState<string | null>(null);
 
@@ -303,7 +336,6 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
   useEffect(() => {
     if (user?.displayName) setProfileNameInput(user.displayName);
     if (user?.email) setProfileEmailInput(user.email);
-    if (user?.phoneNumber) setProfilePhoneInput(user.phoneNumber);
     setProfileUpiInput(user?.upiId ?? '');
   }, [user]);
 
@@ -335,23 +367,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
         ? 'Apple'
         : 'Google';
 
-  // When opening Edit Profile for a Google OAuth user with no stored phone number,
-  // try fetching it silently from Google if already authorized.
-  useEffect(() => {
-    if (
-      activeSheet === 'manage_profile' &&
-      isSocialUser &&
-      socialProviderName === 'Google' &&
-      !user?.phoneNumber &&
-      !profilePhoneInput.trim()
-    ) {
-      fetchGoogleAccountPhoneNumber(false).then((res) => {
-        if (res.phoneNumber) {
-          setProfilePhoneInput((prev) => (prev.trim() ? prev : res.phoneNumber!));
-        }
-      });
-    }
-  }, [activeSheet, isSocialUser, socialProviderName, user?.phoneNumber]);
+
 
   // Smooth scroll tracker
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -519,7 +535,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
     try {
       await updateProfile({
         displayName: profileNameInput.trim(),
-        phoneNumber: profilePhoneInput.trim(),
+
         ...(upi !== (user?.upiId ?? '') ? { upiId: upi } : {}),
       });
       if (usernameChanged) {
@@ -673,10 +689,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
     setBiometricBusy(true);
     try {
-      // When disabling, verify biometric identity first before proceeding
+      // When disabling, verify biometric identity first (guarded by AuthContext
+      // AppState grace ref). If enrollment changed, allow disabling so the user
+      // isn't trapped with biometrics stuck on.
       if (!val && user) {
-        const verifyRes = await secureStorage.authenticateWithBiometrics(user.id);
-        if (!verifyRes.success) {
+        const verifyRes = await confirmBiometricIdentity();
+        if (!verifyRes.success && !verifyRes.enrollmentChanged) {
           setBiometricBusy(false);
           if (!verifyRes.cancelled) {
             toast.error(
@@ -697,10 +715,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
     } catch (err: any) {
       // Revert the switch — the native enrollment/verification did not succeed
       setBiometricLoginEnabled(!val);
-      toast.error(
-        err?.message ?? 'Could not update biometric login.',
-        'Device Security',
-      );
+      if (err?.code !== 'BIOMETRIC_CANCELLED') {
+        toast.error(
+          err?.message ?? 'Could not update biometric login.',
+          'Device Security',
+        );
+      }
     } finally {
       setBiometricBusy(false);
     }
@@ -1107,12 +1127,8 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
           />
         }
       >
-        {refreshing ? (
-          <AccountTabSkeleton embedded />
-        ) : (
-        <>
         {/* ======================================================== */}
-        {/* 1. TOP HEADER                                            */}
+        {/* 1. TOP HEADER (always fixed, never skeletonized)         */}
         {/* ======================================================== */}
         <View style={styles.header}>
           <View>
@@ -1138,6 +1154,11 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
             </Text>
           </TouchableOpacity>
         </View>
+
+        {refreshing ? (
+          <AccountTabSkeleton embedded />
+        ) : (
+        <>
 
         {/* 2. OWNER EDITORIAL PROFILE CARD (Exact Card 3 Match) */}
         <View
@@ -1360,6 +1381,50 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
             </View>
           </View>
         </View>
+
+        {/* Missing UPI ID Warning Banner */}
+        {user && !user.upiId?.trim() ? (
+          <View style={{ paddingHorizontal: 16, marginBottom: 14 }}>
+            <TouchableOpacity
+              delayPressIn={0}
+              activeOpacity={0.8}
+              onPress={openEditProfileToUpi}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 14,
+                paddingVertical: 11,
+                borderRadius: 16,
+                backgroundColor: isDark ? 'rgba(245, 158, 11, 0.12)' : '#FFFBEB',
+                borderWidth: 1,
+                borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#FDE68A',
+              }}
+            >
+              <AppIcon
+                name="AlertTriangle"
+                size={17}
+                color={isDark ? '#FBBF24' : '#B45309'}
+              />
+              <Text
+                style={{
+                  flex: 1,
+                  fontSize: 13,
+                  fontWeight: '700',
+                  color: isDark ? '#FDE68A' : '#92400E',
+                }}
+                numberOfLines={1}
+              >
+                Add your UPI ID in Edit Profile
+              </Text>
+              <AppIcon
+                name="ChevronRight"
+                size={15}
+                color={isDark ? '#FBBF24' : '#B45309'}
+              />
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {/* 2. ACCOUNT SECTION (Account Settings & Account Security) */}
         <View style={styles.sectionWrap}>
@@ -1739,9 +1804,11 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
         subtitle="Manage your personal credentials"
       >
         <ScrollView
+          ref={profileScrollRef}
           style={styles.sheetBodyScroll}
           contentContainerStyle={styles.sheetBodyContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
           {showEmailPasswordStep ? (
             /* Password confirmation before requesting an email-change OTP */
@@ -1837,7 +1904,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 <Text style={styles.inputLabel}>Full Name</Text>
                 {isSocialUser ? (
                   <View style={styles.readOnlyInput}>
-                    <Text style={styles.readOnlyText}>{user?.displayName || 'User'}</Text>
+                    <Text style={styles.readOnlyText} numberOfLines={1} ellipsizeMode="tail">{user?.displayName || 'User'}</Text>
                     <View style={styles.socialLinkedBadge}>
                       <AppIcon name="Lock" size={12} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
                       <Text style={styles.socialLinkedBadgeText}>Linked via {socialProviderName}</Text>
@@ -1901,7 +1968,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 <Text style={styles.inputLabel}>Email Address</Text>
                 {isSocialUser ? (
                   <View style={styles.readOnlyInput}>
-                    <Text style={styles.readOnlyText}>{user?.email || 'email@example.com'}</Text>
+                    <Text style={styles.readOnlyText} numberOfLines={1} ellipsizeMode="tail">{user?.email || 'email@example.com'}</Text>
                     <View style={styles.socialLinkedBadge}>
                       <AppIcon name="Lock" size={12} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
                       <Text style={styles.socialLinkedBadgeText}>Linked via {socialProviderName}</Text>
@@ -1921,24 +1988,16 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 )}
               </View>
 
-              {/* Phone Number Field */}
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Mobile Number</Text>
-                <PhoneNumberInput
-                  value={profilePhoneInput}
-                  onChangeText={setProfilePhoneInput}
-                  placeholder="98765 43210"
-                  testID="manage-profile-phone-input"
-                />
-                <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 4 }}>
-                  Social connections use your verified email. Your mobile number also helps auto-link group invites.
-                </Text>
-              </View>
-
               {/* UPI ID: shared only with people who owe you money */}
-              <View style={styles.inputGroup}>
+              <View
+                style={styles.inputGroup}
+                onLayout={(e) => {
+                  upiFieldYRef.current = e.nativeEvent.layout.y;
+                }}
+              >
                 <Text style={styles.inputLabel}>UPI ID</Text>
                 <TextInput
+                  ref={upiInputRef}
                   style={styles.textInput}
                   value={profileUpiInput}
                   onChangeText={setProfileUpiInput}
@@ -1953,6 +2012,9 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   Friends who owe you see it on the pay screen, so they can pay you with one tap.
                 </Text>
               </View>
+
+              {/* Mobile Number & Verification */}
+              <MobileVerification key={user?.id} />
 
               {/* Save Button */}
               <TouchableOpacity
@@ -3888,15 +3950,20 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     marginBottom: 6,
   },
   textInput: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+    borderRadius: 999,
+    height: 48,
+    paddingHorizontal: 18,
     fontSize: 14,
     color: isDark ? '#FFFFFF' : themeColors.textPrimary,
     fontWeight: '600',
+    shadowColor: isDark ? '#000000' : '#031D44',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: isDark ? 0 : 0.05,
+    shadowRadius: 8,
+    elevation: isDark ? 0 : 2,
   },
   inputError: {
     borderColor: '#EF4444',
@@ -3911,14 +3978,22 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: isDark ? '#000000' : '#F8FAFC',
+    gap: 8,
+    backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+    borderRadius: 999,
+    height: 48,
+    paddingHorizontal: 18,
+    shadowColor: isDark ? '#000000' : '#031D44',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: isDark ? 0 : 0.05,
+    shadowRadius: 8,
+    elevation: isDark ? 0 : 2,
   },
   readOnlyText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 14,
     fontWeight: '600',
     color: isDark ? '#FFFFFF' : '#64748B',
@@ -3926,6 +4001,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   socialLinkedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 4,
     backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E0F2FE',
     borderWidth: isDark ? 1 : 0,

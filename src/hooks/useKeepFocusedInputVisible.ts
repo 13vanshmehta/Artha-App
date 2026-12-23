@@ -22,7 +22,8 @@ export function useKeepFocusedInputVisible(
   gap = 24,
 ): void {
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer1: ReturnType<typeof setTimeout> | undefined;
+    let timer2: ReturnType<typeof setTimeout> | undefined;
 
     const ensureVisible = () => {
       const input = TextInput.State.currentlyFocusedInput();
@@ -31,6 +32,7 @@ export function useKeepFocusedInputVisible(
       if (!input || !scroll || !content) return;
 
       scroll.measureInWindow((_sx, viewTop, _sw, viewHeight) => {
+        if (viewHeight <= 0) return;
         input.measureInWindow((_ix, fieldTop, _iw, fieldHeight) => {
           const fieldBottom = fieldTop + fieldHeight;
           const fitsBelow = fieldBottom <= viewTop + viewHeight - gap;
@@ -52,14 +54,22 @@ export function useKeepFocusedInputVisible(
       });
     };
 
-    const sub = Keyboard.addListener('keyboardDidShow', () => {
-      // Let KeyboardAvoidingView apply its padding before measuring.
-      clearTimeout(timer);
-      timer = setTimeout(ensureVisible, 120);
-    });
+    const scheduleCheck = () => {
+      // Let KeyboardAvoidingView apply its padding before measuring, then
+      // re-check once after slower Android keyboard animations settle.
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      timer1 = setTimeout(ensureVisible, 100);
+      timer2 = setTimeout(ensureVisible, 280);
+    };
+
+    const subDid = Keyboard.addListener('keyboardDidShow', scheduleCheck);
+    const subWill = Keyboard.addListener('keyboardWillShow', scheduleCheck);
     return () => {
-      clearTimeout(timer);
-      sub.remove();
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      subDid.remove();
+      subWill.remove();
     };
   }, [scrollRef, gap]);
 }

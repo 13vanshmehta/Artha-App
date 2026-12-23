@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
+import {useRequests} from './RequestSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
@@ -43,6 +44,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
   onEdit,
   onDuplicate,
 }) => {
+  const requests=useRequests();
   const { colors: c, isDark } = useTheme();
   const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
@@ -125,21 +127,9 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
     }
   };
 
-  const handleSendReminder = async (targetUserId: string, name: string, amountMinor: string) => {
+  const handleSendReminder = async (targetUserId: string) => {
     if (!expense) return;
-    try {
-      await sharedExpensesApi.sendPaymentReminder({
-        targetUserId,
-        groupId: expense.groupId ?? undefined,
-        currency: expense.currency,
-        amountMinor,
-        message: `Friendly reminder for "${expense.title}"`,
-      });
-      toast.success(`Reminder sent to ${name}.`, 'Reminder Sent');
-    } catch (err: any) {
-      const { title, message } = describeApiError(err, 'send payment reminder');
-      toast.error(message, title);
-    }
+    requests.open({debtorId:targetUserId,expenseId:expense.id,currency:expense.currency});
   };
 
   const sym = getCurrencySymbol(expense?.currency);
@@ -260,11 +250,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                         {canRemind ? (
                           <TouchableOpacity
                             onPress={() =>
-                              handleSendReminder(
-                                sp.userId!,
-                                sp.displayName || 'Member',
-                                sp.owedAmountMinor,
-                              )
+                              handleSendReminder(sp.userId!)
                             }
                             style={{
                               paddingHorizontal: 8,
@@ -371,6 +357,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
           ) : null}
         </ScrollView>
       </View>
+      {requests.sheet}
     </BottomSheetModal>
   );
 };

@@ -101,14 +101,14 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
                 { backgroundColor: isDark ? 'rgba(245, 138, 7, 0.18)' : '#EDF3FA' },
               ]}
             >
-              <AppIcon name="Flag" size={18} color={accentColor} />
+              <AppIcon name="Shield" size={18} color={accentColor} />
             </View>
             <View>
               <Text style={[styles.title, { color: primaryText }]}>
-                Monthly Spend Goal
+                Monthly Spend Limit
               </Text>
               <Text style={[styles.subtitle, { color: mutedText }]}>
-                Set your max spending cap for {monthLabel}
+                Stay under this spending cap in {monthLabel}
               </Text>
             </View>
           </View>
@@ -117,7 +117,7 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
             delayPressIn={0}
             activeOpacity={0.7}
             style={[styles.closeBtn, { backgroundColor: surfaceBg }]}
-            accessibilityLabel="Close goal modal"
+            accessibilityLabel="Close spend limit modal"
           >
             <AppIcon name="X" size={17} color={mutedText} />
           </TouchableOpacity>
@@ -197,7 +197,7 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
           >
             <View style={styles.previewHeader}>
               <Text style={[styles.previewLabel, { color: mutedText }]}>
-                {monthLabel} progress · ₹{formatINR(currentMonthSpent)} spent
+                {monthLabel} limit used · ₹{formatINR(currentMonthSpent)} spent
               </Text>
               <Text
                 style={[
@@ -238,7 +238,7 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
             </View>
             <View style={styles.previewStats}>
               <Text style={[styles.previewStatText, { color: mutedText }]}>
-                Daily target:{' '}
+                Daily allowance:{' '}
                 <Text style={{ color: primaryText, fontWeight: '700' }}>
                   ₹{formatINR(dailyBudget)}/d
                 </Text>
@@ -246,14 +246,14 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
               <Text style={[styles.previewStatText, { color: mutedText }]}>
                 {remaining >= 0 ? (
                   <>
-                    Left/day:{' '}
+                    Safe/day left:{' '}
                     <Text style={{ color: '#10B981', fontWeight: '700' }}>
                       ₹{formatINR(safePerDayLeft)}
                     </Text>
                   </>
                 ) : (
                   <>
-                    Over by:{' '}
+                    Over limit by:{' '}
                     <Text style={{ color: '#F43F5E', fontWeight: '700' }}>
                       ₹{formatINR(Math.abs(remaining))}
                     </Text>
@@ -282,8 +282,8 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
             {submitting === 'save'
               ? 'Saving...'
               : currentGoal
-              ? 'Update Spend Goal'
-              : 'Set Spend Goal'}
+              ? 'Update Spend Limit'
+              : 'Set Spend Limit'}
           </Text>
         </TouchableOpacity>
 
@@ -296,7 +296,7 @@ export const SpendGoalModal: React.FC<SpendGoalModalProps> = ({
             style={styles.clearBtn}
           >
             <Text style={styles.clearBtnText}>
-              {submitting === 'clear' ? 'Removing...' : 'Remove goal'}
+              {submitting === 'clear' ? 'Removing...' : 'Remove limit'}
             </Text>
           </TouchableOpacity>
         )}

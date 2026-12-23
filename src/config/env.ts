@@ -16,4 +16,5 @@ export const APP_CONFIG = {
   GOOGLE_ANDROID_CLIENT_ID: process.env.ARTHA_GOOGLE_ANDROID_CLIENT_ID || '',
   IOS_REVERSED_CLIENT_ID: process.env.ARTHA_IOS_REVERSED_CLIENT_ID || '',
   APPLE_SERVICE_ID: process.env.ARTHA_APPLE_SERVICE_ID || 'com.artha.app',
+  CLIENT_GATE_KEY: process.env.ARTHA_CLIENT_GATE_KEY || '',
 };

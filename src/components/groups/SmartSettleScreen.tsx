@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
+import {useRequests} from './RequestSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
@@ -100,6 +101,25 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
   onClose,
   onOpenSettleUp,
 }) => {
+  const requests = useRequests();
+  const [saved, setSaved] = useState<Awaited<ReturnType<typeof smartSettleApi.activePlans>>['plans']>();
+  const loadSaved = async (id?: string) => {
+    setBusy(true);
+    try {
+      if (id) {
+        setPlan(await smartSettleApi.getPlan(id));
+        setSaved(undefined);
+        setSelectedNode(null);
+        setShowDetails(false);
+      } else {
+        setSaved((await smartSettleApi.activePlans()).plans);
+      }
+    } catch (err) {
+      toast.error(describeApiError(err, 'load saved plans').message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const { colors: c, isDark } = useTheme();
   const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
@@ -483,7 +503,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                   }}
                 >
                   <Text style={{ fontSize: 13, fontWeight: '700', color: c.negative }}>
-                    Balances changed. Refresh to see the latest plan.
+                    Plan Outdated · Balances changed. Refresh to see the latest plan.
                   </Text>
                   <TouchableOpacity
                     onPress={() => {
@@ -704,6 +724,52 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                 );
               })()}
 
+              <Text style={s.sectionTitle}>Optimization Overview</Text>
+              <Text style={{color: c.textMuted}}>{plan.scopeLabel} · {PLAN_STATUS_LABELS[plan.status]}</Text>
+              {plan.circularCycles.length > 0 && (
+                <TouchableOpacity onPress={() => setCircularModalOpen(true)}>
+                  <Text style={s.secondaryBtnText}>Circular Debt · {plan.circularCycles.length}</Text>
+                </TouchableOpacity>
+              )}
+              <OptimalityCard plan={plan} />
+              <MyPartCard plan={plan} currentUserId={user?.id} />
+              {plan.status === 'PREVIEW' && (
+                <>
+                  <StrategySelector value={strategy} onChange={setStrategy} disabled={loading || busy}
+                    minTransfers={plan.metrics.lowerBoundTransferCount}
+                    directOnly={plan.metrics.directOnlyTransferCount} />
+                  {!plan.isStale && (
+                    <TouchableOpacity disabled={busy} style={s.primaryBtn} onPress={handleCreatePlan}>
+                      <Text style={s.primaryBtnText}>Save & Start Smart Settle Plan</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
+              <TouchableOpacity disabled={busy} style={s.secondaryBtn} onPress={() => saved ? setSaved(undefined) : loadSaved()}>
+                <Text style={s.secondaryBtnText}>{saved ? 'Hide' : 'View'} my active plans</Text>
+              </TouchableOpacity>
+              {saved?.length === 0 && <Text style={{color: c.textMuted}}>No active plans</Text>}
+              {saved?.map(item => (
+                <TouchableOpacity key={item.id} disabled={busy} style={s.card} onPress={() => loadSaved(item.id)}>
+                  <Text style={s.sectionTitle}>{item.scopeLabel} · {item.currency}</Text>
+                  <Text style={{color: c.textMuted}}>{PLAN_STATUS_LABELS[item.status]} · {new Date(item.updatedAt).toLocaleString()}</Text>
+                </TouchableOpacity>
+              ))}
+              {!plan.isStale && plan.status === 'PENDING_AUTHORIZATION' &&
+                plan.approvals.some(a => a.userId === user?.id && a.status === 'PENDING') && (
+                <>
+                  <TouchableOpacity disabled={busy} style={s.primaryBtn} onPress={() => handleAuthorize(true)}>
+                    <Text style={s.primaryBtnText}>Authorize plan</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity disabled={busy} style={s.secondaryBtn} onPress={() => handleAuthorize(false)}>
+                    <Text style={s.secondaryBtnText}>Decline plan</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+              <NettingCard entries={plan.nettingEntries ?? []} currency={plan.currency}
+                appliedAt={plan.nettingAppliedAt} busy={busy} onApply={handleApplyNetting}
+                canApply={!plan.isStale && ['READY','IN_PROGRESS','PARTIALLY_COMPLETED'].includes(plan.status)} />
+
               {/* Clean Prioritized Repayment Plan */}
               {(() => {
                 const myEdges = plan.optimizedEdges.filter(
@@ -739,10 +805,12 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                           </Text>
                         </View>
                         <Text style={{ fontSize: 15, fontWeight: '800', color: c.accent }}>
-                          {formatPaise(edge.amountMinor, { currencySymbol: sym })}
+                          {formatPaise(edge.remainingAmountMinor, { currencySymbol: sym })}
                         </Text>
                       </View>
 
+                      <RelationshipChip relationship={edge.relationship} />
+                      <BookingsBreakdown edge={edge} compact />
                       {(edge.pendingConfirmations ?? []).map((pc) =>
                         edge.toUserId === user?.id ? (
                           <View key={pc.settlementId} style={{ gap: 6 }}>
@@ -772,6 +840,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                         ) : null,
                       )}
 
+                      {canRecord&&edge.toUserId===user?.id&&edge.fromUserId&&plan.id&&!plan.isStale&&['READY','IN_PROGRESS','PARTIALLY_COMPLETED'].includes(plan.status)&&<TouchableOpacity style={[s.secondaryBtn, { borderRadius: 999, borderWidth: 1, borderColor: c.border, paddingHorizontal: 14, paddingVertical: 9 }]} onPress={()=>requests.open({debtorId:edge.fromUserId!,planId:plan.id!,edgeId:edge.id,currency:plan.currency})}><Text style={s.secondaryBtnText}>Request remaining</Text></TouchableOpacity>}
                       {canRecord ? (
                         <TouchableOpacity
                           onPress={() => handleRecordEdgePayment(edge)}
@@ -870,13 +939,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                     onSelectEdge={(edge) => setExplainingEdge(edge)}
                   />
 
-                  <StrategySelector
-                    value={strategy}
-                    onChange={setStrategy}
-                    disabled={loading}
-                    minTransfers={plan.metrics.lowerBoundTransferCount}
-                    directOnly={plan.metrics.directOnlyTransferCount}
-                  />
+
 
                   <View style={[s.card, { gap: 8, padding: 14 }]}>
                     <Text style={s.sectionTitle}>Financial Verification</Text>
@@ -933,6 +996,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
           onClose={() => setAuditData(null)}
         />
       </View>
+      {requests.sheet}
     </BottomSheetModal>
   );
 };

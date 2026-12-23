@@ -23,7 +23,17 @@ const KEYPAD_ROWS: string[][] = [
   ['BIO', '0', 'DEL'],
 ];
 
-export const AppLockScreen: React.FC = () => {
+export interface AppLockScreenProps {
+  /**
+   * When false (e.g. while SplashScreen is still animating on top), renders
+   * cleanly without launching the native biometric prompt prematurely.
+   */
+  autoPromptBiometrics?: boolean;
+}
+
+export const AppLockScreen: React.FC<AppLockScreenProps> = ({
+  autoPromptBiometrics = true,
+}) => {
   const { unlockWithPin, unlockWithBiometrics, logout, user } = useAuth();
   const { isDark } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -40,6 +50,15 @@ export const AppLockScreen: React.FC = () => {
     Boolean((globalThis as Record<string, unknown>).jest);
 
   const hasAutoPromptedBioRef = useRef(false);
+  const isAuthInFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Smooth micro-animations: scale pulse for each dot & shake on error
   const dotScaleAnims = useRef([
@@ -76,34 +95,47 @@ export const AppLockScreen: React.FC = () => {
 
   // Biometric unlock handler
   const handleBiometricAuth = useCallback(async () => {
-    if (isBusy) return;
+    if (isAuthInFlightRef.current) return;
+    isAuthInFlightRef.current = true;
     setIsBusy(true);
     setErrorMsg(null);
     try {
       const res = await unlockWithBiometrics();
-      if (!res.success && res.errorMessage) {
+      if (!isMountedRef.current) return;
+      if (!res.success && !res.cancelled && res.errorMessage) {
         setErrorMsg(res.errorMessage);
         triggerShake();
       }
     } catch {
+      if (!isMountedRef.current) return;
       setErrorMsg('Biometric authentication failed.');
       triggerShake();
     } finally {
-      setIsBusy(false);
+      isAuthInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setIsBusy(false);
+      }
     }
-  }, [isBusy, unlockWithBiometrics, triggerShake]);
+  }, [unlockWithBiometrics, triggerShake]);
 
-  // Biometric is priority: automatically prompt once on mount if enabled
+  // Biometric is priority: automatically prompt once after splash clears
   useEffect(() => {
-    if (isJest) return;
-    if (biometricEnabled && !hasAutoPromptedBioRef.current) {
-      hasAutoPromptedBioRef.current = true;
-      handleBiometricAuth();
+    if (isJest || !autoPromptBiometrics || !biometricEnabled || hasAutoPromptedBioRef.current) {
+      return;
     }
-  }, [biometricEnabled, handleBiometricAuth, isJest]);
+    hasAutoPromptedBioRef.current = true;
+    const rafId = requestAnimationFrame(() => {
+      if (isMountedRef.current) {
+        handleBiometricAuth();
+      }
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [autoPromptBiometrics, biometricEnabled, handleBiometricAuth, isJest]);
 
   const handleDigitPress = (key: string) => {
-    if (isBusy || key === '') return;
+    if (isBusy || isAuthInFlightRef.current || key === '') return;
     setErrorMsg(null);
 
     if (key === 'DEL') {
@@ -132,23 +164,29 @@ export const AppLockScreen: React.FC = () => {
   };
 
   const verifyPin = async (candidatePin: string) => {
-    if (candidatePin.length !== PIN_LENGTH || isBusy) return;
+    if (candidatePin.length !== PIN_LENGTH || isBusy || isAuthInFlightRef.current) return;
 
+    isAuthInFlightRef.current = true;
     setIsBusy(true);
     setErrorMsg(null);
     try {
       const res = await unlockWithPin(candidatePin);
+      if (!isMountedRef.current) return;
       if (!res.success) {
         setPin('');
         setErrorMsg(res.errorMessage || 'Incorrect PIN. Try again.');
         triggerShake();
       }
     } catch {
+      if (!isMountedRef.current) return;
       setPin('');
       setErrorMsg('Incorrect PIN. Try again.');
       triggerShake();
     } finally {
-      setIsBusy(false);
+      isAuthInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setIsBusy(false);
+      }
     }
   };
 
@@ -227,8 +265,13 @@ export const AppLockScreen: React.FC = () => {
                     return (
                       <TouchableOpacity
                         key="BIO"
-                        style={[styles.keypadCircle, styles.keypadBioCircle]}
+                        style={[
+                          styles.keypadCircle,
+                          styles.keypadBioCircle,
+                          isBusy && styles.verifyButtonDisabled,
+                        ]}
                         onPress={handleBiometricAuth}
+                        disabled={isBusy}
                         activeOpacity={0.5}
                         testID="applock-biometric-keypad-btn"
                         accessibilityLabel="Unlock with Biometrics"

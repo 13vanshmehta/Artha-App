@@ -38,6 +38,10 @@ export const smartSettleApi = {
     return res.plan;
   },
 
+  activePlans: () => apiClient.request<{
+    plans: Pick<SmartSettlePlanView, 'id' | 'scopeLabel' | 'currency' | 'status' | 'updatedAt'>[];
+  }>('/smart-settle/plans'),
+
   getPlan: async (planId: string): Promise<SmartSettlePlanView> => {
     const res = await apiClient.request<{ plan: SmartSettlePlanView }>(
       `/smart-settle/plans/${encodeURIComponent(planId)}`,

@@ -396,7 +396,9 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
       style={[
         styles.sheetCard,
         {
-          height: sheetHeight,
+          flex: 1,
+          flexShrink: 1,
+          maxHeight: sheetHeight,
           paddingBottom: Math.max(insets.bottom, 8),
           transform: [{ translateY: isJest ? 0 : sheetTranslateY }],
         },

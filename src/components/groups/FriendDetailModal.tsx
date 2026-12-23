@@ -10,6 +10,7 @@ import {
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
+import {useRequests} from './RequestSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -68,6 +69,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   onOpenSettlement,
   onOpenProfile,
 }) => {
+  const requests=useRequests();
   const { colors: c, isDark } = useTheme();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const { data: friend, isLoading, isError, error, refetch } = useFriendDetail(
@@ -337,17 +339,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
       toast.info('This friend does not currently owe you.', 'No Balance Owed');
       return;
     }
-    try {
-      await sharedExpensesApi.sendPaymentReminder({
-        targetUserId: friend.user.id,
-        currency: owed.currency,
-        amountMinor: owed.netMinor.replace('-', ''),
-      });
-      toast.success(`Payment reminder sent to ${friend.user.displayName}.`, 'Reminder Sent');
-    } catch (err: any) {
-      const { title, message } = describeApiError(err, 'send payment reminder');
-      toast.error(message, title);
-    }
+    requests.open({debtorId:friend.user.id,currency:owed.currency});
   };
 
   if (sheetTransitioning) {
@@ -1113,6 +1105,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           ) : null}
         </ScrollView>
       </View>
+      {requests.sheet}
     </BottomSheetModal>
   );
 };

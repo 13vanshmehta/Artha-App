@@ -27,6 +27,7 @@ import {
 } from './src/components/common/Skeleton';
 import { OverviewSkeleton } from './src/components/common/OverviewSkeleton';
 import { TabTransitionView } from './src/components/common/TabTransitionView';
+import { MobileVerificationGate } from './src/components/groups/MobileVerificationGate';
 import { ToastHost } from './src/components/common/ToastHost';
 import { AlertHost } from './src/components/common/AlertHost';
 import { alert } from './src/context/AlertContext';
@@ -306,6 +307,7 @@ function AppContent() {
   // PE Tracker jumps to this day when `key` changes.
   const [trackerFocus, setTrackerFocus] = useState<{ date: Date; key: number } | null>(null);
   const [groupsDeepLink, setGroupsDeepLink] = useState<GroupsDeepLinkRequest | null>(null);
+  const [upiFocusTrigger, setUpiFocusTrigger] = useState(0);
   const [pendingLink, setPendingLink] = useState<ArthaLink | null>(null);
   const appReady = !showSplash && status === 'authenticated';
 
@@ -362,10 +364,21 @@ function AppContent() {
         handleOpenAdd(TransactionType.EXPENSE);
         return;
       }
+      if (link.kind === 'groups') {
+        setModalVisible(false);
+        handleSelectTab('Groups');
+        return;
+      }
+      if (link.kind === 'friendRequests' || link.kind === 'invitations') {
+        setModalVisible(false);
+        setGroupsDeepLink({ key: Date.now(), kind: link.kind, id: '' });
+        handleSelectTab('Groups');
+        return;
+      }
       if (
         link.kind === 'group' ||
         link.kind === 'userProfile' ||
-        link.kind === 'groupInvite' ||
+        (link.kind === 'groupInvite'||link.kind==='secureLink') ||
         link.kind === 'sharedExpense'
       ) {
         const id =
@@ -373,7 +386,7 @@ function AppContent() {
             ? link.groupId
             : link.kind === 'userProfile'
             ? link.username
-            : link.kind === 'groupInvite'
+            : (link.kind === 'groupInvite'||link.kind==='secureLink')
             ? link.token
             : link.expenseId;
         setModalVisible(false);
@@ -419,6 +432,7 @@ function AppContent() {
         return true;
       }
       const groupId = typeof payload?.groupId === 'string' ? payload.groupId : '';
+      const deepLink = typeof payload?.deepLink === 'string' ? payload.deepLink : '';
       if (
         groupId &&
         (notifType === 'GROUP_MEMBER_ADDED' ||
@@ -428,6 +442,23 @@ function AppContent() {
           notifType === 'EXPENSE_DELETED')
       ) {
         setGroupsDeepLink({ key: Date.now(), kind: 'group', id: groupId });
+        handleSelectTab('Groups');
+        return true;
+      }
+      // Direct (non-group) payment reminders, confirmations, and settlements open Groups.
+      if (
+        notifType === 'PAYMENT_REMINDER' ||
+        notifType === 'SETTLEMENT_CREATED' ||
+        notifType === 'SETTLEMENT_REVERSED' ||
+        notifType === 'GROUP_MEMBER_ADDED' ||
+        notifType === 'EXPENSE_DELETED' ||
+        deepLink.startsWith('/groups') ||
+        deepLink === '/balances'
+      ) {
+        if (notifType === 'PAYMENT_REMINDER' || deepLink.startsWith('/groups/confirmations')) {
+          queryClient.invalidateQueries(['paymentConfirmations']);
+          queryClient.invalidateQueries(['peopleBalances']);
+        }
         handleSelectTab('Groups');
         return true;
       }
@@ -635,7 +666,7 @@ function AppContent() {
   } else if (status === 'locked') {
     activeScreen = (
       <View style={[styles.rootContainer, isDark && { backgroundColor: '#000000' }]}>
-        <AppLockScreen />
+        <AppLockScreen autoPromptBiometrics={!showSplash} />
         <ToastHost />
         <AlertHost />
       </View>
@@ -776,6 +807,10 @@ function AppContent() {
                   onRefresh={handleGroupsRefresh}
                   onScrollingChange={setIsScrolling}
                   onHorizontalScrollLock={handleHorizontalScrollLock}
+                  onOpenAccount={() => {
+                    handleSelectTab('Account');
+                    setUpiFocusTrigger((n) => n + 1);
+                  }}
                   deepLinkRequest={groupsDeepLink}
                 />
               </TabTransitionView>
@@ -796,6 +831,7 @@ function AppContent() {
                 <AccountScreen
                   onRefresh={handleAccountRefresh}
                   onScrollingChange={setIsScrolling}
+                  upiFocusTrigger={upiFocusTrigger}
                 />
               </TabTransitionView>
             ) : (
@@ -834,6 +870,9 @@ function AppContent() {
 
         {/* Global In-App Confirmation Alert Host */}
         <AlertHost />
+
+        {/* Mandatory Mobile Verification Gate for new and existing unverified accounts */}
+        <MobileVerificationGate />
       </View>
     );
   }

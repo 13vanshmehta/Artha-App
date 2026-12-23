@@ -7,7 +7,7 @@ import { queryClient } from '../../state/queryClient';
 // Shared native-driver pulse value across ALL skeleton boxes so mounting a
 // skeleton screen creates ONE lightweight animation instead of 35+ SVG gradients
 // and 35+ parallel Animated.loops (which previously stalled the JS/UI threads).
-const sharedPulse = new Animated.Value(0.48);
+const sharedPulse = new Animated.Value(0.42);
 let pulseRefCount = 0;
 let pulseAnimation: Animated.CompositeAnimation | null = null;
 
@@ -22,19 +22,19 @@ function retainSkeletonPulse(): () => void {
   if (isTestEnv()) return () => {};
   pulseRefCount += 1;
   if (pulseRefCount === 1) {
-    sharedPulse.setValue(0.48);
+    sharedPulse.setValue(0.42);
     pulseAnimation = Animated.loop(
       Animated.sequence([
         Animated.timing(sharedPulse, {
-          toValue: 1,
-          duration: 720,
-          easing: Easing.inOut(Easing.ease),
+          toValue: 0.96,
+          duration: 760,
+          easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
         Animated.timing(sharedPulse, {
-          toValue: 0.48,
-          duration: 720,
-          easing: Easing.inOut(Easing.ease),
+          toValue: 0.42,
+          duration: 760,
+          easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
       ]),
@@ -59,7 +59,7 @@ interface SkeletonBoxProps {
   testID?: string;
 }
 
-export const SkeletonBox: React.FC<SkeletonBoxProps> = ({
+export const SkeletonBox: React.FC<SkeletonBoxProps> = React.memo(({
   width = '100%',
   height,
   borderRadius = 12,
@@ -100,7 +100,7 @@ export const SkeletonBox: React.FC<SkeletonBoxProps> = ({
       ]}
     />
   );
-};
+});
 
 export const TrackerSkeleton: React.FC<{ count?: number }> = ({
   count = 5,
@@ -829,29 +829,31 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
         gap: 16,
       }}
     >
-      {/* 1. Header + Soft Outlined New Group Pill */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <View style={{ gap: 5 }}>
-          <SkeletonBox width={98} height={10} borderRadius={5} />
-          <SkeletonBox width={114} height={28} borderRadius={8} />
+      {/* 1. Header + Soft Outlined New Group Pill (hidden when real header is fixed above) */}
+      {!embedded ? (
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ gap: 5 }}>
+            <SkeletonBox width={98} height={10} borderRadius={5} />
+            <SkeletonBox width={114} height={28} borderRadius={8} />
+          </View>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+              paddingHorizontal: 14,
+              height: 36,
+              borderRadius: 999,
+              backgroundColor: isDark ? '#000000' : '#EDF3FA',
+              borderWidth: 1,
+              borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+            }}
+          >
+            <SkeletonBox width={14} height={14} borderRadius={7} />
+            <SkeletonBox width={70} height={12} borderRadius={5} />
+          </View>
         </View>
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 5,
-            paddingHorizontal: 14,
-            height: 36,
-            borderRadius: 999,
-            backgroundColor: isDark ? '#000000' : '#EDF3FA',
-            borderWidth: 1,
-            borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-          }}
-        >
-          <SkeletonBox width={14} height={14} borderRadius={7} />
-          <SkeletonBox width={70} height={12} borderRadius={5} />
-        </View>
-      </View>
+      ) : null}
 
       {/* 2. Overall Balance Hero Card */}
       <View
@@ -1136,14 +1138,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
             <SkeletonBox width={164} height={38} borderRadius={999} style={{ marginTop: 4 }} />
           </View>
         ) : (
-          <View
-            style={{
-              backgroundColor: cardBg,
-              borderRadius: 23,
-              paddingHorizontal: 17,
-              ...cardBorder,
-            }}
-          >
+          <View style={{ gap: 10 }}>
             {Array.from({ length: displayGroupCount }).map((_, i) => (
               <View
                 key={i}
@@ -1152,10 +1147,11 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 11,
-                  paddingVertical: 14,
-                  ...(i > 0
-                    ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }
-                    : {}),
+                  backgroundColor: cardBg,
+                  borderRadius: 18,
+                  paddingHorizontal: 14,
+                  paddingVertical: 13,
+                  ...cardBorder,
                 }}
               >
                 <SkeletonBox width={42} height={42} borderRadius={13} />
@@ -1165,27 +1161,20 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
                     height={15}
                     borderRadius={6}
                   />
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    <View style={{ flexDirection: 'row' }}>
-                      {[0, 1, 2].map((avatarIdx) => (
-                        <View
-                          key={avatarIdx}
-                          style={{
-                            marginLeft: avatarIdx === 0 ? 0 : -7,
-                            borderRadius: 12,
-                            borderWidth: 1.5,
-                            borderColor: cardBg,
-                          }}
-                        >
-                          <SkeletonBox width={19} height={19} borderRadius={9.5} />
-                        </View>
-                      ))}
-                    </View>
-                    <SkeletonBox
-                      width={GROUP_ROW_META_WIDTHS[i % GROUP_ROW_META_WIDTHS.length]}
-                      height={11}
-                      borderRadius={5}
-                    />
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    {[0, 1, 2].map((avatarIdx) => (
+                      <View
+                        key={avatarIdx}
+                        style={{
+                          marginLeft: avatarIdx === 0 ? 0 : -7,
+                          borderRadius: 12,
+                          borderWidth: 1.5,
+                          borderColor: cardBg,
+                        }}
+                      >
+                        <SkeletonBox width={19} height={19} borderRadius={9.5} />
+                      </View>
+                    ))}
                   </View>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1411,14 +1400,16 @@ export const AccountTabSkeleton: React.FC<{ embedded?: boolean }> = ({
         gap: 18,
       }}
     >
-      {/* Header */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <View style={{ gap: 6 }}>
-          <SkeletonBox width={104} height={10} borderRadius={5} />
-          <SkeletonBox width={120} height={24} borderRadius={8} />
+      {/* Header (hidden when real header is fixed above) */}
+      {!embedded ? (
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ gap: 6 }}>
+            <SkeletonBox width={104} height={10} borderRadius={5} />
+            <SkeletonBox width={120} height={24} borderRadius={8} />
+          </View>
+          <SkeletonBox width={84} height={28} borderRadius={14} />
         </View>
-        <SkeletonBox width={84} height={28} borderRadius={14} />
-      </View>
+      ) : null}
 
       {/* Owner Editorial Portrait Card Skeleton (matches exact Card 3 height: 410) */}
       <View

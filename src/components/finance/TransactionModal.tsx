@@ -1111,39 +1111,72 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               >
                 ₹
               </Text>
-              <TextInput
-                ref={amountInputRef}
-                style={[
-                  styles.amountInput,
-                  hasAmount && { color: typeMeta.color },
-                ]}
-                placeholder="0.00"
-                placeholderTextColor={isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1'}
-                keyboardType="numeric"
-                value={amount}
-                onChangeText={setAmount}
-                onFocus={() => setAmountFocused(true)}
-                onBlur={() => setAmountFocused(false)}
-              />
+              <View style={styles.amountInputWrap}>
+                {!amount ? (
+                  <Text
+                    pointerEvents="none"
+                    style={[
+                      styles.amountPlaceholder,
+                      { color: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1' },
+                    ]}
+                  >
+                    0.00
+                  </Text>
+                ) : null}
+                <TextInput
+                  ref={amountInputRef}
+                  style={[
+                    styles.amountInput,
+                    hasAmount && { color: typeMeta.color },
+                  ]}
+                  keyboardType="numeric"
+                  value={amount}
+                  onChangeText={setAmount}
+                  onFocus={() => setAmountFocused(true)}
+                  onBlur={() => setAmountFocused(false)}
+                  accessibilityLabel="Transaction amount"
+                />
+              </View>
             </View>
 
             {(type === TransactionType.EXPENSE ||
               type === TransactionType.INCOME ||
               type === TransactionType.REFUND) ? (
-              <View style={[styles.heroPayeeRow, { borderTopColor: hairline }]}>
-                <TextInput
-                  style={styles.heroPayeeInput}
-                  placeholder={
-                    type === TransactionType.EXPENSE
-                      ? 'Paid to (e.g. Starbucks, Swiggy, Rent)'
-                      : type === TransactionType.INCOME
-                        ? 'Received from (e.g. Employer, Client Name)'
-                        : 'Received from (e.g. Amazon, Paytm Cashback)'
-                  }
-                  placeholderTextColor={isDark ? 'rgba(255,255,255,0.36)' : '#94A3B8'}
-                  value={merchant}
-                  onChangeText={setMerchant}
-                />
+              <View
+                style={[
+                  styles.heroPayeeRow,
+                  {
+                    borderTopWidth: 1,
+                    borderTopColor: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1',
+                  },
+                ]}
+              >
+                <View style={styles.heroPayeeInputWrap}>
+                  {!merchant ? (
+                    <Text
+                      pointerEvents="none"
+                      numberOfLines={1}
+                      style={[
+                        styles.heroPayeePlaceholder,
+                        { color: isDark ? 'rgba(255,255,255,0.36)' : '#94A3B8' },
+                      ]}
+                    >
+                      {type === TransactionType.EXPENSE
+                        ? 'Paid to (e.g. Starbucks, Swiggy, Rent)'
+                        : type === TransactionType.INCOME
+                          ? 'Received from (e.g. Employer, Client Name)'
+                          : 'Received from (e.g. Amazon, Paytm Cashback)'}
+                    </Text>
+                  ) : null}
+                  <TextInput
+                    style={styles.heroPayeeInput}
+                    value={merchant}
+                    onChangeText={setMerchant}
+                    accessibilityLabel={
+                      type === TransactionType.EXPENSE ? 'Paid to' : 'Received from'
+                    }
+                  />
+                </View>
               </View>
             ) : null}
           </View>
@@ -2008,14 +2041,30 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       fontWeight: '700',
       marginRight: 4,
     },
+    amountInputWrap: {
+      position: 'relative',
+      justifyContent: 'center',
+      minWidth: 108,
+      maxWidth: 260,
+    },
+    amountPlaceholder: {
+      position: 'absolute',
+      left: 0,
+      fontSize: 42,
+      fontWeight: '800',
+      letterSpacing: -1.4,
+      includeFontPadding: false,
+      fontVariant: ['tabular-nums'],
+    },
     amountInput: {
       fontSize: 42,
       fontWeight: '800',
       color: isDark ? '#F8F8FA' : '#031D44',
-      minWidth: 112,
+      minWidth: 108,
       maxWidth: 260,
-      textAlign: 'center',
+      textAlign: 'left',
       paddingVertical: 0,
+      paddingHorizontal: 0,
       letterSpacing: -1.4,
       includeFontPadding: false,
       fontVariant: ['tabular-nums'],
@@ -2024,12 +2073,28 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderTopWidth: StyleSheet.hairlineWidth,
       paddingTop: 11,
     },
+    heroPayeeInputWrap: {
+      position: 'relative',
+      justifyContent: 'center',
+      width: '100%',
+    },
+    heroPayeePlaceholder: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      fontSize: 14.5,
+      fontWeight: '600',
+      textAlign: 'center',
+      includeFontPadding: false,
+    },
     heroPayeeInput: {
       fontSize: 14.5,
       fontWeight: '600',
       color: isDark ? '#F8F8FA' : '#031D44',
       textAlign: 'center',
       paddingVertical: 2,
+      paddingHorizontal: 0,
+      includeFontPadding: false,
     },
     typeHintBox: {
       borderRadius: 14,

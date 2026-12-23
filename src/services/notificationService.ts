@@ -14,6 +14,7 @@ interface BackendNotificationRow {
   groupId?: string | null;
   expenseId?: string | null;
   settlementId?: string | null;
+  deepLink?: string | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -85,6 +86,7 @@ function mapBackendNotification(row: BackendNotificationRow): NotificationItem {
       expenseId: row.expenseId ?? undefined,
       settlementId: row.settlementId ?? undefined,
       actorId: row.actorId ?? undefined,
+      deepLink: row.deepLink ?? undefined,
     },
   };
 }
@@ -273,16 +275,61 @@ async function triggerSystemTrayNotification(
   }
 }
 
-/** The artha:// link a notification opens, when it is about a transaction. */
+/** The artha:// link a notification opens so tapping it lands on the right screen. */
 export function notificationDeepLink(item: Pick<NotificationItem, 'id' | 'payload'>): string | undefined {
-  const transactionId = item.payload?.transactionId;
-  if (typeof transactionId !== 'string' || !transactionId) return undefined;
-  const occurredAt = item.payload?.occurredAt;
-  return buildTransactionLink({
-    transactionId,
-    occurredAt: typeof occurredAt === 'string' ? occurredAt : undefined,
-    notificationId: item.id,
-  });
+  const payload = item.payload;
+  if (!payload) return undefined;
+  const transactionId = payload.transactionId;
+  if (typeof transactionId === 'string' && transactionId) {
+    const occurredAt = payload.occurredAt;
+    return buildTransactionLink({
+      transactionId,
+      occurredAt: typeof occurredAt === 'string' ? occurredAt : undefined,
+      notificationId: item.id,
+    });
+  }
+  const notifType = typeof payload.notificationType === 'string' ? payload.notificationType : '';
+  const expenseId = typeof payload.expenseId === 'string' ? payload.expenseId : '';
+  const groupId = typeof payload.groupId === 'string' ? payload.groupId : '';
+  const deepLink = typeof payload.deepLink === 'string' ? payload.deepLink : '';
+
+  if (notifType === 'CONNECTION_REQUEST' || notifType === 'CONNECTION_ACCEPTED') {
+    return 'artha://groups/friend-requests';
+  }
+  if (notifType === 'GROUP_INVITATION') {
+    return 'artha://groups/invitations';
+  }
+  if (
+    expenseId &&
+    (notifType === 'EXPENSE_CREATED' ||
+      notifType === 'EXPENSE_UPDATED' ||
+      notifType === 'EXPENSE_COMMENT' ||
+      notifType === 'RECURRING_EXPENSE_CREATED')
+  ) {
+    return `artha://shared-expense/${encodeURIComponent(expenseId)}`;
+  }
+  if (groupId) {
+    return `artha://groups/${encodeURIComponent(groupId)}`;
+  }
+  if (deepLink.startsWith('/groups/confirmations')) {
+    return 'artha://groups/confirmations';
+  }
+  if (deepLink.startsWith('/groups/')) {
+    const rest = deepLink.slice('/groups/'.length).split(/[/?#]/)[0];
+    if (rest) return `artha://groups/${encodeURIComponent(rest)}`;
+  }
+  if (
+    notifType === 'PAYMENT_REMINDER' ||
+    notifType === 'SETTLEMENT_CREATED' ||
+    notifType === 'SETTLEMENT_REVERSED' ||
+    notifType === 'GROUP_MEMBER_ADDED' ||
+    notifType === 'EXPENSE_DELETED' ||
+    deepLink === '/groups' ||
+    deepLink === '/balances'
+  ) {
+    return 'artha://groups';
+  }
+  return undefined;
 }
 
 let hasCompletedInitialSync = false;

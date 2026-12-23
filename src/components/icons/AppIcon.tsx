@@ -47,6 +47,7 @@ import {
   ArrowRight,
   Lightbulb,
   Shield,
+  BadgeCheck,
   Lock,
   LogOut,
   CircleHelp,
@@ -81,6 +82,7 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   BookUser,
+  ContactRound,
   Repeat,
   Filter,
   Heart,
@@ -141,6 +143,7 @@ export type AppIconName =
   | 'ArrowRight'
   | 'Lightbulb'
   | 'Shield'
+  | 'BadgeCheck'
   | 'Lock'
   | 'LogOut'
   | 'CircleHelp'
@@ -175,6 +178,7 @@ export type AppIconName =
   | 'ArrowLeftRight'
   | 'ArrowUpDown'
   | 'BookUser'
+  | 'ContactRound'
   | 'Repeat'
   | 'Filter'
   | 'Heart'
@@ -233,6 +237,7 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   ArrowRight,
   Lightbulb,
   Shield,
+  BadgeCheck,
   Lock,
   LogOut,
   CircleHelp,
@@ -267,6 +272,7 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   ArrowLeftRight,
   ArrowUpDown,
   BookUser,
+  ContactRound,
   Repeat,
   Filter,
   Heart,

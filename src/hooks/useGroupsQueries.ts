@@ -33,6 +33,7 @@ export function invalidateAllGroupsFinancialViews(groupId?: string, friendUserId
   queryClient.invalidateQueries(['friend']);
   queryClient.invalidateQueries(['settlements']);
   queryClient.invalidateQueries(['groupsActivity']);
+  queryClient.invalidateQueries(['paymentConfirmations']);
   // Keep Personal Expense Tracker projections in sync automatically
   queryClient.invalidateQueries(['transactions']);
   queryClient.invalidateQueries(['home']);

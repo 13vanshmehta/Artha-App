@@ -12,7 +12,33 @@ import {
   Image,
   Platform,
 } from 'react-native';
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+
+/** Minimal, crisp split-bill icon (matches Lucide stroke weight at 14–16px). */
+const SplitReceiptIcon: React.FC<{ size?: number; color: string; strokeWidth?: number }> = ({
+  size = 15,
+  color,
+  strokeWidth = 2.05,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {/* Top receipt half: rounded top, clean zigzag tear along the split */}
+    <Path
+      d="M5 10.2V5.8C5 4.81 5.81 4 6.8 4H17.2C18.19 4 19 4.81 19 5.8V10.2L16.2 8.7L13.4 10.2L10.6 8.7L7.8 10.2L5 10.2Z"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />
+    {/* Bottom receipt half: shifted slightly down & right to read clearly as split */}
+    <Path
+      d="M5 13.8L7.8 13.8L10.6 12.3L13.4 13.8L16.2 12.3L19 13.8V18.2C19 19.19 18.19 20 17.2 20H6.8C5.81 20 5 19.19 5 18.2V13.8Z"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />
+  </Svg>
+);
 import { AppIcon } from '../components/icons/AppIcon';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -41,6 +67,7 @@ import {
   BalanceSummaryText,
   GROUP_CATEGORY_META,
   GroupsEmptyState,
+  GroupDefaultIcon,
   GroupsErrorState,
   GroupsSkeletonList,
 } from '../components/groups/GroupsSharedUI';
@@ -71,6 +98,7 @@ import {
 } from '../components/groups/BalancesAndSettleModals';
 import { FriendDetailModal } from '../components/groups/FriendDetailModal';
 import { buildPersonRows, PeopleBalancesSection } from '../components/groups/PeopleBalances';
+import { ConfirmationsSection } from '../components/groups/ConfirmationsSection';
 import {
   GroupInsightsModal,
   GroupsActivityModal,
@@ -88,6 +116,7 @@ export interface GroupsDeepLinkRequest {
     | 'group'
     | 'userProfile'
     | 'friendId'
+    | 'secureLink'
     | 'groupInvite'
     | 'sharedExpense'
     | 'invitations'
@@ -99,6 +128,7 @@ interface GroupsScreenProps {
   onRefresh?: () => Promise<void> | void;
   onScrollingChange?: (isScrolling: boolean) => void;
   onHorizontalScrollLock?: (locked: boolean) => void;
+  onOpenAccount?: () => void;
   deepLinkRequest?: GroupsDeepLinkRequest | null;
 }
 
@@ -112,7 +142,7 @@ interface GroupCardItemProps {
 }
 
 const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
-  ({ grp, c, isDark, isFirst, onPress, onLongPress }) => {
+  ({ grp, c, isDark, onPress, onLongPress }) => {
     const catMeta = GROUP_CATEGORY_META[grp.category] ?? GROUP_CATEGORY_META.OTHER;
     return (
       <TouchableOpacity
@@ -126,14 +156,13 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          paddingVertical: 14,
+          backgroundColor: isDark ? '#141416' : '#FFFFFF',
+          borderRadius: 18,
+          borderWidth: 1,
+          borderColor: isDark ? '#29292C' : '#DCE3F0',
+          paddingHorizontal: 14,
+          paddingVertical: 13,
           gap: 11,
-          ...(isFirst
-            ? {}
-            : {
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)',
-              }),
         }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
@@ -144,22 +173,7 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
               resizeMode="cover"
             />
           ) : (
-            <View
-              style={{
-                width: 42,
-                height: 42,
-                borderRadius: 13,
-                backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <AppIcon
-                name={catMeta.icon}
-                size={19}
-                color={isDark ? '#FF9D43' : '#084887'}
-              />
-            </View>
+            <GroupDefaultIcon category={grp.category} size={42} borderRadius={13} iconSize={19} />
           )}
           <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
             <Text
@@ -174,37 +188,28 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
               {grp.name}
             </Text>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              {grp.membersPreview.length > 0 ? (
-                <View style={{ flexDirection: 'row' }}>
-                  {grp.membersPreview.slice(0, 3).map((m, idx) => (
-                    <View
-                      key={m.id}
-                      style={{
-                        marginLeft: idx === 0 ? 0 : -7,
-                        borderRadius: 12,
-                        borderWidth: 1.5,
-                        borderColor: isDark ? '#141416' : '#FFFFFF',
-                      }}
-                    >
-                      <Avatar
-                        name={m.displayName}
-                        avatarUrl={m.avatarUrl}
-                        isGuest={m.isGuest}
-                        size={19}
-                      />
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-              <Text
-                style={{ fontSize: 12, color: isDark ? '#8F8F9A' : '#64748B' }}
-                numberOfLines={1}
-              >
-                {catMeta.label} · {grp.memberCount}{' '}
-                {grp.memberCount === 1 ? 'member' : 'members'}
-              </Text>
-            </View>
+            {grp.membersPreview.length > 0 ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {grp.membersPreview.slice(0, 3).map((m, idx) => (
+                  <View
+                    key={m.id}
+                    style={{
+                      marginLeft: idx === 0 ? 0 : -7,
+                      borderRadius: 12,
+                      borderWidth: 1.5,
+                      borderColor: isDark ? '#141416' : '#FFFFFF',
+                    }}
+                  >
+                    <Avatar
+                      name={m.displayName}
+                      avatarUrl={m.avatarUrl}
+                      isGuest={m.isGuest}
+                      size={19}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -236,6 +241,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   onRefresh,
   onScrollingChange,
   onHorizontalScrollLock,
+  onOpenAccount,
   deepLinkRequest,
 }) => {
   const { isDark, colors: c } = useTheme();
@@ -572,19 +578,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           />
         }
       >
-        {showFullSkeleton ? (
-          <GroupsTabSkeleton
-            embedded
-            groupCount={groupsData ? groups.length : undefined}
-            peopleCount={peopleRowsCount}
-            showInvitesBanner={invitesData ? pendingInvitesCount > 0 : undefined}
-            showSplitBar={showSplitBarProp}
-            showHeroFooter={showHeroFooterProp}
-            showFriendsBadge={requestsData ? pendingRequestsCount > 0 : undefined}
-          />
-        ) : (
-        <>
-        {/* 1. Header */}
+        {/* 1. Header (always fixed, never skeletonized) */}
         <View style={styles.header}>
           <View>
             <Text style={styles.headerCaption}>COLLABORATIVE</Text>
@@ -605,6 +599,61 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             <Text style={styles.newGroupBtnText}>New Group</Text>
           </TouchableOpacity>
         </View>
+
+        {showFullSkeleton ? (
+          <GroupsTabSkeleton
+            embedded
+            groupCount={groupsData ? groups.length : undefined}
+            peopleCount={peopleRowsCount}
+            showInvitesBanner={invitesData ? pendingInvitesCount > 0 : undefined}
+            showSplitBar={showSplitBarProp}
+            showHeroFooter={showHeroFooterProp}
+            showFriendsBadge={requestsData ? pendingRequestsCount > 0 : undefined}
+          />
+        ) : (
+        <>
+
+        {/* Missing UPI ID Warning Banner */}
+        {user && !user.upiId?.trim() ? (
+          <TouchableOpacity
+            delayPressIn={0}
+            activeOpacity={0.8}
+            onPress={onOpenAccount}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 10,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              borderRadius: 16,
+              backgroundColor: isDark ? 'rgba(245, 158, 11, 0.12)' : '#FFFBEB',
+              borderWidth: 1,
+              borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#FDE68A',
+            }}
+          >
+            <AppIcon
+              name="AlertTriangle"
+              size={17}
+              color={isDark ? '#FBBF24' : '#B45309'}
+            />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 13,
+                fontWeight: '700',
+                color: isDark ? '#FDE68A' : '#92400E',
+              }}
+              numberOfLines={1}
+            >
+              Add your UPI ID in Account
+            </Text>
+            <AppIcon
+              name="ChevronRight"
+              size={15}
+              color={isDark ? '#FBBF24' : '#B45309'}
+            />
+          </TouchableOpacity>
+        ) : null}
 
         {/* 2. Overall Balance Hero Card (matches Insights warm obsidian / luminous white design) */}
         <TouchableOpacity
@@ -675,11 +724,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               const owedBig = BigInt(cur.youAreOwedMinor || '0');
               const oweBig = BigInt(cur.youOweMinor || '0');
               const bothActive = owedBig > 0n && oweBig > 0n;
-              const statusLabel = isZero
-                ? 'All settled up'
-                : isNegative
-                  ? 'You need to pay'
-                  : "You'll get back";
               const green = isDark ? '#6BDFB9' : '#059669';
               const rose = isDark ? '#FB7185' : '#E11D48';
               return (
@@ -704,41 +748,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                         </Text>
                       ) : null}
                     </Text>
-                    <View
-                      style={{
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: 999,
-                        marginBottom: 4,
-                        backgroundColor: isZero
-                          ? isDark
-                            ? 'rgba(255,255,255,0.08)'
-                            : '#EDF2F7'
-                          : isNegative
-                            ? isDark
-                              ? 'rgba(251,113,133,0.16)'
-                              : '#FEE2E2'
-                            : isDark
-                              ? 'rgba(107,223,185,0.15)'
-                              : '#DCFCE7',
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: '700',
-                          color: isZero
-                            ? isDark
-                              ? '#B9B9C1'
-                              : '#475569'
-                            : isNegative
-                              ? rose
-                              : green,
-                        }}
-                      >
-                        {statusLabel}
-                      </Text>
-                    </View>
                   </View>
 
                   {bothActive ? (
@@ -792,7 +801,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={{ fontSize: 11.5, color: isDark ? '#B9B9C1' : '#64748B' }}>
-                          You'll get back
+                          Receivable
                         </Text>
                         <Text
                           style={{
@@ -833,7 +842,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={{ fontSize: 11.5, color: isDark ? '#B9B9C1' : '#64748B' }}>
-                          You need to pay
+                          Payable
                         </Text>
                         <Text
                           style={{
@@ -918,12 +927,16 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                   { backgroundColor: act.iconBg },
                 ]}
               >
-                <AppIcon
-                  name={act.icon}
-                  size={14}
-                  color={act.iconColor}
-                  strokeWidth={2.1}
-                />
+                {act.key === 'split' ? (
+                  <SplitReceiptIcon size={16} color={act.iconColor} />
+                ) : (
+                  <AppIcon
+                    name={act.icon}
+                    size={14}
+                    color={act.iconColor}
+                    strokeWidth={2.1}
+                  />
+                )}
               </View>
               <Text style={styles.quickActionText} numberOfLines={1}>
                 {act.label}
@@ -969,6 +982,12 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           </TouchableOpacity>
         ) : null}
 
+        {/* Pending Payment Confirmations (same tile style as People) */}
+        <ConfirmationsSection
+          onOpenFriend={handleOpenFriend}
+          onHorizontalScrollLock={onHorizontalScrollLock}
+        />
+
         {/* 5. People: one net balance per person across all groups */}
         <PeopleBalancesSection
           onOpenFriend={handleOpenFriend}
@@ -1000,7 +1019,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               onAction={() => setCreateGroupOpen(true)}
             />
           ) : (
-            <View style={styles.groupsListCard}>
+            <View style={{ gap: 10 }}>
               {groups.map((grp, idx) => (
                 <GroupCardItem
                   key={grp.id}
@@ -1335,24 +1354,12 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                   resizeMode="cover"
                 />
               ) : (
-                <View
-                  style={{
-                    width: 42,
-                    height: 42,
-                    borderRadius: 12,
-                    backgroundColor: isDark ? c.midnightSubtle : c.backgroundSecondary,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <AppIcon
-                    name={GROUP_CATEGORY_META[actionMenuGroup.category]?.icon ?? 'Users'}
-                    size={18}
-                    color={c.accent}
-                  />
-                </View>
+                <GroupDefaultIcon
+                  category={actionMenuGroup.category}
+                  size={42}
+                  borderRadius={12}
+                  iconSize={18}
+                />
               )}
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 16, fontWeight: '800', color: c.textPrimary }} numberOfLines={1}>
@@ -1635,9 +1642,10 @@ const createStyles = (c: Palette, isDark: boolean) =>
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      paddingHorizontal: 9,
+      justifyContent: 'flex-start',
+      gap: 4,
+      paddingLeft: 7,
+      paddingRight: 11,
       paddingVertical: 7,
       minHeight: 42,
       borderRadius: 999,
@@ -1672,6 +1680,8 @@ const createStyles = (c: Palette, isDark: boolean) =>
       color: '#FFFFFF',
     },
     quickActionText: {
+      flex: 1,
+      textAlign: 'center',
       fontSize: 12.5,
       fontWeight: '700',
       color: isDark ? '#F8F8FA' : '#031D44',

@@ -962,7 +962,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
           {/* 5. FORGOT PASSWORD REQUEST                                     */}
           {/* ============================================================== */}
           {step === 'forgot_password' && (
-            <View style={styles.formScreenWrap} testID="forgot-password-screen">
+            <View key="step-forgot-password" style={styles.formScreenWrap} testID="forgot-password-screen">
               <AuthBrandHeader
                 title="Reset Password"
                 subtitle="Enter your email to receive a 6-digit reset code"
@@ -1023,7 +1023,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
           {/* 6. CONFIRM PASSWORD RESET                                      */}
           {/* ============================================================== */}
           {step === 'reset_password' && (
-            <View style={styles.formScreenWrap} testID="reset-password-screen">
+            <View key="step-reset-password" style={styles.formScreenWrap} testID="reset-password-screen">
               <AuthBrandHeader
                 title="Set New Password"
                 subtitle="Enter your 6-digit code and choose a new password"
@@ -1032,6 +1032,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
               {renderFeedbackBanners()}
 
               <AuthFormInput
+                key="reset-email-input"
                 label="Your Email Address"
                 placeholder="example@email.com"
                 keyboardType="email-address"
@@ -1050,6 +1051,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
               />
 
               <AuthFormInput
+                key="reset-token-input"
                 label="Reset Code"
                 placeholder="000000"
                 keyboardType="number-pad"
@@ -1070,6 +1072,7 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
               />
 
               <AuthFormInput
+                key="reset-new-password-input"
                 label="New Password"
                 placeholder="••••••••"
                 isPassword

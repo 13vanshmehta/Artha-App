@@ -10,6 +10,8 @@ import {
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
 import { CalendarPickerModal } from '../common/CalendarPickerModal';
+import {useRequests} from './RequestSheet';
+import {openSettlementConfirmation} from '../../services/whatsapp';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
@@ -256,6 +258,7 @@ export const GroupBalancesModal: React.FC<{
   const { data, isLoading, isError, error, refetch } = useGroupBalances(
     visible && group ? group.id : null,
   );
+  const requests=useRequests(),{user:viewer}=useAuth();
   const [showSimplified, setShowSimplified] = useState(true);
 
   useEffect(() => {
@@ -327,6 +330,7 @@ export const GroupBalancesModal: React.FC<{
                           {formatPaise(d.amountMinor, { currencySymbol: sym })}
                         </Text>
                       </View>
+                      {d.fromUserId&&d.toUserId===viewer?.id&&showSimplified===data?.simplifyDebts&&<TouchableOpacity onPress={()=>requests.open({debtorId:d.fromUserId!,groupId:group.id,currency:d.currency})} style={[s.secondaryBtn, { borderRadius: 999, borderWidth: 1, borderColor: c.border, paddingHorizontal: 14, paddingVertical: 8 }]}><Text style={s.secondaryBtnText}>Request</Text></TouchableOpacity>}
                       {d.fromUserId && d.toUserId ? (
                         <TouchableOpacity
                           onPress={() => {
@@ -354,6 +358,7 @@ export const GroupBalancesModal: React.FC<{
           )}
         </ScrollView>
       </View>
+    {requests.sheet}
     </BottomSheetModal>
   );
 };
@@ -763,7 +768,7 @@ export const SettlementDetailModal: React.FC<{
     }
     setBusy(true);
     try {
-      await balancesAndSettlementsApi.verifySettlement(
+      const result=await balancesAndSettlementsApi.verifySettlement(
         settlement.id,
         action,
         action === 'REJECT' ? 'Receiver could not verify payment receipt' : undefined,
@@ -771,6 +776,12 @@ export const SettlementDetailModal: React.FC<{
       invalidateAllGroupsFinancialViews(settlement.groupId ?? undefined);
       if (action === 'CONFIRM') {
         toast.success('Payment verified and confirmed!', 'Verified');
+        const paid=result.settlement;
+        if(result.verification==='CONFIRMED'&&!paid.isReversed&&paid.fromUserId&&await alert.confirm({title:'Share confirmation?',message:'Prepare a receipt for '+paid.fromDisplayName+'?',confirmText:'Share',cancelText:'Done',type:'info'})){
+          const person=await balancesAndSettlementsApi.getPersonBalance('u:'+paid.fromUserId);
+          const remaining=person.breakdown.filter(item=>item.groupId===paid.groupId&&item.currency===paid.currency).reduce((sum,item)=>sum+BigInt(item.netMinor),0n);
+          await openSettlementConfirmation({recipientFirstName:paid.fromDisplayName,formattedAmount:formatPaise(paid.amountMinor,{currencySymbol:sym}),groupName:paid.groupName,formattedDate:new Date(paid.settledAt).toLocaleDateString(),remainingFormattedAmount:remaining===0n?null:(remaining<0n?'I owe you ':'')+formatPaise((remaining<0n?-remaining:remaining).toString(),{currencySymbol:sym})});
+        }
       } else {
         toast.info('Marked pending — sender notified to re-verify.', 'Pending Re-verification');
       }

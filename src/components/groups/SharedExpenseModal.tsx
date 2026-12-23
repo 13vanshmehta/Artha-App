@@ -1147,28 +1147,46 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   >
                     {sym}
                   </Text>
-                  <TextInput
-                    testID="split-amount-input"
-                    value={amountInput}
-                    onChangeText={setAmountInput}
-                    onFocus={() => setAmountFocused(true)}
-                    onBlur={() => setAmountFocused(false)}
-                    placeholder="0.00"
-                    placeholderTextColor={isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1'}
-                    keyboardType="decimal-pad"
-                    style={{
-                      fontSize: 40,
-                      fontWeight: '800',
-                      color: textPrimary,
-                      minWidth: 110,
-                      maxWidth: 260,
-                      textAlign: 'center',
-                      letterSpacing: -1.4,
-                      paddingVertical: 0,
-                      includeFontPadding: false,
-                      fontVariant: ['tabular-nums'],
-                    }}
-                  />
+                  <View style={{ position: 'relative', justifyContent: 'center', minWidth: 108, maxWidth: 260 }}>
+                    {!amountInput ? (
+                      <Text
+                        pointerEvents="none"
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          fontSize: 40,
+                          fontWeight: '800',
+                          letterSpacing: -1.4,
+                          includeFontPadding: false,
+                          fontVariant: ['tabular-nums'],
+                          color: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1',
+                        }}
+                      >
+                        0.00
+                      </Text>
+                    ) : null}
+                    <TextInput
+                      testID="split-amount-input"
+                      value={amountInput}
+                      onChangeText={setAmountInput}
+                      onFocus={() => setAmountFocused(true)}
+                      onBlur={() => setAmountFocused(false)}
+                      keyboardType="decimal-pad"
+                      style={{
+                        fontSize: 40,
+                        fontWeight: '800',
+                        color: textPrimary,
+                        minWidth: 108,
+                        maxWidth: 260,
+                        textAlign: 'left',
+                        letterSpacing: -1.4,
+                        paddingVertical: 0,
+                        paddingHorizontal: 0,
+                        includeFontPadding: false,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    />
+                  </View>
                 </View>
 
                 {perPersonEqualMinor ? (
@@ -1379,7 +1397,6 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
             })}
           </ScrollView>
 
-          {/* 5. Quick 1-Tap Direct Split Presets (2-person flow) */}
           {showMemberSkeleton ? (
             <View
               testID="split-members-skeleton"
@@ -1398,143 +1415,6 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
             </View>
           ) : (
             <>
-              {directPair ? (
-                <View style={{ gap: 8 }}>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '700',
-                      letterSpacing: 0.7,
-                      color: textMuted,
-                      paddingHorizontal: 4,
-                    }}
-                  >
-                    QUICK SPLIT
-                  </Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {[
-                      {
-                        key: 'me-equal',
-                        label: 'You paid · split equally',
-                        active:
-                          !multiplePayers &&
-                          singlePayerMemberId === directPair.me.memberId &&
-                          includedMemberIds.length === 2 &&
-                          splitMethod === SplitMethod.EQUAL,
-                        apply: () => {
-                          setMultiplePayers(false);
-                          setSinglePayerMemberId(directPair.me.memberId);
-                          setIncludedMemberIds([directPair.me.memberId, directPair.friend.memberId]);
-                          setSplitMethod(SplitMethod.EQUAL);
-                        },
-                      },
-                      {
-                        key: 'friend-equal',
-                        label: `${directPair.friendShort} paid · equally`,
-                        active:
-                          !multiplePayers &&
-                          singlePayerMemberId === directPair.friend.memberId &&
-                          includedMemberIds.length === 2 &&
-                          splitMethod === SplitMethod.EQUAL,
-                        apply: () => {
-                          setMultiplePayers(false);
-                          setSinglePayerMemberId(directPair.friend.memberId);
-                          setIncludedMemberIds([directPair.me.memberId, directPair.friend.memberId]);
-                          setSplitMethod(SplitMethod.EQUAL);
-                        },
-                      },
-                      {
-                        key: 'me-full',
-                        label: `You paid · ${directPair.friendShort} owes all`,
-                        active:
-                          !multiplePayers &&
-                          singlePayerMemberId === directPair.me.memberId &&
-                          includedMemberIds.length === 1 &&
-                          includedMemberIds[0] === directPair.friend.memberId &&
-                          splitMethod === SplitMethod.EQUAL,
-                        apply: () => {
-                          setMultiplePayers(false);
-                          setSinglePayerMemberId(directPair.me.memberId);
-                          setIncludedMemberIds([directPair.friend.memberId]);
-                          setSplitMethod(SplitMethod.EQUAL);
-                        },
-                      },
-                      {
-                        key: 'friend-full',
-                        label: `${directPair.friendShort} paid · you owe all`,
-                        active:
-                          !multiplePayers &&
-                          singlePayerMemberId === directPair.friend.memberId &&
-                          includedMemberIds.length === 1 &&
-                          includedMemberIds[0] === directPair.me.memberId &&
-                          splitMethod === SplitMethod.EQUAL,
-                        apply: () => {
-                          setMultiplePayers(false);
-                          setSinglePayerMemberId(directPair.friend.memberId);
-                          setIncludedMemberIds([directPair.me.memberId]);
-                          setSplitMethod(SplitMethod.EQUAL);
-                        },
-                      },
-                    ].map((preset) => (
-                      <TouchableOpacity
-                        key={preset.key}
-                        testID={`split-preset-${preset.key}`}
-                        delayPressIn={0}
-                        activeOpacity={0.8}
-                        onPress={() => {
-                          if (preset.active) return;
-                          splitTransition.trigger(preset.apply);
-                        }}
-                        style={{
-                          width: '48.7%',
-                          paddingHorizontal: 11,
-                          paddingVertical: 10,
-                          borderRadius: 15,
-                          backgroundColor: preset.active ? pillBg : cardBg,
-                          borderWidth: 1,
-                          borderColor: preset.active ? pillBorder : cardBorder,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 6,
-                        }}
-                      >
-                        <View
-                          style={{
-                            width: 16,
-                            height: 16,
-                            borderRadius: 8,
-                            borderWidth: 1.5,
-                            borderColor: preset.active ? pillTint : cardBorder,
-                            backgroundColor: preset.active ? pillTint : 'transparent',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          {preset.active ? (
-                            <AppIcon
-                              name="Check"
-                              size={10}
-                              color={isDark ? '#160D00' : '#FFFFFF'}
-                              strokeWidth={3}
-                            />
-                          ) : null}
-                        </View>
-                        <Text
-                          style={{
-                            flex: 1,
-                            fontSize: 11.5,
-                            fontWeight: preset.active ? '700' : '600',
-                            color: preset.active ? pillTint : textPrimary,
-                          }}
-                          numberOfLines={2}
-                        >
-                          {preset.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
 
               {/* 6. Grouped Paid By + Split Between Card */}
               {allPoolMembers.length > 0 ? (

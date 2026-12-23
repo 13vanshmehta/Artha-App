@@ -4,6 +4,7 @@ import { Text, TextInput } from 'react-native';
 import { TrackerScreen } from '../src/screens/TrackerScreen';
 import { transactionsApi } from '../src/api/transactions';
 import { analyticsApi } from '../src/api/analytics';
+import { homeApi } from '../src/api/home';
 import { TransactionType } from '../src/api/types';
 
 // The screen reads the signed-in user (join date bounds the calendar). The
@@ -65,6 +66,10 @@ describe('TrackerScreen Component', () => {
       nextCursor: null,
     } as any);
     jest.spyOn(analyticsApi, 'getSummary').mockResolvedValue({ netSpending: 12500, income: 50000 } as any);
+    jest.spyOn(homeApi, 'getHomeData').mockResolvedValue({
+      accountSummary: { totalBalance: 162487, accountCount: 4, accounts: [] },
+      spendGoal: null,
+    } as any);
   });
 
   afterEach(() => {
@@ -110,12 +115,16 @@ describe('TrackerScreen Component', () => {
     jest.useRealTimers();
   });
 
-  it('offers "View All Transactions" when the day has more than five', async () => {
+  it('shows all transactions for the day without a five-item cap', async () => {
     getTransactions.mockResolvedValue({
       items: Array.from({ length: 7 }, (_, i) => tx(`tx-${i}`, `Shop ${i}`, 100)),
       nextCursor: null,
     } as any);
     const renderer = await render();
-    expect(textOf(renderer)).toContain('View All Transactions (7)');
+    const allText = textOf(renderer);
+    for (let i = 0; i < 7; i++) {
+      expect(allText).toContain(`Shop ${i}`);
+    }
+    expect(allText).not.toContain('View All Transactions');
   });
 });

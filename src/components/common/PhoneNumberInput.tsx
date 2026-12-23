@@ -133,6 +133,10 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
   }, [search]);
 
   const handleNumberChange = (text: string) => {
+    if(text.trim().startsWith('+')){
+      onChangeText('+'+text.replace(/\D/g,''));
+      return;
+    }
     const cleaned = text.replace(/[^\d\s-]/g, '');
     onChangeText(combinePhoneNumber(selectedCode, cleaned));
   };
@@ -146,8 +150,15 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
     }
   };
 
-  const boxBg = isDark ? c.midnightSubtle : c.backgroundSecondary;
-  const borderColor = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)';
+  const boxBg = isDark ? '#0A0A0C' : '#FFFFFF';
+  const borderColor = isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0';
+  const pillShadow = {
+    shadowColor: isDark ? '#000000' : '#031D44',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: isDark ? 0 : 0.05,
+    shadowRadius: 8,
+    elevation: isDark ? 0 : 2,
+  };
 
   return (
     <>
@@ -164,17 +175,20 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
         <TouchableOpacity
           onPress={() => setPickerOpen(true)}
           activeOpacity={0.7}
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 4,
-            paddingHorizontal: 10,
-            paddingVertical: 12,
-            borderRadius: 12,
-            backgroundColor: boxBg,
-            borderWidth: 1,
-            borderColor,
-          }}
+          style={[
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              height: 48,
+              paddingHorizontal: 14,
+              borderRadius: 999,
+              backgroundColor: boxBg,
+              borderWidth: 1,
+              borderColor,
+            },
+            pillShadow,
+          ]}
           delayPressIn={0}
         >
           <Text style={{ fontSize: 15 }}>{activeCountry.flag}</Text>
@@ -194,15 +208,17 @@ export const PhoneNumberInput: React.FC<PhoneNumberInputProps> = ({
           style={[
             {
               flex: 1,
-              paddingHorizontal: 12,
-              paddingVertical: 12,
-              borderRadius: 12,
+              height: 48,
+              paddingHorizontal: 18,
+              borderRadius: 999,
               backgroundColor: boxBg,
               borderWidth: 1,
               borderColor,
               fontSize: 14,
+              fontWeight: '600',
               color: c.textPrimary,
             },
+            pillShadow,
             inputStyle,
           ]}
         />

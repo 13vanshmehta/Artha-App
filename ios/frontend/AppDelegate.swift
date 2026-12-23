@@ -58,7 +58,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     // A link that launched the app is handed to React Native's getInitialURL().
     var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
-    if let url = connectionOptions.urlContexts.first?.url {
+    if let url = connectionOptions.urlContexts.first?.url ?? connectionOptions.userActivities.first?.webpageURL {
       launchOptions[.url] = url
     }
 
@@ -68,6 +68,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       launchOptions: launchOptions
     )
     window.makeKeyAndVisible()
+  }
+
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    if let url = userActivity.webpageURL {
+      RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -85,7 +91,10 @@ class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
   }
 
   override func bundleURL() -> URL? {
-#if DEBUG
+#if DEBUG && targetEnvironment(simulator)
+    // Prebuilt React Native can return nil from its packager discovery helper.
+    URL(string: "http://localhost:8081/index.bundle?platform=ios&dev=true&minify=false")
+#elseif DEBUG
     RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")
 #else
     Bundle.main.url(forResource: "main", withExtension: "jsbundle")

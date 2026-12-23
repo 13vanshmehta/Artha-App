@@ -9,12 +9,13 @@ import {
   ActivityIndicator,
   Image,
 } from 'react-native';
-import { launchImageLibrary } from 'react-native-image-picker';
 import { Camera } from 'lucide-react-native';
+import { pickGroupPhotoDataUrl } from '../../utils/groupPhoto';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { LoadMoreSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import { getCategoryIconConfig } from '../icons/categoryIcons';
+import {useRequests} from './RequestSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { formatPaise, toPaiseBigInt } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
@@ -46,6 +47,8 @@ import { queryClient } from '../../state/queryClient';
 import {
   Avatar,
   GROUP_CATEGORY_META,
+  GroupDefaultBanner,
+  GroupDefaultIcon,
   GroupsEmptyState,
   GroupsErrorState,
   GroupsLoadingBlock,
@@ -81,6 +84,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
   onOpenSettings: _onOpenSettings,
   onOpenInsights: _onOpenInsights,
 }) => {
+  const requests=useRequests();
   const { colors: c, isDark } = useTheme();
   const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
@@ -111,8 +115,11 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
   const [editCategory, setEditCategory] = useState<GroupCategory>(GroupCategory.FRIENDS);
   const [editImageUrl, setEditImageUrl] = useState('');
   const [editSimplify, setEditSimplify] = useState(true);
+  const [editError, setEditError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const wasEditingGroupRef = useRef(false);
+  const editingGroupIdRef = useRef<string | null>(null);
 
   // Inline Settle Up state (driven by real expense balances)
 
@@ -163,67 +170,52 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
     } catch {}
   }, [groupId]);
 
+  // Seed the edit draft ONLY when entering edit mode or switching groups so
+  // background React Query refetches (e.g. returning from the OS photo picker)
+  // never wipe out an unsaved photo or name edit.
   useEffect(() => {
-    if (group && isEditingGroup) {
+    const justEnteredEdit = isEditingGroup && !wasEditingGroupRef.current;
+    const switchedGroup = group?.id !== editingGroupIdRef.current;
+    wasEditingGroupRef.current = isEditingGroup;
+
+    if (!isEditingGroup) {
+      editingGroupIdRef.current = null;
+      setEditError(null);
+      return;
+    }
+
+    if (group && (justEnteredEdit || switchedGroup)) {
+      editingGroupIdRef.current = group.id;
       setEditName(group.name);
       setEditDesc(group.description ?? '');
       setEditCategory(group.category);
       setEditImageUrl(group.imageUrl ?? '');
       setEditSimplify(group.simplifyDebts);
+      setEditError(null);
     }
   }, [group, isEditingGroup]);
 
   const handlePickGroupImage = async () => {
-    try {
-      const res = await launchImageLibrary({
-        mediaType: 'photo',
-        selectionLimit: 1,
-        maxWidth: 640,
-        maxHeight: 640,
-        quality: 0.6,
-        includeBase64: true,
-      });
-      if (res.didCancel) return;
-      if (res.errorCode) {
-        const msg =
-          res.errorCode === 'permission'
-            ? 'Please allow Photo Library access for Artha in Settings.'
-            : res.errorMessage || 'Could not select photo.';
-        toast.error(msg, 'Photo Access');
-        return;
-      }
-      const asset = res.assets?.[0];
-      if (!asset) return;
-      if (asset.base64) {
-        const mime = asset.type || 'image/jpeg';
-        setEditImageUrl(`data:${mime};base64,${asset.base64}`);
-      } else if (asset.uri) {
-        setEditImageUrl(asset.uri);
-      }
-    } catch (err: any) {
-      const msg = String(err?.message ?? '');
-      if (
-        msg.includes('null') ||
-        msg.includes('undefined') ||
-        msg.includes('ImagePicker') ||
-        msg.includes('TurboModule')
-      ) {
-        toast.error(
-          'Photo picker requires a fresh native app build. Run `npx react-native run-ios` once.',
-          'Rebuild Required',
-        );
-      } else {
-        toast.error(msg || 'Could not open photo library.', 'Upload Failed');
-      }
+    setEditError(null);
+    const result = await pickGroupPhotoDataUrl();
+    if (result.status === 'picked') {
+      setEditImageUrl(result.dataUrl);
+      toast.info('Photo selected. Tap Save to apply.', 'Group Photo');
+      return;
     }
+    if (result.status === 'cancelled') return;
+    setEditError(result.message);
+    toast.error(result.message, result.title);
   };
 
   const handleSaveSettings = async () => {
     if (!group || savingSettings) return;
     if (!editName.trim()) {
+      setEditError('Group name cannot be empty.');
       toast.error('Group name cannot be empty.', 'Invalid Name');
       return;
     }
+    setEditError(null);
     setSavingSettings(true);
     try {
       await groupsApi.updateGroup(group.id, {
@@ -238,6 +230,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
       toast.success('Group updated.', 'Saved');
     } catch (err: any) {
       const { title, message } = describeApiError(err, 'update group');
+      setEditError(message);
       toast.error(message, title);
     } finally {
       setSavingSettings(false);
@@ -494,20 +487,37 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
               }
             >
               {/* 1. Artha-themed Group Banner */}
+              {(() => {
+                const bannerImageUrl = ((isEditingGroup ? editImageUrl.trim() : group.imageUrl) || '').trim();
+                const bannerCategory = isEditingGroup ? editCategory : group.category;
+                const useLightBanner = !isDark && !bannerImageUrl;
+                const bannerFg = useLightBanner ? '#18181B' : '#FFFFFF';
+                const bannerMuted = useLightBanner ? '#52525B' : 'rgba(255, 255, 255, 0.82)';
+                const bannerPlaceholder = useLightBanner ? '#71717A' : 'rgba(255, 255, 255, 0.55)';
+                const bannerCtrlBg = useLightBanner ? 'rgba(255, 255, 255, 0.78)' : 'rgba(0, 0, 0, 0.32)';
+                const bannerCtrlBorder = useLightBanner ? 'rgba(24, 24, 27, 0.08)' : 'transparent';
+                const bannerPillBg = useLightBanner ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.14)';
+                const bannerPillBorder = useLightBanner ? 'rgba(24, 24, 27, 0.08)' : 'rgba(255, 255, 255, 0.2)';
+                const bannerInputBg = useLightBanner ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.12)';
+                const bannerInputBorder = useLightBanner ? 'rgba(24, 24, 27, 0.14)' : 'rgba(255, 255, 255, 0.28)';
+
+                return (
               <View
                 style={{
-                  backgroundColor: isDark ? c.navyPrimary : c.heroGradientStart,
+                  backgroundColor: isDark ? '#141416' : '#FFFFFF',
                   paddingTop: 12,
                   paddingBottom: 20,
                   paddingHorizontal: 18,
                   gap: 14,
                   overflow: 'hidden',
+                  borderBottomWidth: useLightBanner ? 1 : 0,
+                  borderBottomColor: 'rgba(24, 24, 27, 0.06)',
                 }}
               >
-                {(isEditingGroup ? editImageUrl.trim() : group.imageUrl) ? (
+                {bannerImageUrl ? (
                   <>
                     <Image
-                      source={{ uri: (isEditingGroup ? editImageUrl.trim() : group.imageUrl) as string }}
+                      source={{ uri: bannerImageUrl }}
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -525,23 +535,12 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         right: 0,
                         bottom: 0,
                         left: 0,
-                        backgroundColor: 'rgba(3, 29, 68, 0.56)',
+                        backgroundColor: 'rgba(12, 12, 14, 0.56)',
                       }}
                     />
                   </>
                 ) : (
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: 'absolute',
-                      right: -32,
-                      top: -28,
-                      width: 150,
-                      height: 150,
-                      borderRadius: 75,
-                      backgroundColor: 'rgba(255, 255, 255, 0.06)',
-                    }}
-                  />
+                  <GroupDefaultBanner category={bannerCategory} />
                 )}
 
                 {/* Top Controls: Back + In-Place Edit / Save & Cancel */}
@@ -559,12 +558,14 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         paddingHorizontal: 12,
                         paddingVertical: 8,
                         borderRadius: 999,
-                        backgroundColor: 'rgba(0, 0, 0, 0.38)',
+                        backgroundColor: bannerCtrlBg,
+                        borderWidth: useLightBanner ? 1 : 0,
+                        borderColor: bannerCtrlBorder,
                       }}
                       delayPressIn={0}
                     >
-                      <AppIcon name="X" size={15} color="#FFFFFF" />
-                      <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>Cancel</Text>
+                      <AppIcon name="X" size={15} color={bannerFg} />
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: bannerFg }}>Cancel</Text>
                     </TouchableOpacity>
                   ) : (
                     <TouchableOpacity
@@ -578,11 +579,13 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         borderRadius: 19,
                         alignItems: 'center',
                         justifyContent: 'center',
-                        backgroundColor: 'rgba(0, 0, 0, 0.3)',
+                        backgroundColor: bannerCtrlBg,
+                        borderWidth: useLightBanner ? 1 : 0,
+                        borderColor: bannerCtrlBorder,
                       }}
                       delayPressIn={0}
                     >
-                      <AppIcon name="ChevronLeft" size={20} color="#FFFFFF" />
+                      <AppIcon name="ChevronLeft" size={20} color={bannerFg} />
                     </TouchableOpacity>
                   )}
 
@@ -598,11 +601,13 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                             borderRadius: 17,
                             alignItems: 'center',
                             justifyContent: 'center',
-                            backgroundColor: 'rgba(0, 0, 0, 0.38)',
+                            backgroundColor: bannerCtrlBg,
+                            borderWidth: useLightBanner ? 1 : 0,
+                            borderColor: bannerCtrlBorder,
                           }}
                           delayPressIn={0}
                         >
-                          <AppIcon name="Trash2" size={15} color="#FFFFFF" />
+                          <AppIcon name="Trash2" size={15} color={bannerFg} />
                         </TouchableOpacity>
                       ) : null}
                       <TouchableOpacity
@@ -614,12 +619,14 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           paddingHorizontal: 12,
                           paddingVertical: 8,
                           borderRadius: 999,
-                          backgroundColor: 'rgba(0, 0, 0, 0.38)',
+                          backgroundColor: bannerCtrlBg,
+                          borderWidth: useLightBanner ? 1 : 0,
+                          borderColor: bannerCtrlBorder,
                         }}
                         delayPressIn={0}
                       >
-                        <Camera size={14} color="#FFFFFF" />
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
+                        <Camera size={14} color={bannerFg} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: bannerFg }}>
                           Cover
                         </Text>
                       </TouchableOpacity>
@@ -646,7 +653,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         </Text>
                       </TouchableOpacity>
                     </View>
-                  ) : (
+                  ) : group.myRole === GroupRole.OWNER || group.myRole === GroupRole.ADMIN ? (
                     <TouchableOpacity
                       onPress={() => setIsEditingGroup(true)}
                       accessibilityLabel="Edit group settings"
@@ -656,13 +663,15 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         borderRadius: 19,
                         alignItems: 'center',
                         justifyContent: 'center',
-                        backgroundColor: 'rgba(0, 0, 0, 0.3)',
+                        backgroundColor: bannerCtrlBg,
+                        borderWidth: useLightBanner ? 1 : 0,
+                        borderColor: bannerCtrlBorder,
                       }}
                       delayPressIn={0}
                     >
-                      <AppIcon name="Settings" size={18} color="#FFFFFF" />
+                      <AppIcon name="Settings" size={18} color={bannerFg} />
                     </TouchableOpacity>
-                  )}
+                  ) : null}
                 </View>
 
                 {/* Group Profile Photo + Name + Metadata Pills (In-Place Editable) */}
@@ -677,8 +686,8 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         height: isEditingGroup ? 54 : 48,
                         borderRadius: 14,
                         overflow: 'hidden',
-                        backgroundColor: 'rgba(255, 255, 255, 0.16)',
-                        borderWidth: 1.5,
+                        backgroundColor: bannerImageUrl ? 'rgba(255, 255, 255, 0.16)' : 'transparent',
+                        borderWidth: bannerImageUrl ? 1.5 : 0,
                         borderColor: isEditingGroup
                           ? 'rgba(255, 255, 255, 0.7)'
                           : 'rgba(255, 255, 255, 0.35)',
@@ -687,17 +696,18 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                       }}
                       delayPressIn={0}
                     >
-                      {(isEditingGroup ? editImageUrl.trim() : group.imageUrl) ? (
+                      {bannerImageUrl ? (
                         <Image
-                          source={{ uri: (isEditingGroup ? editImageUrl.trim() : group.imageUrl) as string }}
+                          source={{ uri: bannerImageUrl }}
                           style={{ width: isEditingGroup ? 54 : 48, height: isEditingGroup ? 54 : 48 }}
                           resizeMode="cover"
                         />
                       ) : (
-                        <AppIcon
-                          name={isEditingGroup ? GROUP_CATEGORY_META[editCategory].icon : catMeta.icon}
-                          size={22}
-                          color="#FFFFFF"
+                        <GroupDefaultIcon
+                          category={bannerCategory}
+                          size={isEditingGroup ? 54 : 48}
+                          borderRadius={14}
+                          iconSize={22}
                         />
                       )}
                       {isEditingGroup ? (
@@ -724,19 +734,19 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                         value={editName}
                         onChangeText={setEditName}
                         placeholder="Group name"
-                        placeholderTextColor="rgba(255, 255, 255, 0.55)"
+                        placeholderTextColor={bannerPlaceholder}
                         style={{
                           flex: 1,
                           fontSize: 22,
                           fontWeight: '800',
-                          color: '#FFFFFF',
+                          color: bannerFg,
                           letterSpacing: -0.3,
                           paddingHorizontal: 10,
                           paddingVertical: 6,
                           borderRadius: 10,
-                          backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                          backgroundColor: bannerInputBg,
                           borderWidth: 1,
-                          borderColor: 'rgba(255, 255, 255, 0.32)',
+                          borderColor: bannerInputBorder,
                         }}
                       />
                     ) : (
@@ -745,7 +755,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           flex: 1,
                           fontSize: 23,
                           fontWeight: '800',
-                          color: '#FFFFFF',
+                          color: bannerFg,
                           letterSpacing: -0.3,
                         }}
                         numberOfLines={2}
@@ -756,25 +766,45 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                   </View>
 
                   {isEditingGroup ? (
-                    <TextInput
-                      value={editDesc}
-                      onChangeText={setEditDesc}
-                      placeholder="Add a short group description (optional)..."
-                      placeholderTextColor="rgba(255, 255, 255, 0.55)"
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '500',
-                        color: '#FFFFFF',
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        borderRadius: 10,
-                        backgroundColor: 'rgba(255, 255, 255, 0.12)',
-                        borderWidth: 1,
-                        borderColor: 'rgba(255, 255, 255, 0.22)',
-                      }}
-                    />
+                    <View style={{ gap: 8 }}>
+                      {editError ? (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            paddingHorizontal: 10,
+                            paddingVertical: 7,
+                            borderRadius: 10,
+                            backgroundColor: 'rgba(220, 38, 38, 0.85)',
+                          }}
+                        >
+                          <AppIcon name="CircleAlert" size={14} color="#FFFFFF" />
+                          <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: '#FFFFFF' }}>
+                            {editError}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <TextInput
+                        value={editDesc}
+                        onChangeText={setEditDesc}
+                        placeholder="Add a short group description (optional)..."
+                        placeholderTextColor={bannerPlaceholder}
+                        style={{
+                          fontSize: 13,
+                          fontWeight: '500',
+                          color: bannerFg,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
+                          borderRadius: 10,
+                          backgroundColor: bannerInputBg,
+                          borderWidth: 1,
+                          borderColor: bannerInputBorder,
+                        }}
+                      />
+                    </View>
                   ) : group.description ? (
-                    <Text style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.82)' }} numberOfLines={2}>
+                    <Text style={{ fontSize: 13, color: bannerMuted }} numberOfLines={2}>
                       {group.description}
                     </Text>
                   ) : null}
@@ -795,22 +825,26 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                               paddingHorizontal: 11,
                               paddingVertical: 6,
                               borderRadius: 999,
-                              backgroundColor: active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.14)',
+                              backgroundColor: active
+                                ? useLightBanner ? '#18181B' : '#FFFFFF'
+                                : bannerPillBg,
                               borderWidth: 1,
-                              borderColor: active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.22)',
+                              borderColor: active
+                                ? useLightBanner ? '#18181B' : '#FFFFFF'
+                                : bannerPillBorder,
                             }}
                             delayPressIn={0}
                           >
                             <AppIcon
                               name={meta.icon}
                               size={12}
-                              color={active ? '#0A2540' : '#FFFFFF'}
+                              color={active ? (useLightBanner ? '#FFFFFF' : '#18181B') : bannerFg}
                             />
                             <Text
                               style={{
                                 fontSize: 12,
                                 fontWeight: '700',
-                                color: active ? '#0A2540' : '#FFFFFF',
+                                color: active ? (useLightBanner ? '#FFFFFF' : '#18181B') : bannerFg,
                               }}
                             >
                               {meta.label}
@@ -829,13 +863,13 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           paddingHorizontal: 12,
                           paddingVertical: 6,
                           borderRadius: 999,
-                          backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                          backgroundColor: bannerPillBg,
                           borderWidth: 1,
-                          borderColor: 'rgba(255, 255, 255, 0.2)',
+                          borderColor: bannerPillBorder,
                         }}
                       >
-                        <AppIcon name={catMeta.icon} size={13} color="#FFFFFF" />
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
+                        <AppIcon name={catMeta.icon} size={13} color={bannerFg} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: bannerFg }}>
                           {catMeta.label}
                         </Text>
                       </View>
@@ -848,13 +882,13 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           paddingHorizontal: 12,
                           paddingVertical: 6,
                           borderRadius: 999,
-                          backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                          backgroundColor: bannerPillBg,
                           borderWidth: 1,
-                          borderColor: 'rgba(255, 255, 255, 0.2)',
+                          borderColor: bannerPillBorder,
                         }}
                       >
-                        <AppIcon name="Users" size={13} color="#FFFFFF" />
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
+                        <AppIcon name="Users" size={13} color={bannerFg} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: bannerFg }}>
                           {group.memberCount} {group.memberCount === 1 ? 'person' : 'people'}
                         </Text>
                       </View>
@@ -862,6 +896,8 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                   )}
                 </View>
               </View>
+                );
+              })()}
 
               {/* 2. Per-Person / Overall Group Status Line */}
               <View style={{ paddingHorizontal: 18, paddingTop: 14, gap: 4 }}>
@@ -1773,30 +1809,19 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                           <View style={{ flexDirection: 'row', gap: 8 }}>
                                             {canRemind ? (
                                               <TouchableOpacity
-                                                onPress={async () => {
-                                                  try {
-                                                    await sharedExpensesApi.sendPaymentReminder({
-                                                      targetUserId: debt.fromUserId!,
-                                                      groupId: group.id,
-                                                      amountMinor: debt.amountMinor,
-                                                      currency: debt.currency,
-                                                      message: `Friendly reminder for ${group.name}`,
-                                                    });
-                                                    toast.success(
-                                                      `Reminder sent to ${debt.fromDisplayName}.`,
-                                                      'Reminder Sent',
-                                                    );
-                                                  } catch (err: any) {
-                                                    const { title, message } = describeApiError(
-                                                      err,
-                                                      'send reminder',
-                                                    );
-                                                    toast.error(message, title);
-                                                  }
-                                                }}
+                                                onPress={(e)=>{const t=e.currentTarget as any;const scope={debtorId:debt.fromUserId!,groupId:group.id,currency:debt.currency};if(typeof t?.measureInWindow==='function'){t.measureInWindow((x:number,y:number,width:number,height:number)=>requests.open(scope,{x,y,width,height}));}else{requests.open(scope,{x:e.nativeEvent.pageX,y:e.nativeEvent.pageY});}}}
                                                 style={[
                                                   s.secondaryBtn,
-                                                  { paddingVertical: 6, paddingHorizontal: 14 },
+                                                  {
+                                                    paddingVertical: 6,
+                                                    paddingHorizontal: 12,
+                                                    borderRadius: 999,
+                                                    borderWidth: 1,
+                                                    borderColor: c.border,
+                                                    flexDirection: 'row',
+                                                    alignItems: 'center',
+                                                    gap: 5,
+                                                  },
                                                 ]}
                                                 delayPressIn={0}
                                               >
@@ -2250,6 +2275,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
           }
         }}
       />
+      {requests.sheet}
     </BottomSheetModal>
   );
 });

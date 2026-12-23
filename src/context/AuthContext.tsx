@@ -102,6 +102,15 @@ export interface AuthContextValue {
   unlockWithBiometrics: () => Promise<{
     success: boolean;
     cancelled?: boolean;
+    lockedOut?: boolean;
+    enrollmentChanged?: boolean;
+    errorMessage?: string;
+  }>;
+  confirmBiometricIdentity: () => Promise<{
+    success: boolean;
+    cancelled?: boolean;
+    lockedOut?: boolean;
+    enrollmentChanged?: boolean;
     errorMessage?: string;
   }>;
   unlockWithPin: (pin: string) => Promise<{
@@ -174,10 +183,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<boolean>(false);
 
   const backgroundTimestampRef = useRef<number | null>(null);
-  const isBiometricInFlightRef = useRef<boolean>(false);
+  const statusRef = useRef<AuthLifecycleStatus>('initializing');
+  const didUserUnlockThisSessionRef = useRef<boolean>(false);
+  const biometricInFlightCountRef = useRef<number>(0);
+  const biometricCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const biometricUnlockPromiseRef = useRef<Promise<{
+    success: boolean;
+    cancelled?: boolean;
+    lockedOut?: boolean;
+    enrollmentChanged?: boolean;
+    errorMessage?: string;
+  }> | null>(null);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    return () => {
+      if (biometricCooldownTimerRef.current !== null) {
+        clearTimeout(biometricCooldownTimerRef.current);
+        biometricCooldownTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const beginBiometricOp = useCallback(() => {
+    if (biometricCooldownTimerRef.current !== null) {
+      clearTimeout(biometricCooldownTimerRef.current);
+      biometricCooldownTimerRef.current = null;
+    }
+    biometricInFlightCountRef.current += 1;
+    backgroundTimestampRef.current = null;
+  }, []);
+
+  const endBiometricOp = useCallback(() => {
+    biometricInFlightCountRef.current = Math.max(
+      0,
+      biometricInFlightCountRef.current - 1,
+    );
+    if (biometricInFlightCountRef.current === 0) {
+      if (biometricCooldownTimerRef.current !== null) {
+        clearTimeout(biometricCooldownTimerRef.current);
+      }
+      // Keep grace active briefly so Android/iOS returning to 'active' right
+      // after closing the biometric prompt never records a spurious lock.
+      biometricCooldownTimerRef.current = setTimeout(() => {
+        biometricCooldownTimerRef.current = null;
+      }, 650);
+    }
+  }, []);
+
+  const isBiometricOpActive = useCallback(
+    () =>
+      biometricInFlightCountRef.current > 0 ||
+      biometricCooldownTimerRef.current !== null,
+    [],
+  );
 
   const handleSessionInvalidated = useCallback((reason?: string) => {
     backgroundTimestampRef.current = null;
+    didUserUnlockThisSessionRef.current = false;
     queryClient.clear();
     void secureStorage.clearAll().catch(() => undefined);
     setUser(null);
@@ -294,7 +360,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         );
         const shouldLock = hasBio || hasPin;
 
-        setStatus(shouldLock ? 'locked' : 'authenticated');
+        // Never slam the user back to the lock screen if they already unlocked
+        // while this background /auth/me check was in flight.
+        if (didUserUnlockThisSessionRef.current || statusRef.current === 'authenticated') {
+          if (!shouldLock && statusRef.current !== 'authenticated') {
+            setStatus('authenticated');
+          }
+        } else {
+          setStatus(shouldLock ? 'locked' : 'authenticated');
+        }
       } catch {
         if (!mounted) return;
         // apiClient clears credentials itself on a definitive rejection (terminal
@@ -318,7 +392,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
               localLock?.pinEnabled,
           );
           const shouldLock = hasBio || hasPin;
-          setStatus(shouldLock ? 'locked' : 'authenticated');
+          if (!didUserUnlockThisSessionRef.current && statusRef.current !== 'authenticated') {
+            setStatus(shouldLock ? 'locked' : 'authenticated');
+          }
         } else {
           setStatus('unauthenticated');
         }
@@ -338,7 +414,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       'change',
       (nextState: AppStateStatus) => {
         if (nextState === 'background') {
-          backgroundTimestampRef.current = Date.now();
+          if (!isBiometricOpActive()) {
+            backgroundTimestampRef.current = Date.now();
+          }
         } else if (nextState === 'active') {
           const bgAt = backgroundTimestampRef.current;
           backgroundTimestampRef.current = null;
@@ -346,7 +424,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
             status === 'authenticated' &&
             user &&
             bgAt &&
-            !isBiometricInFlightRef.current
+            !isBiometricOpActive()
           ) {
             const hasBio = Boolean(user.securityPreferences?.biometricEnabled);
             const hasPin = Boolean(user.securityPreferences?.pinEnabled);
@@ -370,7 +448,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       subscription.remove();
     };
-  }, [status, user]);
+  }, [isBiometricOpActive, status, user]);
 
   const applySessionPayload = useCallback(
     async (
@@ -654,6 +732,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [refreshProfile],
   );
 
+  const confirmBiometricIdentity = useCallback(async () => {
+    if (!user) {
+      return {
+        success: false,
+        errorMessage: 'No active account found. Please sign in again.',
+      };
+    }
+
+    if (biometricUnlockPromiseRef.current) {
+      return biometricUnlockPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      beginBiometricOp();
+      try {
+        const bioResult = await secureStorage.authenticateWithBiometrics(user.id);
+        if (!bioResult.success && bioResult.enrollmentChanged) {
+          await secureStorage.clearBiometricUnlock();
+        }
+        return bioResult;
+      } finally {
+        endBiometricOp();
+        biometricUnlockPromiseRef.current = null;
+      }
+    })();
+
+    biometricUnlockPromiseRef.current = promise;
+    return promise;
+  }, [beginBiometricOp, endBiometricOp, user]);
+
   const unlockWithBiometrics = useCallback(async () => {
     if (!user) {
       return {
@@ -662,40 +770,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     }
 
-    isBiometricInFlightRef.current = true;
-    try {
-      const bioResult = await secureStorage.authenticateWithBiometrics(user.id);
-      if (!bioResult.success) {
-        if (bioResult.enrollmentChanged) {
-          await secureStorage.clearBiometricUnlock();
-        }
-        return bioResult;
-      }
+    if (biometricUnlockPromiseRef.current) {
+      return biometricUnlockPromiseRef.current;
+    }
 
-      // Always verify valid backend session after local unlock
+    const promise = (async () => {
+      beginBiometricOp();
       try {
-        await refreshProfile();
-        setStatus('authenticated');
-        return { success: true };
-      } catch {
-        // The device owner just passed the OS biometric check. Unless apiClient
-        // has definitively rejected the session (and already cleared it), a
-        // failed profile sync — offline, 429, 5xx — must not sign them out.
-        if (apiClient.hasActiveSession()) {
+        const bioResult = await secureStorage.authenticateWithBiometrics(user.id);
+        if (!bioResult.success) {
+          if (bioResult.enrollmentChanged) {
+            await secureStorage.clearBiometricUnlock();
+          }
+          return bioResult;
+        }
+
+        backgroundTimestampRef.current = null;
+        didUserUnlockThisSessionRef.current = true;
+
+        // Always verify valid backend session after local unlock
+        try {
+          await refreshProfile();
           setStatus('authenticated');
           return { success: true };
+        } catch {
+          // The device owner just passed the OS biometric check. Unless apiClient
+          // has definitively rejected the session (and already cleared it), a
+          // failed profile sync — offline, 429, 5xx — must not sign them out.
+          if (apiClient.hasActiveSession()) {
+            setStatus('authenticated');
+            return { success: true };
+          }
+          didUserUnlockThisSessionRef.current = false;
+          return {
+            success: false,
+            errorMessage: 'Your session has expired. Please sign in again.',
+          };
         }
-        return {
-          success: false,
-          errorMessage: 'Your session has expired. Please sign in again.',
-        };
+      } finally {
+        endBiometricOp();
+        biometricUnlockPromiseRef.current = null;
       }
-    } finally {
-      setTimeout(() => {
-        isBiometricInFlightRef.current = false;
-      }, 500);
-    }
-  }, [refreshProfile, user]);
+    })();
+
+    biometricUnlockPromiseRef.current = promise;
+    return promise;
+  }, [beginBiometricOp, endBiometricOp, refreshProfile, user]);
 
   const unlockWithPin = useCallback(
     async (pin: string) => {
@@ -721,6 +841,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         if (serverUnavailable) {
           const localCheck = await secureStorage.verifyLocalPin(user.id, pin);
           if (localCheck.valid) {
+            backgroundTimestampRef.current = null;
+            didUserUnlockThisSessionRef.current = true;
             setStatus('authenticated');
             return { success: true };
           }
@@ -759,6 +881,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         }
       }
+      backgroundTimestampRef.current = null;
+      didUserUnlockThisSessionRef.current = true;
       setStatus('authenticated');
       return { success: true };
     },
@@ -767,6 +891,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const lockNow = useCallback(() => {
     if (status === 'authenticated') {
+      didUserUnlockThisSessionRef.current = false;
       setStatus('locked');
     }
   }, [status]);
@@ -786,7 +911,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (enable) {
-        await secureStorage.enrollBiometricUnlock(user.id, currentSessionId);
+        beginBiometricOp();
+        try {
+          await secureStorage.enrollBiometricUnlock(user.id, currentSessionId);
+        } finally {
+          endBiometricOp();
+        }
       } else {
         await secureStorage.clearBiometricUnlock();
       }
@@ -823,7 +953,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       await refreshProfile();
     },
-    [currentSessionId, refreshProfile, user],
+    [beginBiometricOp, currentSessionId, endBiometricOp, refreshProfile, user],
   );
 
   const completeBiometricOnboarding = useCallback(
@@ -1191,6 +1321,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       confirmPasswordReset,
       changePassword,
       unlockWithBiometrics,
+      confirmBiometricIdentity,
       unlockWithPin,
       lockNow,
       fetchSecurityPreferences,
@@ -1233,6 +1364,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       confirmPasswordReset,
       changePassword,
       unlockWithBiometrics,
+      confirmBiometricIdentity,
       unlockWithPin,
       lockNow,
       fetchSecurityPreferences,

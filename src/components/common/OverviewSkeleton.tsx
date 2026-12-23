@@ -62,15 +62,9 @@ export const OverviewSkeleton: React.FC<OverviewSkeletonProps> = ({
       <View style={styles.actionsRow}>
         {[0, 1, 2, 3].map((i) => (
           <View key={i} style={styles.actionItem}>
-            {i === 0 ? (
-              <View style={styles.actionCirclePrimary}>
-                <SkeletonBox width={22} height={22} borderRadius={11} tone="onDark" />
-              </View>
-            ) : (
-              <View style={styles.actionCircleSecondary}>
-                <SkeletonBox width={20} height={20} borderRadius={10} />
-              </View>
-            )}
+            <View style={styles.actionCircleSecondary}>
+              <SkeletonBox width={20} height={20} borderRadius={10} />
+            </View>
             <SkeletonBox width={46} height={11} borderRadius={5} />
           </View>
         ))}
@@ -86,24 +80,7 @@ export const OverviewSkeleton: React.FC<OverviewSkeletonProps> = ({
           {accountCards.map((i) => (
             <View
               key={i}
-              style={[
-                styles.accountMiniCard,
-                {
-                  borderTopWidth: 3,
-                  borderTopColor:
-                    i === 0
-                      ? isDark
-                        ? 'rgba(245, 138, 7, 0.45)'
-                        : 'rgba(245, 138, 7, 0.5)'
-                      : i === 1
-                      ? isDark
-                        ? 'rgba(16, 185, 129, 0.4)'
-                        : 'rgba(16, 185, 129, 0.45)'
-                      : isDark
-                      ? 'rgba(139, 92, 246, 0.4)'
-                      : 'rgba(139, 92, 246, 0.45)',
-                },
-              ]}
+              style={styles.accountMiniCard}
             >
               <View style={styles.accountMiniTop}>
                 <SkeletonBox width={30} height={30} borderRadius={10} />

@@ -10,10 +10,12 @@ import {
   View,
 } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
+import {useRequests} from './RequestSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
+import { paymentRequestsApi } from '../../api/paymentRequests';
 import { PersonBalanceView, SettlementPaymentMethod } from '../../api/groupsTypes';
 import { invalidateAllGroupsFinancialViews, usePeopleBalances } from '../../hooks/useGroupsQueries';
 import { describeApiError } from '../../utils/apiErrors';
@@ -85,6 +87,7 @@ export const PeopleBalancesSection: React.FC<{
   onHorizontalScrollLock?: (locked: boolean) => void;
   initialCount?: number;
 }> = React.memo(({ onOpenFriend, onHorizontalScrollLock }) => {
+  const requests=useRequests();
   const { colors: c, isDark } = useTheme();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const { user } = useAuth();
@@ -153,6 +156,29 @@ export const PeopleBalancesSection: React.FC<{
     isFull: boolean;
   }) => {
     if (!active) return;
+    // Debtor paying a real Artha user asks the owner to confirm instead of settling unilaterally.
+    if (
+      active.direction === 'YOU_PAY' &&
+      !active.row.person.isGuest &&
+      active.row.person.userId
+    ) {
+      try {
+        await paymentRequestsApi.reportPaidForPerson({
+          creditorId: active.row.person.userId,
+          currency: active.row.currency,
+        });
+        setActive(null);
+        invalidateAllGroupsFinancialViews(undefined, active.row.person.userId);
+        toast.success(
+          `We have asked ${active.row.person.displayName} to confirm your payment.`,
+          'Confirmation requested',
+        );
+      } catch (err: any) {
+        const { message } = describeApiError(err, 'ask for confirmation');
+        throw new Error(message);
+      }
+      return;
+    }
     try {
       const result = await balancesAndSettlementsApi.settleWithPerson({
         clientRequestId: generateClientTransactionId(),
@@ -185,7 +211,12 @@ export const PeopleBalancesSection: React.FC<{
     }
   };
 
-  const requestMoney = async (row: PersonRow) => {
+  const requestMoney = async (
+    row: PersonRow,
+    anchor?: { x: number; y: number; width?: number; height?: number },
+  ) => {
+    if (row.person.userId)
+      return requests.open({ debtorId: row.person.userId, currency: row.currency }, anchor);
     const amountLabel = formatPaise(abs(row.netMinor).toString(), {
       currencySymbol: getCurrencySymbol(row.currency),
     });
@@ -287,8 +318,31 @@ export const PeopleBalancesSection: React.FC<{
                 testID={`person-request-${row.key}`}
                 delayPressIn={0}
                 activeOpacity={0.78}
-                onPress={() => requestMoney(row)}
-                style={[s.secondaryBtn, { flex: 1, paddingVertical: 10 }]}
+                onPress={(e) => {
+                  const target = e.currentTarget as any;
+                  if (typeof target?.measureInWindow === 'function') {
+                    target.measureInWindow((x: number, y: number, width: number, height: number) => {
+                      void requestMoney(row, { x, y, width, height });
+                    });
+                  } else {
+                    void requestMoney(row, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY });
+                  }
+                }}
+                style={[
+                  s.secondaryBtn,
+                  {
+                    flex: 1,
+                    paddingVertical: 10,
+                    paddingHorizontal: 14,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  },
+                ]}
               >
                 <Text style={s.secondaryBtnText}>Request</Text>
               </TouchableOpacity>
@@ -460,6 +514,7 @@ export const PeopleBalancesSection: React.FC<{
         </View>
       ) : null}
 
+      {requests.sheet}
       <PayPersonSheet
         visible={Boolean(request)}
         request={request}

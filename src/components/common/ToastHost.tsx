@@ -82,7 +82,7 @@ export const ToastCard: React.FC<ToastCardProps> = ({
         toValue: 0,
         duration: item.duration,
         easing: Easing.linear,
-        useNativeDriver: false,
+        useNativeDriver: true,
       }).start();
     }
   }, [item.duration, progressAnim]);
@@ -149,11 +149,6 @@ export const ToastCard: React.FC<ToastCardProps> = ({
   const translateY = entranceAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [-60, 0],
-  });
-
-  const progressWidth = progressAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0%', '100%'],
   });
 
   return (
@@ -241,7 +236,9 @@ export const ToastCard: React.FC<ToastCardProps> = ({
           style={[
             styles.progressBarFill,
             {
-              width: progressWidth,
+              width: '100%',
+              transformOrigin: 'left center',
+              transform: [{ scaleX: progressAnim }],
               backgroundColor: visuals.accentColor,
             },
           ]}

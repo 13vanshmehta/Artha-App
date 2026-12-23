@@ -199,6 +199,10 @@ export class ArthaApiClient {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       'Content-Type': 'application/json',
+      'X-Artha-Client': 'artha-app',
+      ...(APP_CONFIG.CLIENT_GATE_KEY
+        ? { 'X-Artha-App-Key': APP_CONFIG.CLIENT_GATE_KEY }
+        : {}),
     };
 
     if (authenticated && currentSession?.accessToken) {
@@ -226,7 +230,7 @@ export class ArthaApiClient {
     } catch (primaryErr) {
       clearTimeout(timer);
       const isJest = Boolean((globalThis as Record<string, unknown>).jest);
-      if (typeof __DEV__ !== 'undefined' && __DEV__ && !isJest) {
+      if (typeof __DEV__ !== 'undefined' && __DEV__ && !isJest && method==='GET') {
         const fallbackBaseUrls = [
           APP_CONFIG.API_BASE_URL,
           'http://localhost:3000/api/v1',
@@ -273,7 +277,7 @@ export class ArthaApiClient {
 
         if (typeof __DEV__ !== 'undefined' && __DEV__ && !isJest) {
           console.warn(
-            `[Artha ApiClient] ${isAbort ? 'Timeout' : 'Network request failed'} for ${method} ${this.baseUrl}${path}:`,
+            `[Artha ApiClient] ${isAbort ? 'Timeout' : 'Network request failed'} for ${method}:`,
             primaryErr,
           );
         }
@@ -384,6 +388,10 @@ export class ArthaApiClient {
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
+          'X-Artha-Client': 'artha-app',
+          ...(APP_CONFIG.CLIENT_GATE_KEY
+            ? { 'X-Artha-App-Key': APP_CONFIG.CLIENT_GATE_KEY }
+            : {}),
         },
         body: JSON.stringify({ refreshToken: current.refreshToken }),
         signal: controller.signal,

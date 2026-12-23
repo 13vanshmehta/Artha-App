@@ -32,6 +32,9 @@ export function formatPlatformBiometryLabel(
     }
     return 'Face ID';
   }
+  if (supportedBiometry === 'Device PIN') {
+    return 'Device PIN';
+  }
   // Android devices support both Fingerprint and Face Unlock (whichever is enrolled, or both)
   return 'Fingerprint / Face Unlock';
 }
@@ -41,6 +44,8 @@ export interface StoredUserSummary {
   displayName: string;
   email: string;
   phoneNumber?: string | null;
+  phoneVerified?: boolean;
+  phoneVerifiedAt?: string | null;
   /** UPI ID (VPA) shown to people who owe you, so they can pay in one tap. */
   upiId?: string | null;
   avatarUrl?: string | null;
@@ -192,6 +197,7 @@ export class SecureStorageService {
         if (res?.biometricAvailable || res?.deviceCredentialAvailable) {
           return res.label || 'Fingerprint / Face Unlock';
         }
+        return null;
       }
       const biometryType = await Keychain.getSupportedBiometryType();
       return biometryType ? String(biometryType) : null;
@@ -203,7 +209,7 @@ export class SecureStorageService {
   async enrollBiometricUnlock(userId: string, sessionId: string): Promise<boolean> {
     const isJest = typeof jest !== 'undefined';
     const supported = await this.getSupportedBiometryType();
-    if (!supported && isJest) {
+    if (!supported) {
       throw new Error(
         'Biometric authentication is not available or not enrolled on this device.',
       );
@@ -254,10 +260,14 @@ export class SecureStorageService {
       const verifyRes = await this.authenticateWithBiometrics(userId);
       if (!verifyRes.success) {
         await this.clearBiometricUnlock();
-        throw new Error(
+        const err = new Error(
           verifyRes.errorMessage ||
             'System biometric or device PIN verification was not completed.',
-        );
+        ) as Error & { code?: string };
+        if (verifyRes.cancelled) {
+          err.code = 'BIOMETRIC_CANCELLED';
+        }
+        throw err;
       }
     }
 
@@ -316,17 +326,21 @@ export class SecureStorageService {
             title: 'Unlock Artha',
             subtitle: 'Verify with Face ID or Passcode',
             description: 'Use Face ID or your device passcode',
+            cancel: 'Cancel',
           }
         : {
             title: 'Unlock Artha',
             subtitle: 'Verify with Fingerprint, Face, or PIN',
             description:
               'Use your fingerprint, face unlock, or screen lock PIN',
+            cancel: 'Cancel',
           };
 
     const promptConfig = {
       service: BIOMETRIC_SERVICE,
-      accessControl,
+      ...(Platform.OS === 'ios'
+        ? {}
+        : { accessControl }),
       ...(Platform.OS === 'ios' && !isJest
         ? {
             authenticationType:
@@ -339,9 +353,24 @@ export class SecureStorageService {
     try {
       let credentials = await Keychain.getGenericPassword(promptConfig);
 
-      // If locked via App Lock before a BIOMETRIC_SERVICE entry existed on device,
-      // initialize it with BIOMETRY_ANY_OR_DEVICE_PASSCODE and trigger the system prompt
+      // Only initialize BIOMETRIC_SERVICE when the Keychain entry genuinely does
+      // not exist. On iOS, getGenericPassword can also return `false` when the
+      // user cancels/fails authentication — re-prompting immediately causes a
+      // glitchy double Face ID sheet.
       if ((!credentials || !credentials.password) && !isJest) {
+        let entryExists = false;
+        if (typeof Keychain.hasGenericPassword === 'function') {
+          entryExists = await Keychain.hasGenericPassword({
+            service: BIOMETRIC_SERVICE,
+          }).catch(() => false);
+        }
+        if (entryExists) {
+          return {
+            success: false,
+            cancelled: true,
+            errorMessage: 'Biometric authentication was cancelled.',
+          };
+        }
         const secretPayload = JSON.stringify({
           userId: expectedUserId,
           sessionId: 'system-device-lock',
@@ -375,11 +404,21 @@ export class SecureStorageService {
 
       return { success: true };
     } catch (err) {
+      const errCode =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '').toLowerCase()
+          : '';
       const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      const combined = `${errCode} ${msg}`;
       if (
-        msg.includes('cancel') ||
-        msg.includes('user canceled') ||
-        msg.includes('-128')
+        combined.includes('cancel') ||
+        combined.includes('dismiss') ||
+        combined.includes('user fallback') ||
+        combined.includes('system cancel') ||
+        combined.includes('-128') ||
+        errCode === '-2' ||
+        errCode === '-3' ||
+        errCode === '-4'
       ) {
         return {
           success: false,
@@ -387,7 +426,11 @@ export class SecureStorageService {
           errorMessage: 'Biometric authentication was cancelled.',
         };
       }
-      if (msg.includes('lockout') || msg.includes('too many attempts')) {
+      if (
+        combined.includes('lockout') ||
+        combined.includes('too many attempts') ||
+        errCode === '-8'
+      ) {
         return {
           success: false,
           lockedOut: true,
@@ -395,7 +438,26 @@ export class SecureStorageService {
             'Biometrics temporarily locked due to too many failed attempts. Please use your PIN or password.',
         };
       }
-      if (msg.includes('biometry') || msg.includes('changed')) {
+      if (
+        combined.includes('not enrolled') ||
+        combined.includes('not available') ||
+        combined.includes('passcode not set') ||
+        combined.includes('no biometrics') ||
+        errCode === '-6' ||
+        errCode === '-7'
+      ) {
+        return {
+          success: false,
+          errorMessage:
+            'Biometric authentication is not available or not enrolled on this device.',
+        };
+      }
+      if (
+        combined.includes('enrollment changed') ||
+        combined.includes('permanently invalidated') ||
+        combined.includes('invalidated') ||
+        combined.includes('changed')
+      ) {
         return {
           success: false,
           enrollmentChanged: true,

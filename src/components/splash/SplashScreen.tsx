@@ -12,7 +12,6 @@ import {
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Logo } from '../common/Logo';
-import { AuthContext } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useThemedStyles } from '../../theme/useThemedStyles';
 import { Palette } from '../../theme/colors';
@@ -69,10 +68,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   const styles = useThemedStyles(makeStyles);
   const safeAreaInsets = React.useContext(SafeAreaInsetsContext);
   const insets = safeAreaInsets ?? { top: 0, bottom: 0, left: 0, right: 0 };
-  const auth = React.useContext(AuthContext);
-  const user = auth?.user;
-  const status = auth?.status;
-  const unlockWithBiometrics = auth?.unlockWithBiometrics;
   const isExitingRef = useRef(false);
   const containerOpacity = useRef(new Animated.Value(1)).current;
 
@@ -184,21 +179,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       choreography.stop();
     };
   }, [shouldAnimate, ringsAnim, titleAnim, word1Anim, word2Anim, word3Anim, curveAnim]);
-
-  // Biometric authentication during splash screen:
-  // If user is logged in & biometric is enabled, trigger biometric right on the splash screen
-  useEffect(() => {
-    if (isJest || showActions) return;
-    const biometricEnabled = Boolean(user?.securityPreferences?.biometricEnabled);
-
-    if (status === 'locked' && biometricEnabled && unlockWithBiometrics) {
-      unlockWithBiometrics().then((res) => {
-        if (res.success) {
-          triggerExit();
-        }
-      });
-    }
-  }, [isJest, showActions, user?.securityPreferences?.biometricEnabled, status, unlockWithBiometrics, triggerExit]);
 
   // Loader progress animation (if showFooterLoader is true)
   useEffect(() => {

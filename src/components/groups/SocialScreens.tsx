@@ -21,9 +21,11 @@ import {
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { BottomSheetModal } from '../common/BottomSheetModal';
-import { FriendsListSkeleton, FriendsScreenSkeleton } from '../common/Skeleton';
+import { FriendsListSkeleton, FriendsScreenSkeleton, SkeletonBox } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import { useTheme } from '../../context/ThemeContext';
+import {normalizePhoneE164,openFriendInvitation,shareMessage,buildFriendInvitationMessage} from '../../services/whatsapp';
+import {paymentRequestsApi} from '../../api/paymentRequests';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -169,7 +171,7 @@ const FriendsRadialFab: React.FC<FriendsRadialFabProps> = React.memo(
           key: 'contacts',
           testID: 'friends-fab-contacts',
           label: 'Find by Contacts',
-          icon: 'BookUser' as const,
+          icon: 'ContactRound' as const,
           tx: -58,
           ty: -58,
           badge: 0,
@@ -489,31 +491,6 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
       setRefreshing(false);
     }
   }, [refetch, refetchRequests, refetchPeople]);
-
-  const handleInviteShare = useCallback(async () => {
-    const profileLink =
-      myProfile?.shareUrl ||
-      myProfile?.qrPayload ||
-      (myProfile?.username
-        ? `artha://u/${myProfile.username}`
-        : user?.id
-          ? `artha://u/${user.id}`
-          : 'artha://');
-    const senderName = user?.displayName || 'me';
-    try {
-      await Share.share({
-        title: 'Join me on Artha',
-        message: [
-          `Hey! Add ${senderName} on Artha — Know. Spend. Grow.`,
-          `Split group trips, bills, and track balances effortlessly.`,
-          ``,
-          `Connect here: ${profileLink}`,
-        ].join('\n'),
-      });
-    } catch {
-      // Share sheet dismissed
-    }
-  }, [myProfile?.qrPayload, myProfile?.shareUrl, myProfile?.username, user?.displayName, user?.id]);
 
   const rawConnections = data?.items ?? [];
   const incomingCount = requestsData?.incoming?.length ?? 0;
@@ -1139,11 +1116,7 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
       topLabel="FRIENDS"
       title="Friends"
       subtitle={sheetSubtitle}
-      rightActionLabel="Invite"
-      rightActionIcon="Share2"
-      onRightActionPress={handleInviteShare}
       closeButtonTestID="friends-close-btn"
-      rightActionTestID="friends-invite-btn"
       testID="friends-screen-sheet"
     >
       <View style={{ flex: 1 }}>
@@ -1520,10 +1493,8 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
   onOpenUserProfile,
 }) => {
   const { colors: c, isDark } = useTheme();
-  const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
-  const { data: connectionsData } = useConnections();
-  const { data: myProfile } = useMySocialProfile();
+  const {user:viewer}=useAuth();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PublicUserSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1532,6 +1503,28 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
 
   // Device Contacts state
   const [contacts, setContacts] = useState<DeviceContactItem[]>([]);
+  const contactRun = useRef(0);
+  const [checkedNumbers, setCheckedNumbers] = useState<Set<string>>(new Set());
+  const matchNumbers = async (items: DeviceContactItem[]) => {
+    const generation = contactRun.current;
+    setContactsLoading(true);
+    try {
+      const matches = await socialApi.matchContacts(
+        items.map(item => ({ contactId: item.recordID, phones: [item.phone!] })),
+      );
+      if (generation !== contactRun.current) return;
+      setMatchedByContactId(previous => {
+        const updated = { ...previous };
+        for (const item of items) delete updated[item.recordID];
+        return { ...updated, ...matches };
+      });
+      setCheckedNumbers(previous => new Set([...previous, ...items.map(item => item.recordID)]));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Please try again.', 'Contact matching');
+    } finally {
+      if (generation === contactRun.current) setContactsLoading(false);
+    }
+  };
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsPermission, setContactsPermission] = useState<'unknown' | 'granted' | 'denied' | 'blocked'>('unknown');
   const [contactBusyId, setContactBusyId] = useState<string | null>(null);
@@ -1539,6 +1532,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
   const abortRef = useRef<AbortController | null>(null);
 
   const loadDeviceContacts = useCallback(async () => {
+    const generation = ++contactRun.current;
     setContactsLoading(true);
     try {
       let granted = true;
@@ -1559,10 +1553,11 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
       } else {
         const Contacts = require('react-native-contacts');
         const perm = await (Contacts.default ?? Contacts).requestPermission();
-        granted = perm === 'authorized';
+        granted = perm === 'authorized'||perm==='limited';
         blocked = perm === 'denied';
       }
 
+      if (generation !== contactRun.current) return;
       if (!granted) {
         setContactsPermission(blocked ? 'blocked' : 'denied');
         setContacts([]);
@@ -1572,7 +1567,8 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
       setContactsPermission('granted');
       const ContactsMod = require('react-native-contacts');
       const Contacts = ContactsMod.default ?? ContactsMod;
-      const rawList = await Contacts.getAll();
+      const rawList = await Contacts.getAllWithoutPhotos();
+      if (generation !== contactRun.current) return;
       const normalized: DeviceContactItem[] = (Array.isArray(rawList) ? rawList : [])
         .map((ct: any) => {
           const name =
@@ -1599,32 +1595,54 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
         .filter((ct) => ct.phone || ct.email)
         .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
-      setContacts(normalized);
+      const unique=new Map<string,DeviceContactItem>();
+      for(const contact of normalized){
+        for(const raw of (contact as DeviceContactItem & {phones:string[]}).phones){
+          const phone=normalizePhoneE164(raw);
+          if(phone&&phone!==normalizePhoneE164(viewer?.phoneNumber)&&!unique.has(phone))unique.set(phone,{...contact,recordID:String(unique.size),phone});
+        }
+      }
+      const local=[...unique.values()];
+      setContacts(local);
+      setMatchedByContactId({});
+      setCheckedNumbers(new Set());
+      setContactsLoading(false);
 
-      // Batch-match device contacts against discoverable Artha users
-      if (normalized.length > 0) {
-        const payload = normalized.slice(0, 500).map((ct: any) => ({
-          contactId: ct.recordID,
-          phones: ct.phones ?? (ct.phone ? [ct.phone] : []),
-          emails: ct.emails ?? (ct.email ? [ct.email] : []),
-        }));
-        socialApi
-          .matchContacts(payload)
-          .then((matches) => {
-            setMatchedByContactId(matches);
-          })
-          .catch(() => {});
+      // Automatically check which contacts are already on Artha in the background so rows show Connect vs Invite directly.
+      const batchSize = 100;
+      for (let i = 0; i < local.length; i += batchSize) {
+        if (generation !== contactRun.current) return;
+        const batch = local.slice(i, i + batchSize).filter(ct => Boolean(ct.phone));
+        if (batch.length === 0) continue;
+        try {
+          const matches = await socialApi.matchContacts(
+            batch.map(ct => ({ contactId: ct.recordID, phones: [ct.phone!] })),
+          );
+          if (generation !== contactRun.current) return;
+          setMatchedByContactId(prev => ({ ...prev, ...matches }));
+          setCheckedNumbers(prev => new Set([...prev, ...batch.map(ct => ct.recordID)]));
+        } catch {
+          // Non-fatal: unmatched contacts cleanly fall back to Invite.
+        }
       }
     } catch {
-      setContactsPermission('denied');
+      if (generation === contactRun.current) setContactsPermission('denied');
     } finally {
       setContactsLoading(false);
     }
-  }, []);
+  }, [viewer?.phoneNumber]);
 
   useEffect(() => {
-    if (visible) {
-      loadDeviceContacts();
+    if (!visible) {
+      contactRun.current++;
+      setContacts([]);
+      setCheckedNumbers(new Set());
+      setMatchedByContactId({});
+      setContactsPermission('unknown');
+      setContactsLoading(false);
+      setQuery('');
+    } else {
+      void loadDeviceContacts();
     }
   }, [visible, loadDeviceContacts]);
 
@@ -1643,6 +1661,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
     setErrorMsg(null);
 
     try {
+      if(/^[+\d ()-]+$/.test(trimmed)){setResults([]);return}
       const res = await socialApi.searchUsers(trimmed, null, 15, controller.signal);
       setResults(res.items);
     } catch (err: any) {
@@ -1657,10 +1676,16 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
   useEffect(() => {
     if (!visible) return;
     const timer = setTimeout(() => {
-      runSearch(query);
+      if (contactsPermission === 'granted' && !query.startsWith('@')) {
+        abortRef.current?.abort();
+        setResults([]);
+        setErrorMsg(null);
+      } else {
+        runSearch(query);
+      }
     }, 350);
     return () => clearTimeout(timer);
-  }, [query, visible, runSearch]);
+  }, [query, visible, runSearch, contactsPermission]);
 
   const filteredContacts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1673,19 +1698,17 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
     );
   }, [contacts, query]);
 
-  const connectedNameSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const conn of connectionsData?.items ?? []) {
-      set.add(conn.displayName.trim().toLowerCase());
-    }
-    return set;
-  }, [connectionsData?.items]);
+
 
   const handleContactAction = async (ct: DeviceContactItem) => {
     if (contactBusyId) return;
     const existingMatch = matchedByContactId[ct.recordID];
     if (existingMatch) {
-      if (existingMatch.connectionStatus === ConnectionStatus.NONE) {
+      if(existingMatch.connectionStatus===ConnectionStatus.REQUEST_RECEIVED&&existingMatch.requestId){
+        setContactBusyId(ct.recordID);
+        try{await socialApi.acceptConnectionRequest(existingMatch.requestId);invalidateAllSocialViews();setMatchedByContactId(prev=>({...prev,[ct.recordID]:{...existingMatch,connectionStatus:ConnectionStatus.CONNECTED}}))}
+        catch{toast.error('Refresh contacts and try again.','Could not accept request')}finally{setContactBusyId(null)}
+      }else if (existingMatch.connectionStatus === ConnectionStatus.NONE) {
         await handleSendRequest(existingMatch);
         setMatchedByContactId((prev) => ({
           ...prev,
@@ -1699,50 +1722,10 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
 
     setContactBusyId(ct.recordID);
     try {
-      const lookup = ct.email || ct.phone || '';
-      if (lookup) {
-        const res = await socialApi.searchUsers(lookup, null, 5);
-        if (res.items.length > 0) {
-          const found = res.items[0];
-          setMatchedByContactId((prev) => ({ ...prev, [ct.recordID]: found }));
-          if (found.connectionStatus === ConnectionStatus.NONE) {
-            const req = await socialApi.sendConnectionRequest(found.id);
-            setMatchedByContactId((prev) => ({
-              ...prev,
-              [ct.recordID]: {
-                ...found,
-                connectionStatus: ConnectionStatus.REQUEST_SENT,
-                requestId: req.id,
-              },
-            }));
-            invalidateAllSocialViews();
-            toast.success(`Friend request sent to ${found.displayName}!`, 'Added');
-          } else {
-            onOpenUserProfile(found.id);
-          }
-          return;
-        }
-      }
-
-      // Not on Artha yet -> Invite via Share sheet with real artha:// profile link
-      const profileLink =
-        myProfile?.shareUrl ||
-        myProfile?.qrPayload ||
-        (myProfile?.username
-          ? `artha://u/${myProfile.username}`
-          : user?.id
-            ? `artha://u/${user.id}`
-            : 'artha://');
-      const senderName = user?.displayName || 'me';
-      await Share.share({
-        title: 'Join me on Artha',
-        message: [
-          `Hey ${ct.displayName}! Join ${senderName} on Artha — Know. Spend. Grow.`,
-          `Split expenses and track finances together.`,
-          ``,
-          `Tap to connect as friends: ${profileLink}`,
-        ].join('\n'),
-      });
+      const recipientPhoneE164=normalizePhoneE164(ct.phone)??undefined;
+      const {invitationUrl}=await paymentRequestsApi.createFriendInvitation(recipientPhoneE164);
+      const input={recipientPhoneE164,recipientFirstName:ct.displayName===ct.phone?'there':ct.displayName,invitationUrl};
+      if(!(await openFriendInvitation(input)).ok&&recipientPhoneE164)await shareMessage(buildFriendInvitationMessage(input));
     } catch (err: any) {
       const { title, message } = describeApiError(err, 'invite contact');
       toast.error(message, title);
@@ -1922,7 +1905,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search contacts by name"
+                placeholder="Name or mobile number"
                 placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.5)' : '#8E99A9'}
                 style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 0 }}
                 autoCapitalize="none"
@@ -1942,6 +1925,8 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
               )}
             </View>
 
+            {normalizePhoneE164(query)&&<TouchableOpacity style={s.secondaryBtn} onPress={async()=>{try{const {manual}=await socialApi.matchContacts([{contactId:'manual',phones:[query]}]);if(manual)onOpenUserProfile(manual.id);else setContacts([{displayName:query,phone:query,email:null,recordID:'manual',avatarUrl:null}])}catch(err){toast.error(err instanceof Error?err.message:'Try again','Find friend')}}}><Text style={s.secondaryBtnText}>Find by number</Text></TouchableOpacity>}
+            {contacts[0]?.recordID==='manual'&&<TouchableOpacity style={s.secondaryBtn} onPress={()=>handleContactAction(contacts[0])}><Text style={s.secondaryBtnText}>Invite {contacts[0].phone} via WhatsApp</Text></TouchableOpacity>}
             {/* Artha Search Matches when typing */}
             {query.trim().length >= 2 && (loading || results.length > 0 || errorMsg) ? (
               <View style={{ gap: 8 }}>
@@ -1989,7 +1974,32 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
 
             {/* Device Contacts List */}
             {contactsLoading ? (
-              <GroupsLoadingBlock label="Loading device contacts..." />
+              <View style={{ gap: 10 }}>
+                {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+                  <View
+                    key={idx}
+                    style={[
+                      s.card,
+                      {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: 12,
+                        gap: 10,
+                      },
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                      <SkeletonBox width={42} height={42} borderRadius={21} />
+                      <View style={{ flex: 1, gap: 6 }}>
+                        <SkeletonBox width={idx % 2 === 0 ? '58%' : '46%'} height={14} borderRadius={6} />
+                        <SkeletonBox width="38%" height={11} borderRadius={5} />
+                      </View>
+                    </View>
+                    <SkeletonBox width={66} height={32} borderRadius={10} />
+                  </View>
+                ))}
+              </View>
             ) : contactsPermission === 'denied' || contactsPermission === 'blocked' ? (
               <GroupsEmptyState
                 icon="Users"
@@ -2011,7 +2021,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                 description={
                   query
                     ? 'Try a different name, phone number, or @username.'
-                    : 'Your device contacts with phone numbers or emails will appear here.'
+                    : 'Add contacts on this device to find or invite friends.'
                 }
               />
             ) : (
@@ -2028,8 +2038,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                 renderItem={({ item }) => {
                   const matched = matchedByContactId[item.recordID];
                   const isAlreadyConnected =
-                    matched?.connectionStatus === ConnectionStatus.CONNECTED ||
-                    connectedNameSet.has(item.displayName.trim().toLowerCase());
+                    matched?.connectionStatus === ConnectionStatus.CONNECTED;
                   const isRequested = matched?.connectionStatus === ConnectionStatus.REQUEST_SENT;
                   const isBusy = contactBusyId === item.recordID;
 
@@ -2056,7 +2065,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                             {item.displayName}
                           </Text>
                           <Text style={{ fontSize: 12, color: c.textMuted }} numberOfLines={1}>
-                            {item.phone || item.email}
+                            {matched?.displayName ? matched.displayName+' · ':''}{item.phone || item.email}
                           </Text>
                         </View>
                       </View>
@@ -2071,7 +2080,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                           }}
                         >
                           <Text style={{ fontSize: 12, fontWeight: '700', color: c.positive }}>
-                            Added
+                            Connected
                           </Text>
                         </View>
                       ) : isRequested ? (
@@ -2109,7 +2118,13 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                               color: matched ? c.onAccent : c.accent,
                             }}
                           >
-                            {isBusy ? '...' : matched ? 'Add' : 'Invite'}
+                            {isBusy
+                              ? '...'
+                              : matched?.connectionStatus === ConnectionStatus.REQUEST_RECEIVED
+                              ? 'Accept'
+                              : matched
+                              ? 'Connect'
+                              : 'Invite'}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -3467,7 +3482,6 @@ export const PrivacyAndSocialSettingsModal: React.FC<PrivacyAndSocialSettingsMod
                     ['discoverableByUsername', 'Findable by @username'],
                     ['discoverableByDisplayName', 'Findable by display name'],
                     ['discoverableByEmail', 'Findable by exact email'],
-                    ['discoverableByPhone', 'Findable by exact phone'],
                     ['allowPaymentReminders', 'Allow payment reminders'],
                   ] as Array<[keyof PrivacySettings, string]>
                 ).map(([key, label]) => (

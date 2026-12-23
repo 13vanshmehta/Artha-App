@@ -197,7 +197,7 @@ describe('GroupsScreen Component', () => {
       .flat()
       .join(' ');
     expect(allText).toContain('Goa Trip');
-    expect(allText).toContain("You'll get back");
+    expect(allText).toContain('Receivable');
     expect(allText).toContain('1,500');
   });
 

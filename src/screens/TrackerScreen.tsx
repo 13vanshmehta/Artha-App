@@ -20,9 +20,10 @@ import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
-import { RecentDayGroup, Transaction, TransactionType } from '../api/types';
+import { HomeDashboardData, RecentDayGroup, Transaction, TransactionType } from '../api/types';
 import { transactionsApi } from '../api/transactions';
 import { analyticsApi } from '../api/analytics';
+import { homeApi } from '../api/home';
 import { queryClient } from '../state/queryClient';
 import {
   formatCurrentHeaderDate,
@@ -109,12 +110,15 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
     [selectedDate],
   );
 
-  // Server state: selected day transactions & whole-month totals
+  // Server state: selected day transactions, whole-month totals & cached Home balance/limit
   const [dayGroups, setDayGroups] = useState<RecentDayGroup[]>([]);
   const [monthlyTotals, setMonthlyTotals] = useState<{ spent: number; income: number }>({
     spent: 0,
     income: 0,
   });
+  const [homeOverview, setHomeOverview] = useState<HomeDashboardData | null>(
+    () => queryClient.getEntry<HomeDashboardData>(['home'])?.data ?? null,
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,6 +192,22 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
           0,
         );
 
+        const cachedHome = queryClient.getEntry<HomeDashboardData>(['home'])?.data ?? null;
+        if (cachedHome) {
+          setHomeOverview(cachedHome);
+        }
+        if (refresh || !cachedHome) {
+          homeApi
+            .getHomeData()
+            .then((homeRes) => {
+              if (homeRes) {
+                setHomeOverview(homeRes);
+                queryClient.setQueryData(['home'], homeRes);
+              }
+            })
+            .catch(() => null);
+        }
+
         const [res, summaryRes] = await Promise.all([
           transactionsApi.getTransactions({
             startDate: dateKey,
@@ -247,11 +267,18 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
   useEffect(() => {
     fetchRecent();
 
-    // Subscribe to queryClient cache invalidations on ['transactions']
-    const unsubscribe = queryClient.subscribe(['transactions'], () => {
+    // Subscribe to queryClient cache invalidations on ['transactions'] and ['home']
+    const unsubscribeTx = queryClient.subscribe(['transactions'], () => {
       fetchRecent(true);
     });
-    return () => unsubscribe();
+    const unsubscribeHome = queryClient.subscribe(['home'], () => {
+      const next = queryClient.getEntry<HomeDashboardData>(['home'])?.data ?? null;
+      if (next) setHomeOverview(next);
+    });
+    return () => {
+      unsubscribeTx();
+      unsubscribeHome();
+    };
   }, [fetchRecent]);
 
   const handleRefresh = useCallback(async () => {
@@ -302,10 +329,6 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
   const totalTransactionCount = useMemo(() => {
     return dayGroups.reduce((acc, d) => acc + (d.transactions?.length || 0), 0);
   }, [dayGroups]);
-
-  const filteredTotalCount = useMemo(() => {
-    return filteredDayGroups.reduce((acc, d) => acc + (d.transactions?.length || 0), 0);
-  }, [filteredDayGroups]);
 
   const canGoPrevDay = selectedDate.getTime() > minJoinDate.getTime();
   const canGoNextDay = selectedDate.getTime() < todayDate.getTime();
@@ -365,36 +388,58 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
       0,
     );
 
-    const statusTone: 'good' | 'warn' | 'over' | 'neutral' =
+    const goal = homeOverview?.spendGoal ?? null;
+    const hasLimit = Boolean(goal && goal.monthlyLimit > 0);
+    const limitAmount = goal?.monthlyLimit ?? 0;
+    const limitRemaining = hasLimit ? limitAmount - spent : 0;
+    const limitUsedPct = hasLimit ? Math.min(100, Math.round((spent / limitAmount) * 100)) : 0;
+    const hasNetBalance =
+      typeof homeOverview?.accountSummary?.totalBalance === 'number' &&
+      Number.isFinite(homeOverview.accountSummary.totalBalance);
+    const netBalance = hasNetBalance
+      ? homeOverview!.accountSummary.totalBalance
+      : netFlow;
+    const accountCount = homeOverview?.accountSummary?.accountCount ?? 0;
+
+    const statusTone: 'good' | 'moderate' | 'warn' | 'over' | 'neutral' =
       income <= 0
         ? 'neutral'
-        : spent > income
+        : spentPct >= 100
         ? 'over'
-        : spentPct >= 75
+        : spentPct >= 70
         ? 'warn'
+        : spentPct >= 40
+        ? 'moderate'
         : 'good';
 
     const statusLabel =
       income <= 0
         ? `${totalTransactionCount} ${totalTransactionCount === 1 ? 'txn' : 'txns'} · ${dayShortLabel}`
-        : netFlow >= 0
-        ? `${savingsPct}% saved`
-        : `Over ${Math.abs(savingsPct)}%`;
+        : `${spentPct}% spent`;
 
     return {
       isToday,
       monthYearLabel,
+      monthShortLabel: selectedDate
+        .toLocaleDateString('en-IN', { month: 'short' })
+        .toUpperCase(),
       dayShortLabel,
       spent,
       income,
       netFlow,
+      netBalance,
+      hasNetBalance,
+      accountCount,
+      hasLimit,
+      limitAmount,
+      limitRemaining,
       barPct,
       dailyAvg,
       selectedDaySpent,
       statusTone,
       statusLabel,
     };
-  }, [selectedDate, todayDate, monthlyTotals, dayGroups, totalTransactionCount]);
+  }, [selectedDate, todayDate, monthlyTotals, homeOverview, dayGroups, totalTransactionCount]);
 
   const [heroSize, setHeroSize] = useState({ width: 358, height: 132 });
 
@@ -499,6 +544,8 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
                 styles.heroBadge,
                 trackerHero.statusTone === 'good'
                   ? styles.heroBadgeGood
+                  : trackerHero.statusTone === 'moderate'
+                  ? styles.heroBadgeModerate
                   : trackerHero.statusTone === 'warn'
                   ? styles.heroBadgeWarn
                   : trackerHero.statusTone === 'over'
@@ -512,9 +559,11 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
                   {
                     backgroundColor:
                       trackerHero.statusTone === 'good'
-                        ? '#34D399'
-                        : trackerHero.statusTone === 'warn'
+                        ? '#FDE047'
+                        : trackerHero.statusTone === 'moderate'
                         ? '#FBBF24'
+                        : trackerHero.statusTone === 'warn'
+                        ? '#F97316'
                         : trackerHero.statusTone === 'over'
                         ? '#FB7185'
                         : isDark
@@ -538,8 +587,10 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
                       trackerHero.statusTone === 'over'
                         ? '#FB7185'
                         : trackerHero.statusTone === 'warn'
+                        ? '#F97316'
+                        : trackerHero.statusTone === 'moderate'
                         ? '#FBBF24'
-                        : '#34D399',
+                        : '#FDE047',
                   },
                 ]}
               />
@@ -552,14 +603,22 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
 
           <View style={styles.heroDivider} />
 
-          {/* 3-Column Footer: Income (no +) | Net (no +/-) | Today (no · count) */}
+          {/* 3-Column Footer: Net Balance | Net Spent | Limit (or Income) */}
           <View style={styles.heroStatsRow}>
             <View style={styles.heroStatItem}>
               <Text style={styles.heroStatLabel} numberOfLines={1}>
-                Income
+                Net Balance
               </Text>
-              <Text style={[styles.heroStatValue, styles.heroStatPositive]} numberOfLines={1} adjustsFontSizeToFit>
-                ₹{trackerHero.income.toLocaleString('en-IN')}
+              <Text
+                style={[
+                  styles.heroStatValue,
+                  trackerHero.netBalance < 0 ? styles.heroStatNegative : null,
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {trackerHero.netBalance < 0 ? '−' : ''}₹
+                {Math.abs(trackerHero.netBalance).toLocaleString('en-IN')}
               </Text>
             </View>
 
@@ -567,17 +626,19 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
 
             <View style={styles.heroStatItem}>
               <Text style={styles.heroStatLabel} numberOfLines={1}>
-                Net
+                Net Spent
               </Text>
               <Text
                 style={[
                   styles.heroStatValue,
-                  trackerHero.netFlow >= 0 ? styles.heroStatPositive : styles.heroStatNegative,
+                  trackerHero.hasLimit && trackerHero.limitRemaining < 0
+                    ? styles.heroStatNegative
+                    : null,
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                ₹{Math.abs(trackerHero.netFlow).toLocaleString('en-IN')}
+                ₹{trackerHero.spent.toLocaleString('en-IN')}
               </Text>
             </View>
 
@@ -589,13 +650,28 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
               activeOpacity={0.75}
               onPress={() => setHistoryModalVisible(true)}
               accessibilityRole="button"
-              accessibilityLabel={`View ${totalTransactionCount} transactions for ${trackerHero.dayShortLabel}`}
+              accessibilityLabel={
+                trackerHero.hasLimit
+                  ? `Monthly spend limit ₹${trackerHero.limitAmount.toLocaleString('en-IN')}`
+                  : `Monthly income ₹${trackerHero.income.toLocaleString('en-IN')}`
+              }
             >
               <Text style={styles.heroStatLabel} numberOfLines={1}>
-                {trackerHero.dayShortLabel}
+                {trackerHero.hasLimit ? 'Limit' : 'Income'}
               </Text>
-              <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit>
-                ₹{trackerHero.selectedDaySpent.toLocaleString('en-IN')}
+              <Text
+                style={[
+                  styles.heroStatValue,
+                  !trackerHero.hasLimit && styles.heroStatPositive,
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                ₹
+                {(trackerHero.hasLimit
+                  ? trackerHero.limitAmount
+                  : trackerHero.income
+                ).toLocaleString('en-IN')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -688,7 +764,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
               color={isDark ? '#F58A07' : colors.navyPrimary}
             />
             <Text style={styles.dateNavText} numberOfLines={1}>
-              {trackerHero.isToday ? `Today · ${selectedDateHeader}` : selectedDateHeader}
+              {selectedDateHeader}
             </Text>
             <AppIcon
               name="ChevronDown"
@@ -755,7 +831,6 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
         ) : (
           <View style={styles.transactionsContainer}>
             {filteredDayGroups.map((group, groupIdx) => {
-              const previewTransactions = group.transactions.slice(0, 5);
               return (
               <StaggerReveal key={group.date || group.dateLabel} index={groupIdx} style={styles.daySection}>
                 {/* Daily Header Summary */}
@@ -772,7 +847,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
 
                 {/* Individual Rounded Transaction Cards (matching TrackerTabSkeleton) */}
                 <View style={styles.txCardsList}>
-                  {previewTransactions.map((tx) => {
+                  {group.transactions.map((tx) => {
                     const catConfig = getCategoryIconConfig(tx.category, isDark);
                     const isIncome =
                       tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
@@ -834,25 +909,6 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
               </StaggerReveal>
               );
             })}
-
-            {/* View All Transactions Link (shown only when > 5 transactions) */}
-            {filteredTotalCount > 5 && (
-              <TouchableOpacity
-                style={styles.viewAllRow}
-                activeOpacity={0.75}
-                delayPressIn={0}
-                onPress={() => setHistoryModalVisible(true)}
-              >
-                <Text style={styles.viewAllText}>
-                  {`View All Transactions (${filteredTotalCount})`}
-                </Text>
-                <AppIcon
-                  name="ArrowRight"
-                  size={16}
-                  color={isDark ? '#F58A07' : colors.navyPrimary}
-                />
-              </TouchableOpacity>
-            )}
           </View>
         )}
 
@@ -1017,12 +1073,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderWidth: 1,
     },
     heroBadgeGood: {
-      backgroundColor: 'rgba(16, 185, 129, 0.18)',
-      borderColor: 'rgba(52, 211, 153, 0.38)',
+      backgroundColor: 'rgba(253, 224, 71, 0.16)',
+      borderColor: 'rgba(253, 224, 71, 0.38)',
+    },
+    heroBadgeModerate: {
+      backgroundColor: 'rgba(251, 191, 36, 0.18)',
+      borderColor: 'rgba(251, 191, 36, 0.42)',
     },
     heroBadgeWarn: {
-      backgroundColor: 'rgba(245, 158, 11, 0.18)',
-      borderColor: 'rgba(251, 191, 36, 0.42)',
+      backgroundColor: 'rgba(249, 115, 22, 0.2)',
+      borderColor: 'rgba(249, 115, 22, 0.44)',
     },
     heroBadgeOver: {
       backgroundColor: 'rgba(244, 63, 94, 0.2)',
@@ -1109,12 +1169,12 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       alignSelf: 'center',
-      maxWidth: '100%',
+      maxWidth: '88%',
       backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
       borderRadius: 999,
-      height: 42,
-      paddingHorizontal: 5,
-      gap: 4,
+      height: 48,
+      paddingHorizontal: 6,
+      gap: 2,
       marginBottom: 16,
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
@@ -1125,9 +1185,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       elevation: isDark ? 0 : 2,
     },
     dateNavArrow: {
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F3F6FC',
@@ -1140,9 +1200,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       alignItems: 'center',
       justifyContent: 'center',
       flexShrink: 1,
-      gap: 6,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
+      gap: 5,
+      paddingHorizontal: 6,
+      paddingVertical: 8,
     },
     dateNavText: {
       fontSize: 12.5,

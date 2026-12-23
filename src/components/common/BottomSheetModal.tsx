@@ -23,6 +23,12 @@ interface BottomSheetModalProps {
   height?: DimensionValue;
   /** Wrap sheet in KeyboardAvoidingView (default true). */
   avoidKeyboard?: boolean;
+  /** Optional custom backdrop color (default '#000000'). */
+  backdropColor?: string;
+  /** Optional peak backdrop opacity (default 0.55). */
+  backdropMaxOpacity?: number;
+  /** Allow backdrop tap, swipe-down, and back button to dismiss (default true). */
+  dismissible?: boolean;
 }
 
 const DISMISS_DRAG_THRESHOLD = 95;
@@ -49,6 +55,9 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   maxHeight = '88%',
   height,
   avoidKeyboard = true,
+  backdropColor = '#000000',
+  backdropMaxOpacity = 0.55,
+  dismissible = true,
 }) => {
   const { colors: c, isDark } = useTheme();
   const { height: screenHeight } = useWindowDimensions();
@@ -213,19 +222,25 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
 
   const backdropOpacity = openProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, 0.55],
+    outputRange: [0, backdropMaxOpacity],
   });
+
+  const backdropLayer = (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        { backgroundColor: backdropColor, opacity: backdropOpacity },
+      ]}
+    />
+  );
 
   const body = (
     <View style={styles.overlay}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: '#000000', opacity: backdropOpacity },
-        ]}
+      <Pressable
+        style={styles.backdrop}
+        onPress={dismissible ? () => dismissWithSpring(1.2) : undefined}
       />
-      <Pressable style={styles.backdrop} onPress={() => dismissWithSpring(1.2)} />
       <Animated.View
         style={[
           styles.sheetContainer,
@@ -238,14 +253,18 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           },
         ]}
       >
-        <View {...grabberPanResponder.panHandlers} style={styles.grabberHitArea}>
-          <View
-            style={[
-              styles.handleBar,
-              { backgroundColor: isDark ? '#3F3F46' : '#CBD5E1' },
-            ]}
-          />
-        </View>
+        {dismissible ? (
+          <View {...grabberPanResponder.panHandlers} style={styles.grabberHitArea}>
+            <View
+              style={[
+                styles.handleBar,
+                { backgroundColor: isDark ? '#3F3F46' : '#CBD5E1' },
+              ]}
+            />
+          </View>
+        ) : (
+          <View style={{ height: 14 }} />
+        )}
         {children}
       </Animated.View>
     </View>
@@ -262,15 +281,19 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
       visible={internalVisible}
       animationType="none"
       transparent
-      onRequestClose={() => dismissWithSpring(1.2)}
+      statusBarTranslucent
+      onRequestClose={dismissible ? () => dismissWithSpring(1.2) : () => {}}
     >
-      {avoidKeyboard ? (
-        <KeyboardAvoidingView behavior="padding" style={styles.flexOne}>
-          {body}
-        </KeyboardAvoidingView>
-      ) : (
-        body
-      )}
+      <View style={styles.flexOne}>
+        {backdropLayer}
+        {avoidKeyboard ? (
+          <KeyboardAvoidingView behavior="padding" style={styles.flexOne}>
+            {body}
+          </KeyboardAvoidingView>
+        ) : (
+          body
+        )}
+      </View>
     </Modal>
   );
 };

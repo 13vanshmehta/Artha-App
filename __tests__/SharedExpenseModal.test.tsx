@@ -153,17 +153,11 @@ describe('SharedExpenseModal (Group & Direct Split)', () => {
         .replace(/\s+/g, ' ');
 
     expect(getAllText()).toContain('Split Expense');
-    expect(getAllText()).toContain('QUICK SPLIT');
+    expect(getAllText()).not.toContain('QUICK SPLIT');
     expect(getAllText()).toContain('600 each');
     expect(getAllText()).toContain('Priya owes you ₹600');
     expect(getAllText()).not.toContain('You (You)');
     expect(getAllText()).not.toContain('Y(');
-
-    // Verify 1-tap preset: You paid · Priya owes all -> Priya owes full amount
-    await act(async () => {
-      tree.root.findByProps({ testID: 'split-preset-me-full' }).props.onPress();
-    });
-    expect(getAllText()).toContain('Priya owes you ₹1,200');
 
     // Switch to Percentage method and ensure Split breakdown stays rendered cleanly
     await act(async () => {

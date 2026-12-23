@@ -105,6 +105,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   onOpenUserProfile,
 }) => {
   const authContext = React.useContext(AuthContext);
+  const isPhoneUnverified = Boolean(
+    authContext?.user &&
+      !authContext.user.phoneVerified &&
+      !authContext.user.phoneVerifiedAt,
+  );
   // Header photo: the signed-in user's avatar (initial if none or it fails to load).
   const headerAvatarUrl = _userAvatarUrl || authContext?.user?.avatarUrl || null;
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -611,7 +616,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             queryClient.setQueryData(['home'], updated);
             return updated;
           });
-          toast.success('Monthly spend goal removed.', 'Goal Removed');
+          toast.success('Monthly spend limit removed.', 'Limit Removed');
         } else {
           const savedGoal = await spendGoalApi.upsertGoal(nextGoal, 'INR');
           setHomeData((prev) => {
@@ -622,8 +627,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             return updated;
           });
           toast.success(
-            `Monthly spend goal set to ₹${Math.round(nextGoal).toLocaleString('en-IN')}.`,
-            'Goal Saved',
+            `Monthly spend limit set to ₹${Math.round(nextGoal).toLocaleString('en-IN')}.`,
+            'Limit Saved',
           );
         }
         queryClient.invalidateQueries(['ledger-insights']);
@@ -631,7 +636,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
           loadInsightsRef.current(true);
         }
       } catch (err: any) {
-        const { title, message } = describeApiError(err, 'save your monthly spend goal');
+        const { title, message } = describeApiError(err, 'save your monthly spend limit');
         toast.error(message, title);
         throw err;
       }
@@ -843,7 +848,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 }
               }}
             >
-              {(isLoading && !homeData) || refreshing ? (
+              {(isLoading && !homeData) || refreshing || isPhoneUnverified ? (
                 <OverviewSkeleton
                   accountCount={accounts.length || undefined}
                   recentCount={recentTransactions.length || undefined}

@@ -9,7 +9,9 @@ import {
   View,
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
+import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
 import { useTheme } from '../../context/ThemeContext';
+import { useAlert } from '../../context/AlertContext';
 import { SettlementPaymentMethod } from '../../api/groupsTypes';
 import { decimalInputToPaiseMinor, formatPaise, paiseMinorToDecimal } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
@@ -63,12 +65,15 @@ export const PayPersonSheet: React.FC<{
   }) => Promise<void>;
 }> = ({ visible, request, onClose, onRecord }) => {
   const { colors: c, isDark } = useTheme();
+  const alert = useAlert();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const [step, setStep] = useState<Step>('form');
   const [method, setMethod] = useState<SettlementPaymentMethod>('UPI');
   const [amountText, setAmountText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useKeepFocusedInputVisible(scrollRef);
 
   useEffect(() => {
     if (!visible || !request) return;
@@ -102,8 +107,27 @@ export const PayPersonSheet: React.FC<{
   const youPay = request.direction === 'YOU_PAY';
   const upiReady = youPay && method === 'UPI' && canPayWithUpi(request.currency, request.upiId);
 
-  const record = async () => {
+  const record = async (skipConfirm = false) => {
     if (!amountValid || busy) return;
+    if (!skipConfirm) {
+      const asksOwner = youPay && !request.isGuest;
+      const ok = await alert.confirm({
+        title: asksOwner
+          ? `Ask ${request.counterpartyName} to confirm?`
+          : youPay
+            ? 'Confirm payment paid?'
+            : 'Confirm payment received?',
+        message: asksOwner
+          ? `We'll let ${request.counterpartyName} know you paid ${amountLabel} so they can confirm and settle.`
+          : youPay
+            ? `Record ${amountLabel} paid to ${request.counterpartyName} via ${METHOD_LABEL[method] ?? method}.`
+            : `Mark ${amountLabel} received from ${request.counterpartyName} via ${METHOD_LABEL[method] ?? method}.`,
+        confirmText: asksOwner ? 'Notify' : 'Confirm',
+        cancelText: 'Cancel',
+        type: 'info',
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -139,7 +163,7 @@ export const PayPersonSheet: React.FC<{
   return (
     <BottomSheetModal visible={visible} onClose={onClose} maxHeight="88%">
       <GroupsModalHeader title={title} subtitle={request.contextLabel} onBack={onClose} />
-      <ScrollView contentContainerStyle={{ padding: 18, gap: 16 }} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: 18, gap: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <View style={{ alignItems: 'center', gap: 8 }}>
           <Avatar
             name={request.counterpartyName}
@@ -150,14 +174,40 @@ export const PayPersonSheet: React.FC<{
           {request.allowPartial && step === 'form' ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={{ fontSize: 28, fontWeight: '800', color: c.textPrimary }}>{sym}</Text>
-              <TextInput
-                testID="pay-amount-input"
-                value={amountText}
-                onChangeText={setAmountText}
-                keyboardType="decimal-pad"
-                style={[s.input, { minWidth: 140, fontSize: 26, fontWeight: '800', textAlign: 'center' }]}
-                accessibilityLabel="Amount"
-              />
+              <View style={{ position: 'relative', justifyContent: 'center', minWidth: 140 }}>
+                {!amountText ? (
+                  <Text
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: 14,
+                      fontSize: 26,
+                      fontWeight: '800',
+                      color: c.textMuted,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    0.00
+                  </Text>
+                ) : null}
+                <TextInput
+                  testID="pay-amount-input"
+                  value={amountText}
+                  onChangeText={setAmountText}
+                  keyboardType="decimal-pad"
+                  style={[
+                    s.input,
+                    {
+                      minWidth: 140,
+                      fontSize: 26,
+                      fontWeight: '800',
+                      textAlign: 'left',
+                      includeFontPadding: false,
+                    },
+                  ]}
+                  accessibilityLabel="Amount"
+                />
+              </View>
             </View>
           ) : (
             <Text style={{ fontSize: 30, fontWeight: '800', color: c.textPrimary }}>{amountLabel}</Text>
@@ -234,7 +284,7 @@ export const PayPersonSheet: React.FC<{
                 </Text>
                 <TouchableOpacity
                   testID="pay-record-already"
-                  onPress={record}
+                  onPress={() => void record()}
                   disabled={!amountValid || busy}
                   style={s.secondaryBtn}
                   delayPressIn={0}
@@ -245,7 +295,7 @@ export const PayPersonSheet: React.FC<{
             ) : (
               <TouchableOpacity
                 testID="pay-record"
-                onPress={record}
+                onPress={() => void record()}
                 disabled={!amountValid || busy}
                 style={[s.primaryBtn, { opacity: amountValid && !busy ? 1 : 0.5 }]}
                 delayPressIn={0}
@@ -269,7 +319,7 @@ export const PayPersonSheet: React.FC<{
               Check your UPI app. We'll only record it once you confirm.
             </Text>
             {error ? <Text style={{ color: c.negative, fontSize: 13 }}>{error}</Text> : null}
-            <TouchableOpacity testID="pay-confirm-upi" onPress={record} disabled={busy} style={s.primaryBtn} delayPressIn={0}>
+            <TouchableOpacity testID="pay-confirm-upi" onPress={() => void record(true)} disabled={busy} style={s.primaryBtn} delayPressIn={0}>
               {busy ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (

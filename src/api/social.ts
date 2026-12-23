@@ -1,3 +1,4 @@
+import {normalizePhoneE164} from '../services/whatsapp/whatsapp.utils';
 import { apiClient } from '../services/apiClient';
 import {
   ConnectionRequestView,
@@ -14,10 +15,10 @@ function mapBackendConnectionStatus(status: string | undefined): ConnectionStatu
     case 'ACCEPTED':
     case 'CONNECTED':
       return ConnectionStatus.CONNECTED;
-    case 'PENDING_OUTGOING':
+    case 'PENDING_SENT':case 'PENDING_OUTGOING':
     case 'REQUEST_SENT':
       return ConnectionStatus.REQUEST_SENT;
-    case 'PENDING_INCOMING':
+    case 'PENDING_RECEIVED':case 'PENDING_INCOMING':
     case 'REQUEST_RECEIVED':
       return ConnectionStatus.REQUEST_RECEIVED;
     case 'BLOCKED':
@@ -36,7 +37,11 @@ const USERNAME_CACHE_TTL_MS = 60_000;
 export const socialApi = {
   checkUsernameAvailability: async (
     rawUsername: string,
-  ): Promise<{ available: boolean; normalizedUsername: string; reason?: string }> => {
+  ): Promise<{
+    available: boolean;
+    normalizedUsername: string;
+    reason?: string;
+  }> => {
     const normalized = rawUsername.trim().replace(/^@/, '').toLowerCase();
     const cached = usernameAvailabilityCache.get(normalized);
     if (cached && Date.now() - cached.checkedAt < USERNAME_CACHE_TTL_MS) {
@@ -50,9 +55,12 @@ export const socialApi = {
       available: boolean;
       normalizedUsername?: string;
       reason?: string;
-    }>(`/users/username/availability?username=${encodeURIComponent(normalized)}`, {
-      method: 'GET',
-    });
+    }>(
+      `/users/username/availability?username=${encodeURIComponent(normalized)}`,
+      {
+        method: 'GET',
+      },
+    );
     const result = {
       available: Boolean(res?.available),
       normalizedUsername: res?.normalizedUsername ?? normalized,
@@ -68,10 +76,13 @@ export const socialApi = {
 
   updateUsername: async (username: string): Promise<{ username: string }> => {
     const normalized = username.trim().replace(/^@/, '');
-    const res = await apiClient.request<{ username: string }>('/users/me/username', {
-      method: 'PATCH',
-      body: { username: normalized },
-    });
+    const res = await apiClient.request<{ username: string }>(
+      '/users/me/username',
+      {
+        method: 'PATCH',
+        body: { username: normalized },
+      },
+    );
     usernameAvailabilityCache.delete(normalized.toLowerCase());
     return res;
   },
@@ -93,14 +104,16 @@ export const socialApi = {
         discoverableByUsername: prefs.discoverableByUsername ?? true,
         discoverableByDisplayName: prefs.discoverableByDisplayName ?? true,
         discoverableByEmail: prefs.discoverableByEmail ?? true,
-        discoverableByPhone: prefs.discoverableByPhone ?? true,
+        discoverableByPhone: prefs.discoverableByPhone ?? false,
         allowConnectionRequests: prefs.allowConnectionRequests ?? 'EVERYONE',
         allowPaymentReminders: prefs.allowPaymentReminders ?? true,
       },
     };
   },
 
-  updateMyProfile: async (dto: UpdateSocialProfileDto): Promise<SocialProfileMe> => {
+  updateMyProfile: async (
+    dto: UpdateSocialProfileDto,
+  ): Promise<SocialProfileMe> => {
     if (dto.username) {
       await apiClient.request('/users/me/username', {
         method: 'PATCH',
@@ -140,25 +153,46 @@ export const socialApi = {
   },
 
   matchContacts: async (
-    contacts: Array<{ contactId: string; phones?: string[]; emails?: string[] }>,
+    contacts: Array<{
+      contactId: string;
+      phones?: string[];
+      emails?: string[];
+    }>,
   ): Promise<Record<string, PublicUserSummary>> => {
-    if (contacts.length === 0) return {};
-    const res = await apiClient.request<any>('/users/match-contacts', {
-      method: 'POST',
-      body: { contacts: contacts.slice(0, 500) },
-    });
-    const out: Record<string, PublicUserSummary> = {};
-    for (const m of res?.matches ?? []) {
-      if (m?.contactId && m?.user?.id) {
-        out[m.contactId] = {
-          id: m.user.id,
-          username: m.user.username ?? null,
-          displayName: m.user.displayName ?? '',
-          avatarUrl: m.user.avatarUrl ?? null,
-          connectionStatus: mapBackendConnectionStatus(m.user.connectionStatus),
-          requestId: m.user.requestId ?? null,
-        };
+    const ids = new Map<string, string[]>();
+    for (const ct of contacts)
+      for (const raw of ct.phones ?? []) {
+        const phone = normalizePhoneE164(raw);
+        if (phone) ids.set(phone, [...(ids.get(phone) ?? []), ct.contactId]);
       }
+    const numbers = [...ids.keys()],
+      out: Record<string, PublicUserSummary> = {};
+    for (let i = 0; i < numbers.length; i += 500) {
+      const phoneNumbers = numbers.slice(i, i + 500);
+      const res = await apiClient.request<{
+        requiresPhoneVerification?: boolean;
+        matches: Array<
+          Omit<PublicUserSummary, 'connectionStatus' | 'id'> & {
+            userId: string;
+            contactIndex: number;
+            friendshipStatus: string;
+          }
+        >;
+      }>('/contacts/match', { method: 'POST', body: { phoneNumbers } });
+      if (res.requiresPhoneVerification)
+        throw new Error(
+          'Verify your mobile number in Account to match contacts.',
+        );
+      for (const m of res.matches)
+        for (const key of ids.get(phoneNumbers[m.contactIndex]) ?? [])
+          out[key] = {
+            id: m.userId,
+            displayName: m.displayName,
+            avatarUrl: m.avatarUrl,
+            username: m.username,
+            requestId: m.requestId,
+            connectionStatus: mapBackendConnectionStatus(m.friendshipStatus),
+          };
     }
     return out;
   },
@@ -196,7 +230,9 @@ export const socialApi = {
     let cleaned = raw;
 
     // Strip custom scheme or https URL prefixes + query/hash/pipe/trailing slashes
-    const urlMatch = raw.match(/(?:artha:\/\/(?:u|profile)\/|https?:\/\/[^/]+\/(?:u|profile)\/)([^/?#|\s]+)/i);
+    const urlMatch = raw.match(
+      /(?:artha:\/\/(?:u|profile)\/|https?:\/\/[^/]+\/(?:u|profile)\/)([^/?#|\s]+)/i,
+    );
     if (urlMatch?.[1]) {
       cleaned = urlMatch[1];
     } else {
@@ -216,7 +252,9 @@ export const socialApi = {
     cleaned = cleaned.replace(/^@+/, '').trim();
 
     if (!cleaned || cleaned.toLowerCase() === 'me') {
-      throw new Error('Invalid or outdated QR code. Ask your friend to reopen their My QR screen.');
+      throw new Error(
+        'Invalid or outdated QR code. Ask your friend to reopen their My QR screen.',
+      );
     }
 
     const res = await apiClient.request<any>(
@@ -267,8 +305,12 @@ export const socialApi = {
     outgoing: ConnectionRequestView[];
   }> => {
     const [inc, out] = await Promise.all([
-      apiClient.request<any>('/connections/requests/incoming', { method: 'GET' }),
-      apiClient.request<any>('/connections/requests/outgoing', { method: 'GET' }),
+      apiClient.request<any>('/connections/requests/incoming', {
+        method: 'GET',
+      }),
+      apiClient.request<any>('/connections/requests/outgoing', {
+        method: 'GET',
+      }),
     ]);
     const normalizeUser = (u: any) => ({
       id: u?.id ?? '',
@@ -278,14 +320,22 @@ export const socialApi = {
       connectionStatus: u?.connectionStatus ?? ('NONE' as any),
       requestId: u?.requestId ?? null,
     });
-    const incoming: ConnectionRequestView[] = (inc?.items ?? inc?.requests ?? []).map((r: any) => ({
+    const incoming: ConnectionRequestView[] = (
+      inc?.items ??
+      inc?.requests ??
+      []
+    ).map((r: any) => ({
       id: r.id,
       fromUser: normalizeUser(r.fromUser ?? r.requester),
       toUser: normalizeUser(r.toUser ?? r.recipient),
       status: 'PENDING',
       createdAt: r.createdAt ?? new Date().toISOString(),
     }));
-    const outgoing: ConnectionRequestView[] = (out?.items ?? out?.requests ?? []).map((r: any) => ({
+    const outgoing: ConnectionRequestView[] = (
+      out?.items ??
+      out?.requests ??
+      []
+    ).map((r: any) => ({
       id: r.id,
       fromUser: normalizeUser(r.fromUser ?? r.requester),
       toUser: normalizeUser(r.toUser ?? r.recipient),
@@ -299,21 +349,20 @@ export const socialApi = {
     targetUserId: string,
     options?: { source?: 'MANUAL' | 'QR' },
   ): Promise<ConnectionRequestView & { autoAccepted?: boolean }> => {
-    const res = await apiClient.request<any>(
-      '/connections/requests',
-      {
-        method: 'POST',
-        body: {
-          recipientId: targetUserId,
-          ...(options?.source ? { source: options.source } : {}),
-        },
+    const res = await apiClient.request<any>('/connections/requests', {
+      method: 'POST',
+      body: {
+        recipientId: targetUserId,
+        ...(options?.source ? { source: options.source } : {}),
       },
-    );
+    });
     const req = res.request ?? res.connection ?? res;
     return { ...req, autoAccepted: Boolean(res?.autoAccepted) };
   },
 
-  acceptConnectionRequest: async (requestId: string): Promise<ConnectionView> => {
+  acceptConnectionRequest: async (
+    requestId: string,
+  ): Promise<ConnectionView> => {
     const res = await apiClient.request<any>(
       `/connections/requests/${encodeURIComponent(requestId)}/accept`,
       { method: 'POST', body: {} },
@@ -329,10 +378,13 @@ export const socialApi = {
   },
 
   cancelConnectionRequest: async (requestId: string): Promise<void> => {
-    await apiClient.request(`/connections/requests/${encodeURIComponent(requestId)}/cancel`, {
-      method: 'POST',
-      body: {},
-    });
+    await apiClient.request(
+      `/connections/requests/${encodeURIComponent(requestId)}/cancel`,
+      {
+        method: 'POST',
+        body: {},
+      },
+    );
   },
 
   removeConnection: async (userId: string): Promise<void> => {

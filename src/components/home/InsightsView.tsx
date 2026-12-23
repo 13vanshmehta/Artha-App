@@ -99,6 +99,7 @@ function getThemeTokens(isDark: boolean) {
         chipText: '#CECED5',
         green: '#6BDFB9',
         greenSoft: 'rgba(107,223,185,0.14)',
+        red: '#FB7185',
         indigo: '#B8B9FC',
         indigoSoft: '#2B293D',
         indigoText: '#C7C6FF',
@@ -144,6 +145,7 @@ function getThemeTokens(isDark: boolean) {
         chipText: '#475569',
         green: '#059669',
         greenSoft: 'rgba(5,150,105,0.11)',
+        red: '#E11D48',
         indigo: '#4338CA',
         indigoSoft: '#EEF0FF',
         indigoText: '#4338CA',
@@ -317,7 +319,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const [selectedTrendDate, setSelectedTrendDate] = useState<string | null>(null);
   const [cursorIdx, setCursorIdx] = useState<number | null>(null);
   const [plotWidth, setPlotWidth] = useState<number>(310);
-  const [categoryBasis, setCategoryBasis] = useState<CategoryBasis>('PURCHASES');
+  const [categoryBasis, setCategoryBasis] = useState<CategoryBasis>('NET');
   const [expandOtherCats, setExpandOtherCats] = useState(false);
   const [showAllStories, setShowAllStories] = useState(false);
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
@@ -335,7 +337,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     setExpandOtherCats(false);
     setShowAllStories(false);
     setRangeMenuOpen(false);
-    setCategoryBasis('PURCHASES');
+    setCategoryBasis('NET');
     setAccountChip('ALL');
     setSheet(null);
   }, [periodIdentity]);
@@ -1738,7 +1740,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           <Text style={styles.sectionTitle}>By category</Text>
           {data.canShowNetDonut && refundsBig > 0n ? (
             <View style={styles.segmentWrap}>
-              {(['PURCHASES', 'NET'] as const).map((b) => {
+              {(['NET', 'PURCHASES'] as const).map((b) => {
                 const active = effectiveCatBasis === b;
                 return (
                   <TouchableOpacity
@@ -1979,9 +1981,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       {cat.label}
                     </Text>
                     <Text
-                      style={[styles.rowAmount, amt < 0n && { color: t.green }]}
+                      style={[
+                        styles.rowAmount,
+                        amt < 0n ? { color: t.green } : amt > 0n ? { color: t.red } : null,
+                      ]}
                     >
-                      {amt < 0n ? '+' : ''}
                       {formatMinorINR(amt < 0n ? -amt : amt, { currency })}
                     </Text>
                     {canRenderDonut ? (
@@ -2107,10 +2111,17 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           <Text
             style={[
               styles.metaTotal,
-              scopeTotals.net < 0n && { color: t.green },
+              scopeTotals.net < 0n
+                ? { color: t.green }
+                : scopeTotals.net > 0n
+                  ? { color: t.red }
+                  : null,
             ]}
           >
-            {formatMinorINR(scopeTotals.net, { currency })}
+            {formatMinorINR(
+              scopeTotals.net < 0n ? -scopeTotals.net : scopeTotals.net,
+              { currency },
+            )}
           </Text>
         </View>
 
@@ -2197,9 +2208,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     </Text>
                   </View>
                   <Text
-                    style={[styles.rowAmount, net < 0n && { color: t.green }]}
+                    style={[
+                      styles.rowAmount,
+                      net < 0n ? { color: t.green } : net > 0n ? { color: t.red } : null,
+                    ]}
                   >
-                    {net < 0n ? '−' : ''}
                     {formatMinorINR(net < 0n ? -net : net, { currency })}
                   </Text>
                   <AppIcon name="ChevronRight" size={15} color={t.quiet} />

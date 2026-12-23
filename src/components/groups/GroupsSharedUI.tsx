@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   Image,
 } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { SkeletonBox } from '../common/Skeleton';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { useTheme } from '../../context/ThemeContext';
@@ -118,6 +119,281 @@ export const GroupCategoryBadge: React.FC<{ category: GroupCategory }> = React.m
     >
       <AppIcon name={meta.icon} size={12} color={c.textMuted} />
       <Text style={{ fontSize: 11, fontWeight: '600', color: c.textMuted }}>{meta.label}</Text>
+    </View>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Default Group Banner & Icon (cohesive warm editorial palettes, no flat blue)
+// ---------------------------------------------------------------------------
+
+interface GroupCategoryVisual {
+  darkBaseStart: string;
+  darkBaseEnd: string;
+  darkGlow: string;
+  darkAccent: string;
+  darkTileStart: string;
+  darkTileEnd: string;
+  darkTileBorder: string;
+  lightBaseStart: string;
+  lightBaseEnd: string;
+  lightGlow: string;
+  lightAccent: string;
+  lightTileStart: string;
+  lightTileEnd: string;
+  lightTileBorder: string;
+}
+
+const GROUP_CATEGORY_VISUALS: Record<GroupCategory, GroupCategoryVisual> = {
+  [GroupCategory.TRIP]: {
+    darkBaseStart: '#231A14',
+    darkBaseEnd: '#141416',
+    darkGlow: '#7C3A16',
+    darkAccent: '#FDBA74',
+    darkTileStart: '#3A2316',
+    darkTileEnd: '#231610',
+    darkTileBorder: 'rgba(253, 186, 116, 0.28)',
+    lightBaseStart: '#FFFDF9',
+    lightBaseEnd: '#FAF4EC',
+    lightGlow: '#FED7AA',
+    lightAccent: '#C2410C',
+    lightTileStart: '#FFF1E3',
+    lightTileEnd: '#FDE4C8',
+    lightTileBorder: 'rgba(194, 65, 12, 0.16)',
+  },
+  [GroupCategory.HOME]: {
+    darkBaseStart: '#141F1C',
+    darkBaseEnd: '#141416',
+    darkGlow: '#17594A',
+    darkAccent: '#6EE7B7',
+    darkTileStart: '#163029',
+    darkTileEnd: '#111F1C',
+    darkTileBorder: 'rgba(110, 231, 183, 0.25)',
+    lightBaseStart: '#FCFFFE',
+    lightBaseEnd: '#F1F8F5',
+    lightGlow: '#A7F3D0',
+    lightAccent: '#0F766E',
+    lightTileStart: '#E6F7F1',
+    lightTileEnd: '#D1EFE5',
+    lightTileBorder: 'rgba(15, 118, 110, 0.16)',
+  },
+  [GroupCategory.COUPLE]: {
+    darkBaseStart: '#24151A',
+    darkBaseEnd: '#141416',
+    darkGlow: '#7A233A',
+    darkAccent: '#FDA4AF',
+    darkTileStart: '#3A1A25',
+    darkTileEnd: '#241219',
+    darkTileBorder: 'rgba(253, 164, 175, 0.26)',
+    lightBaseStart: '#FFFCFD',
+    lightBaseEnd: '#FDF2F4',
+    lightGlow: '#FECDD3',
+    lightAccent: '#BE123C',
+    lightTileStart: '#FFE9EE',
+    lightTileEnd: '#FDD5DE',
+    lightTileBorder: 'rgba(190, 18, 60, 0.16)',
+  },
+  [GroupCategory.FRIENDS]: {
+    darkBaseStart: '#211A14',
+    darkBaseEnd: '#141416',
+    darkGlow: '#6E3C16',
+    darkAccent: '#FF9D43',
+    darkTileStart: '#352315',
+    darkTileEnd: '#221710',
+    darkTileBorder: 'rgba(255, 157, 67, 0.28)',
+    lightBaseStart: '#FFFEFC',
+    lightBaseEnd: '#FBF5EC',
+    lightGlow: '#FFE4C2',
+    lightAccent: '#B45309',
+    lightTileStart: '#FFF1DE',
+    lightTileEnd: '#FBE2C2',
+    lightTileBorder: 'rgba(180, 83, 9, 0.16)',
+  },
+  [GroupCategory.FAMILY]: {
+    darkBaseStart: '#211D13',
+    darkBaseEnd: '#141416',
+    darkGlow: '#6B4C14',
+    darkAccent: '#FCD34D',
+    darkTileStart: '#332A14',
+    darkTileEnd: '#201B10',
+    darkTileBorder: 'rgba(252, 211, 77, 0.26)',
+    lightBaseStart: '#FFFEFA',
+    lightBaseEnd: '#FAF6E9',
+    lightGlow: '#FDE68A',
+    lightAccent: '#A16207',
+    lightTileStart: '#FEF5D6',
+    lightTileEnd: '#FBE9B4',
+    lightTileBorder: 'rgba(161, 98, 7, 0.16)',
+  },
+  [GroupCategory.EVENT]: {
+    darkBaseStart: '#1D1824',
+    darkBaseEnd: '#141416',
+    darkGlow: '#4C2875',
+    darkAccent: '#C4B5FD',
+    darkTileStart: '#2B1E3D',
+    darkTileEnd: '#1B1526',
+    darkTileBorder: 'rgba(196, 181, 253, 0.26)',
+    lightBaseStart: '#FDFCFF',
+    lightBaseEnd: '#F6F3FC',
+    lightGlow: '#DDD6FE',
+    lightAccent: '#6D28D9',
+    lightTileStart: '#F0EBFE',
+    lightTileEnd: '#E3DAFC',
+    lightTileBorder: 'rgba(109, 40, 217, 0.15)',
+  },
+  [GroupCategory.OTHER]: {
+    darkBaseStart: '#1C1C1F',
+    darkBaseEnd: '#141416',
+    darkGlow: '#3F3A36',
+    darkAccent: '#D6D3D1',
+    darkTileStart: '#292725',
+    darkTileEnd: '#1D1B1A',
+    darkTileBorder: 'rgba(214, 211, 209, 0.22)',
+    lightBaseStart: '#FFFFFF',
+    lightBaseEnd: '#F6F5F2',
+    lightGlow: '#E7E5E4',
+    lightAccent: '#57534E',
+    lightTileStart: '#F2F0EC',
+    lightTileEnd: '#E7E4DE',
+    lightTileBorder: 'rgba(87, 83, 78, 0.15)',
+  },
+};
+
+export function getGroupCategoryVisual(category: GroupCategory): GroupCategoryVisual {
+  return GROUP_CATEGORY_VISUALS[category] ?? GROUP_CATEGORY_VISUALS[GroupCategory.OTHER];
+}
+
+export const GroupDefaultBanner: React.FC<{ category: GroupCategory }> = React.memo(
+  ({ category }) => {
+    const { isDark } = useTheme();
+    const v = getGroupCategoryVisual(category);
+    const idSuffix = `${category}_${isDark ? 'd' : 'l'}`;
+    const ringColor = isDark ? v.darkAccent : v.lightAccent;
+
+    return (
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}
+      >
+        <Svg
+          style={StyleSheet.absoluteFill}
+          width="100%"
+          height="100%"
+          preserveAspectRatio="none"
+          viewBox="0 0 360 180"
+        >
+          <Defs>
+            <LinearGradient id={`grpBannerBase_${idSuffix}`} x1="0" y1="0" x2="0.2" y2="1">
+              <Stop offset="0" stopColor={isDark ? v.darkBaseStart : v.lightBaseStart} stopOpacity="1" />
+              <Stop offset="1" stopColor={isDark ? v.darkBaseEnd : v.lightBaseEnd} stopOpacity="1" />
+            </LinearGradient>
+            <RadialGradient
+              id={`grpBannerGlow_${idSuffix}`}
+              cx="320"
+              cy="12"
+              r="210"
+              fx="320"
+              fy="12"
+              gradientUnits="userSpaceOnUse"
+            >
+              <Stop offset="0" stopColor={isDark ? v.darkGlow : v.lightGlow} stopOpacity={isDark ? '0.68' : '0.72'} />
+              <Stop offset="1" stopColor={isDark ? v.darkBaseStart : v.lightBaseStart} stopOpacity="0" />
+            </RadialGradient>
+            <RadialGradient
+              id={`grpBannerSoft_${idSuffix}`}
+              cx="28"
+              cy="170"
+              r="140"
+              fx="28"
+              fy="170"
+              gradientUnits="userSpaceOnUse"
+            >
+              <Stop offset="0" stopColor={isDark ? v.darkGlow : v.lightGlow} stopOpacity={isDark ? '0.28' : '0.32'} />
+              <Stop offset="1" stopColor={isDark ? v.darkBaseEnd : v.lightBaseEnd} stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="360" height="180" fill={`url(#grpBannerBase_${idSuffix})`} />
+          <Rect x="0" y="0" width="360" height="180" fill={`url(#grpBannerGlow_${idSuffix})`} />
+          <Rect x="0" y="0" width="360" height="180" fill={`url(#grpBannerSoft_${idSuffix})`} />
+          <Circle
+            cx="326"
+            cy="18"
+            r="62"
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="1"
+            strokeOpacity={isDark ? '0.13' : '0.14'}
+          />
+          <Circle
+            cx="326"
+            cy="18"
+            r="104"
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="1"
+            strokeOpacity={isDark ? '0.08' : '0.09'}
+          />
+          <Circle
+            cx="326"
+            cy="18"
+            r="146"
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="1"
+            strokeOpacity={isDark ? '0.045' : '0.05'}
+          />
+        </Svg>
+      </View>
+    );
+  },
+);
+
+export const GroupDefaultIcon: React.FC<{
+  category: GroupCategory;
+  size?: number;
+  borderRadius?: number;
+  iconSize?: number;
+  bordered?: boolean;
+}> = React.memo(({ category, size = 42, borderRadius = 13, iconSize, bordered = true }) => {
+  const { isDark } = useTheme();
+  const meta = GROUP_CATEGORY_META[category] ?? GROUP_CATEGORY_META[GroupCategory.OTHER];
+  const v = getGroupCategoryVisual(category);
+  const gradId = `grpTile_${category}_${isDark ? 'd' : 'l'}_${size}`;
+  const computedIconSize = iconSize ?? Math.round(size * 0.45);
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: bordered ? 1 : 0,
+        borderColor: isDark ? v.darkTileBorder : v.lightTileBorder,
+      }}
+    >
+      <Svg
+        style={StyleSheet.absoluteFill}
+        width="100%"
+        height="100%"
+        preserveAspectRatio="none"
+        viewBox="0 0 100 100"
+      >
+        <Defs>
+          <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor={isDark ? v.darkTileStart : v.lightTileStart} stopOpacity="1" />
+            <Stop offset="1" stopColor={isDark ? v.darkTileEnd : v.lightTileEnd} stopOpacity="1" />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradId})`} />
+      </Svg>
+      <AppIcon
+        name={meta.icon}
+        size={computedIconSize}
+        color={isDark ? v.darkAccent : v.lightAccent}
+      />
     </View>
   );
 });
@@ -377,30 +653,23 @@ const SKELETON_TITLE_WIDTHS: Array<`${number}%`> = ['58%', '46%', '62%', '50%'];
 export const GroupsSkeletonList: React.FC<{ count?: number }> = ({ count = 3 }) => {
   const { isDark } = useTheme();
   const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
+  const borderColor = isDark ? '#29292C' : '#DCE3F0';
   return (
-    <View
-      style={{
-        backgroundColor: cardBg,
-        borderRadius: 23,
-        borderWidth: 1,
-        borderColor: isDark ? '#29292C' : '#DCE3F0',
-        paddingHorizontal: 17,
-        overflow: 'hidden',
-      }}
-    >
+    <View style={{ gap: 10 }}>
       {Array.from({ length: count }).map((_, idx) => (
         <View
           key={idx}
           style={{
-            paddingVertical: 14,
+            backgroundColor: cardBg,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor,
+            paddingHorizontal: 14,
+            paddingVertical: 13,
             flexDirection: 'row',
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: 11,
-            ...(idx > 0
-              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }
-              : {}),
           }}
         >
           <SkeletonBox width={42} height={42} borderRadius={13} />
@@ -410,7 +679,21 @@ export const GroupsSkeletonList: React.FC<{ count?: number }> = ({ count = 3 }) 
               height={15}
               borderRadius={6}
             />
-            <SkeletonBox width="38%" height={11} borderRadius={5} />
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {[0, 1, 2].map((avatarIdx) => (
+                <View
+                  key={avatarIdx}
+                  style={{
+                    marginLeft: avatarIdx === 0 ? 0 : -7,
+                    borderRadius: 12,
+                    borderWidth: 1.5,
+                    borderColor: cardBg,
+                  }}
+                >
+                  <SkeletonBox width={19} height={19} borderRadius={9.5} />
+                </View>
+              ))}
+            </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ alignItems: 'flex-end', gap: 4 }}>

@@ -6,16 +6,18 @@ import {
   TouchableOpacity,
   TextInput,
   Switch,
-  Share,
   Platform,
   PermissionsAndroid,
-  ActivityIndicator,
+  Image,
 } from 'react-native';
+import { pickGroupPhotoDataUrl } from '../../utils/groupPhoto';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { PhoneNumberInput } from '../common/PhoneNumberInput';
 import { CompactListSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
+import {useAuth} from '../../context/AuthContext';
+import {openGroupInvitation,normalizePhoneE164,shareMessage,buildGroupInvitationMessage} from '../../services/whatsapp';
 import { useTheme } from '../../context/ThemeContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -39,6 +41,7 @@ import {
   Avatar,
   BalanceSummaryText,
   GROUP_CATEGORY_META,
+  GroupDefaultIcon,
   GroupsEmptyState,
   GroupsErrorState,
   GroupsLoadingBlock,
@@ -72,6 +75,8 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [category, setCategory] = useState<GroupCategory>(GroupCategory.FRIENDS);
   const [currency, setCurrency] = useState('INR');
   const [simplifyDebts, setSimplifyDebts] = useState(false);
@@ -125,7 +130,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
         const ContactsMod = require('react-native-contacts');
         const Contacts = ContactsMod.default ?? ContactsMod;
         const perm = await Contacts.requestPermission();
-        granted = perm === 'authorized';
+        granted = perm === 'authorized'||perm==='limited';
         blocked = perm === 'denied';
       }
 
@@ -138,7 +143,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
       setContactsPermission('granted');
       const ContactsMod = require('react-native-contacts');
       const Contacts = ContactsMod.default ?? ContactsMod;
-      const rawList = await Contacts.getAll();
+      const rawList = await Contacts.getAllWithoutPhotos();
       const normalized = (Array.isArray(rawList) ? rawList : [])
         .map((ct: any) => {
           const name =
@@ -167,7 +172,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
       setContacts(normalized);
 
       if (normalized.length > 0) {
-        const payload = normalized.slice(0, 500).map((ct) => ({
+        const payload = normalized.map((ct) => ({
           contactId: ct.recordID,
           phones: ct.phones,
           emails: ct.emails,
@@ -184,22 +189,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     }
   }, []);
 
-  useEffect(() => {
-    if (
-      visible &&
-      friendsDropdownOpen &&
-      contactsPermission === 'unknown' &&
-      !contactsLoading
-    ) {
-      loadDeviceContacts();
-    }
-  }, [
-    visible,
-    friendsDropdownOpen,
-    contactsPermission,
-    contactsLoading,
-    loadDeviceContacts,
-  ]);
+  useEffect(()=>{if(!visible){setContacts([]);setMatchedByContactId({});setContactsPermission('unknown')}},[visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -253,6 +243,8 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   const resetForm = () => {
     setName('');
     setDescription('');
+    setImageUrl('');
+    setPhotoError(null);
     setCategory(GroupCategory.FRIENDS);
     setCurrency('INR');
     setSimplifyDebts(false);
@@ -279,6 +271,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
       const created = await groupsApi.createGroup({
         name: trimmed,
         description: description.trim() || undefined,
+        imageUrl: imageUrl || undefined,
         category,
         currency,
         simplifyDebts,
@@ -298,7 +291,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     }
   };
 
-  const connections = connectionsData?.items ?? [];
+  const connections = useMemo(()=>connectionsData?.items??[],[connectionsData]);
   const connectionIdsSet = useMemo(
     () => new Set(connections.map((conn) => conn.userId)),
     [connections],
@@ -362,6 +355,82 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
         >
           <View style={[s.card, { gap: 12 }]}>
             <Text style={s.sectionTitle}>Group Info</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={0.8}
+                accessibilityLabel="Pick group photo"
+                onPress={async () => {
+                  setPhotoError(null);
+                  const res = await pickGroupPhotoDataUrl();
+                  if (res.status === 'picked') {
+                    setImageUrl(res.dataUrl);
+                  } else if (res.status === 'error') {
+                    setPhotoError(res.message);
+                    toast.error(res.message, res.title);
+                  }
+                }}
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  overflow: 'hidden',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {imageUrl ? (
+                  <Image
+                    source={{ uri: imageUrl }}
+                    style={{ width: 56, height: 56 }}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <GroupDefaultIcon category={category} size={56} borderRadius={16} iconSize={24} />
+                )}
+              </TouchableOpacity>
+              <View style={{ flex: 1, gap: 4 }}>
+                <TouchableOpacity
+                  delayPressIn={0}
+                  onPress={async () => {
+                    setPhotoError(null);
+                    const res = await pickGroupPhotoDataUrl();
+                    if (res.status === 'picked') {
+                      setImageUrl(res.dataUrl);
+                    } else if (res.status === 'error') {
+                      setPhotoError(res.message);
+                      toast.error(res.message, res.title);
+                    }
+                  }}
+                >
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#F9AB55' : '#084887' }}>
+                    {imageUrl ? 'Change group photo' : 'Add group photo'}
+                  </Text>
+                </TouchableOpacity>
+                {imageUrl ? (
+                  <TouchableOpacity
+                    delayPressIn={0}
+                    onPress={() => {
+                      setImageUrl('');
+                      setPhotoError(null);
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: c.negative }}>
+                      Remove photo
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <Text style={{ fontSize: 12, color: c.textMuted }}>
+                    Optional · JPG or PNG
+                  </Text>
+                )}
+              </View>
+            </View>
+            {photoError ? (
+              <Text style={{ fontSize: 12, fontWeight: '600', color: c.negative }}>
+                {photoError}
+              </Text>
+            ) : null}
             <TextInput
               value={name}
               onChangeText={setName}
@@ -635,7 +704,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                   >
                     <AppIcon name="UserPlus" size={15} color={c.textPrimary} />
                     <Text style={[s.secondaryBtnText, { fontSize: 12 }]}>
-                      Allow Contacts to search & add guests
+                      Match contact numbers and add guests
                     </Text>
                   </TouchableOpacity>
                 ) : unmatchedFilteredContacts.length > 0 && normalizedQuery.length > 0 ? (
@@ -778,20 +847,47 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [category, setCategory] = useState<GroupCategory>(GroupCategory.FRIENDS);
   const [currency, setCurrency] = useState('INR');
   const [simplifyDebts, setSimplifyDebts] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const wasVisibleRef = React.useRef(false);
+  const editedGroupIdRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    if (group && visible) {
+    const justOpened = visible && !wasVisibleRef.current;
+    const switchedGroup = group?.id !== editedGroupIdRef.current;
+    wasVisibleRef.current = visible;
+    if (!visible) {
+      editedGroupIdRef.current = null;
+      setPhotoError(null);
+      return;
+    }
+    if (group && (justOpened || switchedGroup)) {
+      editedGroupIdRef.current = group.id;
       setName(group.name);
       setDescription(group.description ?? '');
+      setImageUrl(group.imageUrl ?? '');
+      setPhotoError(null);
       setCategory(group.category);
       setCurrency(group.currency);
       setSimplifyDebts(group.simplifyDebts);
     }
   }, [group, visible]);
+
+  const handlePickPhoto = async () => {
+    setPhotoError(null);
+    const res = await pickGroupPhotoDataUrl();
+    if (res.status === 'picked') {
+      setImageUrl(res.dataUrl);
+    } else if (res.status === 'error') {
+      setPhotoError(res.message);
+      toast.error(res.message, res.title);
+    }
+  };
 
   const handleSave = async () => {
     if (!group || saving) return;
@@ -804,6 +900,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
       await groupsApi.updateGroup(group.id, {
         name: name.trim(),
         description: description.trim() || null,
+        imageUrl: imageUrl.trim() || null,
         category,
         currency,
         simplifyDebts,
@@ -826,6 +923,61 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
         <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
           <View style={[s.card, { gap: 12 }]}>
             <Text style={s.sectionTitle}>Details</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={0.8}
+                accessibilityLabel="Pick group photo"
+                onPress={handlePickPhoto}
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  overflow: 'hidden',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {imageUrl ? (
+                  <Image
+                    source={{ uri: imageUrl }}
+                    style={{ width: 56, height: 56 }}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <GroupDefaultIcon category={category} size={56} borderRadius={16} iconSize={24} />
+                )}
+              </TouchableOpacity>
+              <View style={{ flex: 1, gap: 4 }}>
+                <TouchableOpacity delayPressIn={0} onPress={handlePickPhoto}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#F9AB55' : '#084887' }}>
+                    {imageUrl ? 'Change group photo' : 'Add group photo'}
+                  </Text>
+                </TouchableOpacity>
+                {imageUrl ? (
+                  <TouchableOpacity
+                    delayPressIn={0}
+                    onPress={() => {
+                      setImageUrl('');
+                      setPhotoError(null);
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: c.negative }}>
+                      Remove photo
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <Text style={{ fontSize: 12, color: c.textMuted }}>
+                    JPG or PNG, resized automatically
+                  </Text>
+                )}
+              </View>
+            </View>
+            {photoError ? (
+              <Text style={{ fontSize: 12, fontWeight: '600', color: c.negative }}>
+                {photoError}
+              </Text>
+            ) : null}
             <TextInput
               value={name}
               onChangeText={setName}
@@ -1126,6 +1278,8 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
+  const {user}=useAuth();
+  const [invitePhone,setInvitePhone]=useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -1197,20 +1351,18 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
 
   const handleShareInviteLink = async () => {
     try {
-      const { token, shareUrl } = await groupsApi.createInviteLink(groupId);
-      const deepLink = shareUrl?.startsWith('artha://') ? shareUrl : `artha://invite/${token}`;
-      await Share.share({
-        title: 'Join my Artha group',
-        message: [
-          `Hey! Join my expense group on Artha — Know. Spend. Grow.`,
-          ``,
-          `Tap to join the group: ${deepLink}`,
-        ].join('\n'),
-      });
+      if(busy)return;
+      const phone=normalizePhoneE164(invitePhone);
+      if(invitePhone&&!phone)throw new Error('Invalid phone number');
+      setBusy(true);
+      const group=await groupsApi.getGroup(groupId);
+      const {shareUrl}=await groupsApi.createInviteLink(groupId);
+      const input={groupName:group.name,memberCount:group.memberCount,inviterName:user?.displayName??'A friend',groupInvitationUrl:shareUrl,recipientPhoneE164:phone??undefined};
+      if(!(await openGroupInvitation(input)).ok&&phone)await shareMessage(buildGroupInvitationMessage(input));
     } catch (err: any) {
       const { title, message } = describeApiError(err, 'generate invite link');
       toast.error(message, title);
-    }
+    }finally{setBusy(false)}
   };
 
   const handleInviteByEmail = async () => {
@@ -1237,6 +1389,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
           contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 48 }}
           keyboardShouldPersistTaps="handled"
         >
+          <TextInput style={s.input} keyboardType="phone-pad" placeholder="WhatsApp number (optional)" placeholderTextColor={c.textMuted} value={invitePhone} onChangeText={setInvitePhone}/>
           <TouchableOpacity onPress={handleShareInviteLink} style={s.primaryBtn} delayPressIn={0}>
             <AppIcon name="Link" size={18} color={c.onAccent} />
             <Text style={s.primaryBtnText}>Share Group Invite Link</Text>

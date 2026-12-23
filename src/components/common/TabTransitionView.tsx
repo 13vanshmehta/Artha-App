@@ -33,18 +33,18 @@ export const TabTransitionView: React.FC<TabTransitionViewProps> = ({
     if (visitCount <= 0 || visitCount === prevVisitRef.current) return;
     prevVisitRef.current = visitCount;
 
-    contentAnim.setValue(0.92);
+    contentAnim.setValue(0.95);
     Animated.timing(contentAnim, {
       toValue: 1,
-      duration: 140,
+      duration: 130,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
   }, [visitCount, contentAnim]);
 
   const scale = contentAnim.interpolate({
-    inputRange: [0.92, 1],
-    outputRange: [0.992, 1],
+    inputRange: [0.95, 1],
+    outputRange: [0.994, 1],
   });
 
   return (

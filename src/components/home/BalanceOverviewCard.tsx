@@ -389,33 +389,50 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
   );
   const spendRangeLabel = `1–${elapsedDays} ${monthLabel}`;
 
-  // Compact, real status badge below the total balance (powered by server goal analysis)
+  // Clear, actionable status badge below total balance (powered by server limit analysis)
   const statusBadge = useMemo(() => {
     if (hasGoal) {
       if (goalStatus === 'OVER_GOAL') {
         return {
-          label: `Over by ₹${formatCompactINR(Math.abs(goalRemaining)).replace('₹', '')}`,
+          label: `${formatCompactINR(Math.abs(goalRemaining))} over limit`,
           icon: 'ArrowDownLeft' as const,
           color: '#FDA4AF',
           bg: 'rgba(244, 63, 94, 0.22)',
           border: 'rgba(253, 164, 175, 0.34)',
+          a11y: `Over monthly spending limit by ${formatCompactINR(Math.abs(goalRemaining))}. Tap to edit limit.`,
         };
       }
       if (goalStatus === 'WATCH_PACE') {
+        const label =
+          goalRemaining <= 0
+            ? 'Limit reached'
+            : goalDailyCap > 0
+            ? `${formatCompactINR(goalRemaining)} left · ≤ ${formatCompactINR(goalDailyCap)}/day`
+            : `${formatCompactINR(goalRemaining)} left of ${formatCompactINR(effectiveGoalLimit ?? 0)}`;
+        const projectedNote =
+          effectiveProjectedSpend > (effectiveGoalLimit ?? 0)
+            ? ` At this pace you may spend ${formatCompactINR(effectiveProjectedSpend)} this month.`
+            : '';
         return {
-          label: 'Watch pace',
+          label,
           icon: 'CircleAlert' as const,
           color: '#FDE68A',
           bg: 'rgba(245, 158, 11, 0.22)',
           border: 'rgba(253, 230, 138, 0.32)',
+          a11y: `Spending faster than monthly limit pace. ${label}.${projectedNote} Tap to edit limit.`,
         };
       }
+      const label =
+        goalDailyCap > 0
+          ? `${formatCompactINR(goalRemaining)} left · ≤ ${formatCompactINR(goalDailyCap)}/day`
+          : `Under limit · ${formatCompactINR(goalRemaining)} left`;
       return {
-        label: 'On track',
+        label,
         icon: 'CheckCircle2' as const,
         color: '#6EE7B7',
         bg: 'rgba(16, 185, 129, 0.2)',
         border: 'rgba(110, 231, 183, 0.3)',
+        a11y: `Within monthly spending limit. ${label}. Tap to edit limit.`,
       };
     }
 
@@ -424,11 +441,14 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
         label:
           netWorthGrowthPct !== null && netWorthGrowthPct > 0
             ? `+${netWorthGrowthPct}% this month`
-            : 'Positive flow',
+            : netFlow > 0
+            ? `Saved ${formatCompactINR(netFlow)} this month`
+            : 'Spending matches income',
         icon: 'ArrowUpRight' as const,
         color: '#6EE7B7',
         bg: 'rgba(16, 185, 129, 0.2)',
         border: 'rgba(110, 231, 183, 0.3)',
+        a11y: undefined,
       };
     }
     if (netFlow < 0) {
@@ -436,20 +456,22 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
         label:
           netWorthGrowthPct !== null && netWorthGrowthPct < 0
             ? `${netWorthGrowthPct}% this month`
-            : 'Negative flow',
+            : `${formatCompactINR(Math.abs(netFlow))} over income`,
         icon: 'ArrowDownLeft' as const,
         color: '#FDA4AF',
         bg: 'rgba(244, 63, 94, 0.22)',
         border: 'rgba(253, 164, 175, 0.32)',
+        a11y: undefined,
       };
     }
     if (expenses > 0) {
       return {
-        label: `${formatCompactINR(effectiveDailyPace)}/day pace`,
+        label: `${formatCompactINR(effectiveDailyPace)}/day avg spend`,
         icon: 'BarChart3' as const,
         color: '#FDE68A',
         bg: 'rgba(245, 158, 11, 0.2)',
         border: 'rgba(253, 230, 138, 0.28)',
+        a11y: undefined,
       };
     }
     return {
@@ -458,11 +480,15 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
       color: 'rgba(255, 255, 255, 0.9)',
       bg: 'rgba(255, 255, 255, 0.12)',
       border: 'rgba(255, 255, 255, 0.2)',
+      a11y: undefined,
     };
   }, [
     hasGoal,
     goalStatus,
     goalRemaining,
+    goalDailyCap,
+    effectiveGoalLimit,
+    effectiveProjectedSpend,
     income,
     netFlow,
     netWorthGrowthPct,
@@ -615,7 +641,14 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                 <Text style={styles.heroDecimals}>.{balanceParts.fraction}</Text>
               </Text>
 
-              <View
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={hasGoal && onPressGoal ? 0.75 : 1}
+                disabled={!hasGoal || !onPressGoal}
+                onPress={hasGoal ? onPressGoal : undefined}
+                accessibilityRole={hasGoal && onPressGoal ? 'button' : 'text'}
+                accessibilityLabel={statusBadge.a11y ?? statusBadge.label}
+                hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
                 style={[
                   styles.statusBadge,
                   {
@@ -636,7 +669,7 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                 >
                   {statusBadge.label}
                 </Text>
-              </View>
+              </TouchableOpacity>
             </>
           )}
         </View>
@@ -759,8 +792,8 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                   accessibilityRole="button"
                   accessibilityLabel={
                     hasGoal && effectiveGoalLimit
-                      ? `Monthly spend goal ${formatCompactINR(effectiveGoalLimit)}, tap to edit`
-                      : 'Set monthly spend goal'
+                      ? `Monthly spend limit ${formatCompactINR(effectiveGoalLimit)}, tap to edit`
+                      : 'Set monthly spend limit'
                   }
                   style={[
                     styles.goalPillBtn,
@@ -770,11 +803,11 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                     },
                   ]}
                 >
-                  <AppIcon name="Flag" size={11} color={goalToneColor} />
+                  <AppIcon name="Shield" size={11} color={goalToneColor} />
                   <Text style={styles.goalPillText} numberOfLines={1}>
                     {hasGoal && effectiveGoalLimit
-                      ? `Goal ${formatCompactINR(effectiveGoalLimit)}`
-                      : 'Set spend goal'}
+                      ? `Limit ${formatCompactINR(effectiveGoalLimit)}`
+                      : 'Set spend limit'}
                   </Text>
                   <AppIcon name="ChevronRight" size={11} color="rgba(255,255,255,0.68)" />
                 </TouchableOpacity>
@@ -787,7 +820,7 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                   onPress={onPressGoal}
                   style={styles.goalBarTrack}
                   accessibilityRole="button"
-                  accessibilityLabel="Edit monthly spend goal"
+                  accessibilityLabel="Edit monthly spend limit"
                 >
                   <View
                     style={[
@@ -830,21 +863,22 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                   <View
                     style={[
                       styles.heroStatDot,
-                      { backgroundColor: netFlow < 0 ? '#FB7185' : '#34D399' },
+                      {
+                        backgroundColor:
+                          hasGoal && goalRemaining < 0 ? '#FB7185' : isDark ? '#F9AB55' : '#60A5FA',
+                      },
                     ]}
                   />
-                  <Text style={styles.heroStatLabel}>
-                    {netFlow < 0 ? 'Over by' : 'Net Saved'}
-                  </Text>
+                  <Text style={styles.heroStatLabel}>Net Spent</Text>
                 </View>
                 <Text
                   style={[
                     styles.heroStatValue,
-                    netFlow < 0 && { color: '#FDA4AF' },
+                    hasGoal && goalRemaining < 0 && { color: '#FDA4AF' },
                   ]}
                   numberOfLines={1}
                 >
-                  ₹{formatINR(Math.abs(netFlow))}
+                  ₹{formatINR(expenses)}
                 </Text>
               </View>
 
@@ -861,7 +895,7 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                         ]}
                       />
                       <Text style={styles.heroStatLabel}>
-                        {goalRemaining < 0 ? 'Exceeded' : 'Goal Left'}
+                        {goalRemaining < 0 ? 'Over Limit' : 'Limit Left'}
                       </Text>
                     </View>
                     <Text
@@ -885,7 +919,7 @@ const BalanceOverviewCardComponent: React.FC<BalanceOverviewCardProps> = ({
                           { backgroundColor: '#F58A07' },
                         ]}
                       />
-                      <Text style={styles.heroStatLabel}>Daily Cap</Text>
+                      <Text style={styles.heroStatLabel}>Daily Limit</Text>
                     </View>
                     <Text style={styles.heroStatValue} numberOfLines={1}>
                       {goalRemaining > 0 ? `₹${formatINR(goalDailyCap)}/d` : '₹0/d'}
@@ -1140,107 +1174,78 @@ export const BalanceOverviewCardSkeleton: React.FC<{
   isDark: boolean;
   accountCount?: number;
 }> = ({ isDark }) => {
-  const [cardWidth, setCardWidth] = useState(358);
-  const [cardHeight, setCardHeight] = useState(292);
+  const cardBg = isDark ? '#141418' : '#FFFFFF';
+  const cardBorder = isDark ? 'rgba(255, 255, 255, 0.06)' : '#E2E8F0';
+  const dividerColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0';
 
   return (
     <View style={styles.wrapper}>
       <View
-        onLayout={(e) => {
-          const w = Math.round(e.nativeEvent.layout.width);
-          const h = Math.round(e.nativeEvent.layout.height);
-          if (w > 0 && Math.abs(w - cardWidth) > 2) setCardWidth(w);
-          if (h > 0 && Math.abs(h - cardHeight) > 2) setCardHeight(h);
-        }}
         style={[
           styles.heroCard,
-          isDark ? styles.heroCardDark : styles.heroCardLight,
+          {
+            backgroundColor: cardBg,
+            borderWidth: 1,
+            borderColor: cardBorder,
+          },
         ]}
       >
-        <Svg
-          width={cardWidth}
-          height={cardHeight}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        >
-          <Defs>
-            <LinearGradient id="heroSkelGrad" x1="0" y1="0" x2="0.2" y2="1">
-              <Stop offset="0" stopColor={isDark ? '#000000' : '#031D44'} />
-              <Stop offset="0.55" stopColor={isDark ? '#070709' : '#06356A'} />
-              <Stop offset="1" stopColor={isDark ? '#0D0A07' : '#084887'} />
-            </LinearGradient>
-            <RadialGradient id="heroSkelGlow" cx="86%" cy="12%" r="60%">
-              <Stop
-                offset="0"
-                stopColor={isDark ? '#F58A07' : '#38BDF8'}
-                stopOpacity={isDark ? '0.1' : '0.18'}
-              />
-              <Stop offset="1" stopColor="#000000" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="heroSkelAmber" cx="10%" cy="95%" r="52%">
-              <Stop
-                offset="0"
-                stopColor="#F58A07"
-                stopOpacity={isDark ? '0.06' : '0.2'}
-              />
-              <Stop offset="1" stopColor="#000000" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Rect x="0" y="0" width={cardWidth} height={cardHeight} fill="url(#heroSkelGrad)" />
-          <Rect x="0" y="0" width={cardWidth} height={cardHeight} fill="url(#heroSkelGlow)" />
-          <Rect x="0" y="0" width={cardWidth} height={cardHeight} fill="url(#heroSkelAmber)" />
-        </Svg>
-
         {/* Top Bar */}
         <View style={styles.topRow}>
-          <SkeletonBox width={96} height={11} borderRadius={5} tone="onDark" />
+          <SkeletonBox width={96} height={11} borderRadius={5} />
           <View style={styles.topActions}>
-            <SkeletonBox width={30} height={30} borderRadius={15} tone="onDark" />
-            <SkeletonBox width={92} height={30} borderRadius={15} tone="onDark" />
+            <SkeletonBox width={30} height={30} borderRadius={15} />
+            <SkeletonBox width={92} height={30} borderRadius={15} />
           </View>
         </View>
 
         {/* Hero Balance + Decimals + Compact Status Badge */}
         <View style={styles.balanceBlock}>
           <View style={styles.skeletonBalanceRow}>
-            <SkeletonBox width={182} height={38} borderRadius={10} tone="onDark" />
-            <SkeletonBox width={46} height={26} borderRadius={8} tone="onDark" />
+            <SkeletonBox width={182} height={46} borderRadius={10} />
+            <SkeletonBox width={46} height={30} borderRadius={8} />
           </View>
           <SkeletonBox
             width={118}
-            height={22}
-            borderRadius={11}
-            tone="onDark"
+            height={24}
+            borderRadius={12}
+            style={{ marginTop: 7 }}
+          />
+        </View>
+
+        {/* Flow Graph + Goal Strip + Progress Bar */}
+        <View style={styles.sparkSection}>
+          <View style={styles.sparkHeaderRow}>
+            <SkeletonBox width={74} height={11} borderRadius={5} />
+            <SkeletonBox width={92} height={11} borderRadius={5} />
+          </View>
+          <SkeletonBox width="100%" height={58} borderRadius={14} />
+          <View style={styles.goalStripRow}>
+            <SkeletonBox width={82} height={15} borderRadius={6} />
+            <SkeletonBox width={128} height={24} borderRadius={12} />
+          </View>
+          <SkeletonBox
+            width="100%"
+            height={4}
+            borderRadius={2}
             style={{ marginTop: 8 }}
           />
         </View>
 
-        {/* Flow Graph + Goal Strip */}
-        <View style={styles.sparkSection}>
-          <View style={styles.sparkHeaderRow}>
-            <SkeletonBox width={74} height={10} borderRadius={5} tone="onDark" />
-            <SkeletonBox width={92} height={10} borderRadius={5} tone="onDark" />
-          </View>
-          <SkeletonBox width="100%" height={58} borderRadius={14} tone="onDark" />
-          <View style={styles.goalStripSkeleton}>
-            <SkeletonBox width={82} height={13} borderRadius={6} tone="onDark" />
-            <SkeletonBox width={128} height={24} borderRadius={12} tone="onDark" />
-          </View>
-        </View>
-
         {/* 3-Column Meaningful Data Footer */}
-        <View style={styles.heroFooterDivider} />
+        <View style={[styles.heroFooterDivider, { backgroundColor: dividerColor }]} />
         <View style={styles.heroStatsRow}>
           {[0, 1, 2].map((i) => (
             <React.Fragment key={i}>
-              {i > 0 && <View style={styles.heroStatDivider} />}
+              {i > 0 && (
+                <View style={[styles.heroStatDivider, { backgroundColor: dividerColor }]} />
+              )}
               <View style={styles.heroStatItem}>
-                <SkeletonBox width={58} height={10} borderRadius={5} tone="onDark" />
+                <SkeletonBox width={58} height={11} borderRadius={5} />
                 <SkeletonBox
                   width={54}
-                  height={14}
+                  height={17}
                   borderRadius={5}
-                  tone="onDark"
                   style={{ marginTop: 6 }}
                 />
               </View>
@@ -1251,50 +1256,32 @@ export const BalanceOverviewCardSkeleton: React.FC<{
 
       {/* 2 Compact Side-by-Side Cashflow Tiles */}
       <View style={styles.bentoRow}>
-        <View
-          style={[
-            styles.bentoCard,
-            isDark ? styles.bentoSpentDark : styles.bentoSpentLight,
-          ]}
-        >
-          <View style={styles.bentoHeader}>
-            <View style={styles.bentoLabelRow}>
-              <View
-                style={[
-                  styles.bentoDot,
-                  { backgroundColor: isDark ? '#F58A07' : '#084887', opacity: 0.45 },
-                ]}
-              />
-              <SkeletonBox width={64} height={11} borderRadius={5} />
+        {[0, 1].map((i) => (
+          <View
+            key={i}
+            style={[
+              styles.bentoCard,
+              {
+                backgroundColor: cardBg,
+                borderWidth: 1,
+                borderColor: cardBorder,
+              },
+            ]}
+          >
+            <View style={styles.bentoHeader}>
+              <View style={styles.bentoLabelRow}>
+                <SkeletonBox width={7} height={7} borderRadius={4} />
+                <SkeletonBox width={64} height={11} borderRadius={5} />
+              </View>
+              <SkeletonBox width={26} height={26} borderRadius={9} />
             </View>
-            <SkeletonBox width={26} height={26} borderRadius={9} />
-          </View>
-          <SkeletonBox width={96} height={24} borderRadius={8} />
-          <View style={styles.bentoFooter}>
-            <SkeletonBox width="100%" height={4} borderRadius={2} />
-            <SkeletonBox width={76} height={11} borderRadius={5} />
-          </View>
-        </View>
-
-        <View
-          style={[
-            styles.bentoCard,
-            isDark ? styles.bentoIncomeDark : styles.bentoIncomeLight,
-          ]}
-        >
-          <View style={styles.bentoHeader}>
-            <View style={styles.bentoLabelRow}>
-              <View style={[styles.bentoDot, { backgroundColor: '#10B981', opacity: 0.45 }]} />
-              <SkeletonBox width={68} height={11} borderRadius={5} />
+            <SkeletonBox width={96} height={24} borderRadius={8} />
+            <View style={styles.bentoFooter}>
+              <SkeletonBox width="100%" height={4} borderRadius={2} />
+              <SkeletonBox width={72} height={11} borderRadius={5} />
             </View>
-            <SkeletonBox width={26} height={26} borderRadius={9} />
           </View>
-          <SkeletonBox width={96} height={24} borderRadius={8} />
-          <View style={styles.bentoFooter}>
-            <SkeletonBox width="100%" height={4} borderRadius={2} />
-            <SkeletonBox width={70} height={11} borderRadius={5} />
-          </View>
-        </View>
+        ))}
       </View>
     </View>
   );

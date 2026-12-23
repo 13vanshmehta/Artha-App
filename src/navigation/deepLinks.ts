@@ -1,3 +1,4 @@
+import {APP_CONFIG} from '../config/env';
 import { Linking } from 'react-native';
 
 /**
@@ -17,8 +18,12 @@ export type ArthaLink =
       notificationId: string | null;
     }
   | { kind: 'newExpense' }
+  | { kind: 'groups' }
+  | { kind: 'friendRequests' }
+  | { kind: 'invitations' }
   | { kind: 'group'; groupId: string }
   | { kind: 'userProfile'; username: string }
+  | {kind:'secureLink';token:string}
   | { kind: 'groupInvite'; token: string }
   | { kind: 'sharedExpense'; expenseId: string };
 
@@ -50,6 +55,12 @@ export function buildTransactionLink(params: {
 
 /** Reads an artha:// link. Anything else (or malformed) gives null. */
 export function parseArthaLink(url: string | null | undefined): ArthaLink | null {
+  const origin=APP_CONFIG.APP_URL.replace(/\/+$/,'');
+  const localDeviceTest = __DEV__ && origin === 'http://localhost:3000';
+  if (url?.startsWith(origin + '/') && (origin.startsWith('https://') || localDeviceTest)) {
+    const path=url.slice(origin.length+1);
+    url=SCHEME+(path.startsWith('group/invite/')?path.slice(6):path.replace(/^invite\//,'friend/'));
+  }
   if (!url || !url.startsWith(SCHEME)) return null;
   const rest = url.slice(SCHEME.length);
   const [path, queryString = ''] = rest.split('?');
@@ -65,6 +76,7 @@ export function parseArthaLink(url: string | null | undefined): ArthaLink | null
     }
   }
 
+  if(['friend','pay'].includes(segments[0])&&/^[\w-]{32}$/.test(segments[1]??''))return {kind:'secureLink',token:segments[0]+'/'+segments[1]};
   if (segments[0] === 'transaction' && segments[1]) {
     let transactionId: string;
     try {
@@ -82,6 +94,18 @@ export function parseArthaLink(url: string | null | undefined): ArthaLink | null
   }
   if (segments[0] === 'expense' && segments[1] === 'new') {
     return { kind: 'newExpense' };
+  }
+  if (segments[0] === 'groups' && !segments[1]) {
+    return { kind: 'groups' };
+  }
+  if (segments[0] === 'groups' && segments[1] === 'confirmations') {
+    return { kind: 'groups' };
+  }
+  if (segments[0] === 'groups' && segments[1] === 'friend-requests') {
+    return { kind: 'friendRequests' };
+  }
+  if (segments[0] === 'groups' && segments[1] === 'invitations') {
+    return { kind: 'invitations' };
   }
   if (segments[0] === 'groups' && segments[1]) {
     return { kind: 'group', groupId: decodeURIComponent(segments[1]) };
