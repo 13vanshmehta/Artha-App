@@ -28,6 +28,9 @@
       .preboot-center h1 { margin: 0; font-size: clamp(28px, 4vw, 48px); font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; text-transform: uppercase; }
       .preboot-center h1 span { display: block; color: #F58A07; }
       .preboot-center p { margin: 0; max-width: 440px; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,0.58); }
+      .preboot-qr-card { margin-top: 6px; padding: 14px; border-radius: 16px; background: #FFFFFF; display: inline-flex; flex-direction: column; align-items: center; gap: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+      .preboot-qr-img { width: 156px; height: 156px; display: block; border-radius: 8px; }
+      .preboot-qr-label { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: #0A0A0E; text-transform: uppercase; }
       .preboot-foot { font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.42); }
       .preboot-foot strong { color: rgba(255,255,255,0.72); }
       .preboot-foot em { font-style: normal; color: #F58A07; }
@@ -50,13 +53,16 @@
             '<main class="preboot-block" role="alert">' +
               '<header class="preboot-top">' +
                 '<div class="preboot-brand"><span>ARTHA</span><span class="preboot-status"><span class="preboot-dot"></span>MOBILE APP ONLY</span></div>' +
-                '<button class="preboot-btn" type="button" id="artha-copy-btn">COPY LINK</button>' +
+                '<span class="preboot-status" style="color:rgba(255,255,255,0.72)">' + window.location.host + '</span>' +
               '</header>' +
               '<section class="preboot-center">' +
                 '<div class="preboot-digits" aria-hidden="true"><span>4</span>' + eye + '<span>4</span></div>' +
                 '<h1>SORRY, OPEN ON<span>A MOBILE DEVICE</span></h1>' +
-                '<p>Artha is built exclusively for iPhone, iPad, and Android browsers. Open <strong style="color:#fff">' + window.location.host + '</strong> on your phone to continue.</p>' +
-                '<button class="preboot-btn" type="button" id="artha-copy-btn-2">COPY PHONE LINK</button>' +
+                '<p>Scan this QR code with your phone camera to open Artha on iPhone, iPad, or Android.</p>' +
+                '<div class="preboot-qr-card">' +
+                  '<img class="preboot-qr-img" src="/qr-mobile.svg" alt="QR code to open Artha on your phone" />' +
+                  '<span class="preboot-qr-label">Scan to open on phone</span>' +
+                '</div>' +
               '</section>' +
               '<footer class="preboot-foot">' +
                 '<span>KNOW. SPEND. GROW.</span>' +
@@ -65,13 +71,6 @@
               '</footer>' +
             '</main>'
           );
-          document.addEventListener('click', function (e) {
-            if (e.target && (e.target.id === 'artha-copy-btn' || e.target.id === 'artha-copy-btn-2')) {
-              if (navigator.clipboard) navigator.clipboard.writeText(window.location.href);
-              e.target.textContent = 'COPIED';
-              setTimeout(function () { e.target.textContent = e.target.id === 'artha-copy-btn' ? 'COPY LINK' : 'COPY PHONE LINK'; }, 2000);
-            }
-          });
           window.__ARTHA_DESKTOP_BLOCKED__ = true;
         }
         if (!window.__ARTHA_DESKTOP_BLOCKED__) {
