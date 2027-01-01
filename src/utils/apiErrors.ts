@@ -39,6 +39,9 @@ const TITLES: Record<string, string> = {
   TRANSACTION_DELETED: 'Already Deleted',
   IDEMPOTENCY_KEY_REUSED: 'Already Saved',
   LIMIT_REACHED: 'Limit Reached',
+  ADJUSTMENTS_RETIRED: 'Use an income or expense',
+  OPENING_BALANCE_LOCKED: 'Opening Balance Locked',
+  INVALID_PAYMENTS: 'Check the split payment',
   DUPLICATE_NAME: 'Name Taken',
   INVALID_DATE_RANGE: 'Check the Dates',
   INVALID_OCCURRED_AT: 'Check the Date',
@@ -112,7 +115,13 @@ export function describeApiError(err: unknown, action = 'complete that'): Friend
 
   const title = TITLES[code] ?? `Couldn't ${action}`;
   // Ledger messages are written for people; fall back only when there is none.
+  const friendlyMessages: Record<string, string> = {
+    ADJUSTMENTS_RETIRED: 'Balance adjustments are no longer used. Add an income or expense instead.',
+    OPENING_BALANCE_LOCKED: 'This starting balance is already set. Add an income or expense to fix the balance.',
+    INVALID_PAYMENTS: 'The split payment amounts must add up to the total and use different accounts.',
+  };
   const message =
+    friendlyMessages[code] ||
     serverMessage && !/^Request could not be completed\.?$/i.test(serverMessage)
       ? serverMessage
       : `We couldn't ${action}. Please try again.`;

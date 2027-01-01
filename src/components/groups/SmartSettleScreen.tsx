@@ -44,6 +44,7 @@ import { SmartSettleWalkthrough } from './SmartSettleWalkthrough';
 import {
   CircularDebtModal,
   ExplainPaymentModal,
+  SmartSettlePaymentModal,
   SmartSettleAuditModal,
   SmartSettleSimulationModal,
 } from './SmartSettleModals';
@@ -140,6 +141,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
   const [circularModalOpen, setCircularModalOpen] = useState(false);
   const [simModalOpen, setSimModalOpen] = useState(false);
   const [auditData, setAuditData] = useState<SmartSettleAuditView | null>(null);
+  const [paymentEdge, setPaymentEdge] = useState<SmartSettleEdge | null>(null);
   const [activeScope, setActiveScope] = useState<SmartSettleScopeType>(params?.scopeType ?? 'GROUP');
   const [activeCurrency, setActiveCurrency] = useState<string>(params?.currency ?? 'INR');
   const [strategy, setStrategy] = useState<SmartSettleStrategy>('MIN_TRANSFERS');
@@ -343,36 +345,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
       plan.status === 'IN_PROGRESS' ||
       plan.status === 'PARTIALLY_COMPLETED'
     ) {
-      const ok = await alert.confirm({
-        title: 'Record Plan Payment?',
-        message: `Record ${formatPaise(edge.remainingAmountMinor, {
-          currencySymbol: getCurrencySymbol(edge.currency),
-        })} from ${edge.fromDisplayName} to ${edge.toDisplayName}? This logs an external payment.`,
-        confirmText: 'Record Payment',
-        cancelText: 'Cancel',
-        type: 'info',
-      });
-      if (!ok) return;
-      setBusy(true);
-      try {
-        const res = await smartSettleApi.recordPayment(plan.id, {
-          clientRequestId: generateClientTransactionId(),
-          edgeId: edge.id,
-          amountMinor: edge.remainingAmountMinor,
-          settledAt: new Date().toISOString(),
-          paymentMethod: 'UPI',
-        });
-        setPlan(res.plan);
-        invalidateTouchedViews(res.plan);
-        toast.success(
-          `Recorded. ${edge.toDisplayName} will be asked to confirm they received it.`,
-          'Payment Logged',
-        );
-      } catch (err: any) {
-        handleExecutionError(err, 'record plan payment');
-      } finally {
-        setBusy(false);
-      }
+      setPaymentEdge(edge);
       return;
     }
     const crossesContexts =
@@ -396,6 +369,52 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
       });
     } else {
       toast.info('Guest member settlements must be recorded from the group workspace.', 'Guest Member');
+    }
+  };
+
+  const handleSubmitEdgePayment = async (myPayment: {
+    record: boolean;
+    accountId?: string;
+    paymentInstrumentId?: string;
+    paymentMethod?: string;
+    payee?: string;
+  }) => {
+    if (!plan || !paymentEdge) return;
+    const ok = await alert.confirm({
+      title: 'Record Plan Payment?',
+      message: `Record ${formatPaise(paymentEdge.remainingAmountMinor, { currencySymbol: getCurrencySymbol(paymentEdge.currency) })} from ${paymentEdge.fromDisplayName} to ${paymentEdge.toDisplayName}? This logs an external payment.`,
+      confirmText: 'Record Payment',
+      cancelText: 'Cancel',
+      type: 'info',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const method = myPayment.paymentMethod;
+      const settlementMethod = method === 'BANK_TRANSFER' || method === 'CASH' || method === 'WALLET' || method === 'UPI'
+        ? method
+        : method === 'DEBIT_CARD' || method === 'CREDIT_CARD'
+          ? 'CARD'
+          : 'OTHER';
+      const res = await smartSettleApi.recordPayment(plan.id, {
+        clientRequestId: generateClientTransactionId(),
+        edgeId: paymentEdge.id,
+        amountMinor: paymentEdge.remainingAmountMinor,
+        settledAt: new Date().toISOString(),
+        paymentMethod: settlementMethod,
+        myPayment,
+      });
+      setPlan(res.plan);
+      setPaymentEdge(null);
+      invalidateTouchedViews(res.plan);
+      toast.success(
+        `Recorded. ${paymentEdge.toDisplayName} will be asked to confirm they received it.`,
+        'Payment Logged',
+      );
+    } catch (err: any) {
+      handleExecutionError(err, 'record plan payment');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -976,6 +995,14 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
           edge={explainingEdge}
           onClose={() => setExplainingEdge(null)}
           onRecordPayment={handleRecordEdgePayment}
+        />
+
+        <SmartSettlePaymentModal
+          visible={Boolean(paymentEdge)}
+          edge={paymentEdge}
+          currentUserId={user?.id}
+          onClose={() => setPaymentEdge(null)}
+          onSubmit={handleSubmitEdgePayment}
         />
 
         <CircularDebtModal

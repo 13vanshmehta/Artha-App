@@ -5,7 +5,9 @@ export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   [TransactionType.EXPENSE]: 'Expense',
   [TransactionType.INCOME]: 'Income',
   [TransactionType.TRANSFER]: 'Transfer',
-  [TransactionType.REFUND]: 'Refund/Cashback',
+  [TransactionType.REFUND]: 'Refund',
+  [TransactionType.REIMBURSEMENT]: 'Reimbursement',
+  [TransactionType.CASHBACK]: 'Cashback',
   [TransactionType.ADJUSTMENT]: 'Adjustment',
 };
 

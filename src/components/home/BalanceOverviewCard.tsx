@@ -101,7 +101,7 @@ function buildMonthSpendPaths(
   } else {
     const byDay = new Map<number, number>();
     for (const tx of transactions) {
-      if (tx.type !== TransactionType.EXPENSE && tx.type !== TransactionType.REFUND) {
+      if (tx.type !== TransactionType.EXPENSE && tx.type !== TransactionType.REFUND && tx.type !== TransactionType.REIMBURSEMENT && tx.type !== TransactionType.CASHBACK) {
         continue;
       }
       const d = new Date(tx.incurredAt);
@@ -109,7 +109,7 @@ function buildMonthSpendPaths(
       if (d.getFullYear() !== curYear || d.getMonth() !== curMonth) continue;
       const day = d.getDate();
       const prev = byDay.get(day) ?? 0;
-      byDay.set(day, tx.type === TransactionType.REFUND ? prev - tx.amount : prev + tx.amount);
+      byDay.set(day, (tx.type === TransactionType.REFUND || tx.type === TransactionType.REIMBURSEMENT || tx.type === TransactionType.CASHBACK) ? prev - tx.amount : prev + tx.amount);
     }
     if (byDay.size > 0) {
       const daysCount = Math.max(todayDay, 2);

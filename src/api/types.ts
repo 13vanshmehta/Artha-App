@@ -8,6 +8,8 @@ export enum TransactionType {
   INCOME = 'INCOME',
   TRANSFER = 'TRANSFER',
   REFUND = 'REFUND',
+  REIMBURSEMENT = 'REIMBURSEMENT',
+  CASHBACK = 'CASHBACK',
   ADJUSTMENT = 'ADJUSTMENT',
 }
 
@@ -54,8 +56,25 @@ export interface Account {
   currency: string;
   isDefault: boolean;
   institution?: string | null;
+  openingBalanceMinor?: string | null;
+  openingBalanceLocked?: boolean;
+  paymentMethods?: {
+    allowed: PaymentMethod[];
+    default?: PaymentMethod | null;
+    supportsInstruments: boolean;
+  };
+  paymentInstruments?: PaymentInstrument[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface PaymentInstrument {
+  id: string;
+  accountId: string;
+  method: PaymentMethod;
+  label: string;
+  isArchived?: boolean;
+  createdAt?: string;
 }
 
 export interface CreateAccountDto {
@@ -132,6 +151,24 @@ export interface Transaction {
   /** EXPENSE only: paise refunded so far and paise still refundable. */
   refundedMinor?: string | null;
   refundableMinor?: string | null;
+  reimbursedMinor?: string | null;
+  cashbackMinor?: string | null;
+  expectedReimbursementMinor?: string | null;
+  pendingReimbursementMinor?: string | null;
+  netCostMinor?: string | null;
+  entryGroupId?: string | null;
+  entryRows?: Transaction[];
+  source?: 'MANUAL' | 'SYSTEM' | string;
+  sharedOrigin?: {
+    kind: 'SHARED_EXPENSE' | 'SETTLEMENT' | string;
+    sharedExpenseId?: string | null;
+    settlementId?: string | null;
+    groupId?: string | null;
+    groupName?: string | null;
+    counterpartyName?: string | null;
+    yourShareMinor?: string | null;
+  } | null;
+  paymentInstrumentId?: string | null;
   /** Unified Release 2 collaborative source projection */
   sourceType?: TransactionSourceType;
   collaborativeMeta?: CollaborativeTransactionMeta | null;
@@ -201,6 +238,17 @@ export interface CreateTransactionDto {
   incurredAt?: string;
   adjustmentDirection?: AdjustmentDirection;
   originalTransactionId?: string;
+  relatedTransactionId?: string;
+  expectedReimbursementMinor?: string | null;
+  paymentInstrumentId?: string | null;
+  payments?: TransactionPayment[];
+}
+
+export interface TransactionPayment {
+  accountId: string;
+  amountMinor: string;
+  paymentMethod?: string | PaymentMethod | null;
+  paymentInstrumentId?: string | null;
 }
 
 export interface UpdateTransactionDto {
@@ -218,6 +266,10 @@ export interface UpdateTransactionDto {
   incurredAt?: string;
   adjustmentDirection?: AdjustmentDirection;
   originalTransactionId?: string;
+  relatedTransactionId?: string;
+  expectedReimbursementMinor?: string | null;
+  paymentInstrumentId?: string | null;
+  payments?: TransactionPayment[];
 }
 
 export type SpendGoalStatus = 'ON_TRACK' | 'WATCH_PACE' | 'OVER_GOAL';

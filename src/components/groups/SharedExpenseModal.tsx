@@ -7,6 +7,7 @@ import {
   TextInput,
   StyleSheet,
   ActivityIndicator,
+  Switch,
 } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
@@ -39,6 +40,8 @@ import {
   validatePayersTotal,
 } from '../../utils/splitCalculator';
 import { sharedExpensesApi } from '../../api/sharedExpenses';
+import { accountsApi } from '../../api/accounts';
+import { Account, AccountType, PaymentMethod } from '../../api/types';
 import {
   ExpenseExtraChargesInput,
   ExpenseItemInput,
@@ -56,14 +59,13 @@ import {
 import { useSkeletonTransition } from '../../hooks/useSkeletonTransition';
 import { Avatar, GROUP_CATEGORY_META, makeSharedGroupStyles } from './GroupsSharedUI';
 
-const EXPENSE_CATEGORIES: Array<{ name: string; icon: AppIconName }> = [
+export const EXPENSE_CATEGORIES: Array<{ name: string; icon: AppIconName }> = [
   { name: 'Food & Dining', icon: 'Utensils' },
-  { name: 'Transport', icon: 'Car' },
+  { name: 'Supplements', icon: 'HeartPulse' },
+  { name: 'Health & Medical', icon: 'HeartPulse' },
+  { name: 'Groceries', icon: 'ShoppingBag' },
   { name: 'Shopping', icon: 'ShoppingBag' },
   { name: 'Bills & Utilities', icon: 'Zap' },
-  { name: 'Travel', icon: 'Plane' },
-  { name: 'Entertainment', icon: 'Film' },
-  { name: 'Rent & Home', icon: 'Home' },
   { name: 'Other', icon: 'Tag' },
 ];
 
@@ -82,6 +84,136 @@ const SPLIT_METHOD_LABELS: Record<SplitMethod, string> = {
   [SplitMethod.SHARES]: 'Shares',
   [SplitMethod.ADJUSTMENT]: 'Adjust',
   [SplitMethod.ITEMIZED]: 'Itemized',
+};
+
+/** The compact account chips used anywhere Artha records money in the personal tracker. */
+export const MyPaymentAccountChips: React.FC<{
+  accounts: Account[];
+  selectedAccountId: string;
+  onSelect: (account: Account) => void;
+}> = ({ accounts, selectedAccountId, onSelect }) => {
+  const { colors: c, isDark } = useTheme();
+  const ordered = useMemo(
+    () => [...accounts].sort((a, b) => {
+      const rank = (account: Account) =>
+        account.type === AccountType.CASH ? 0 : account.type === AccountType.BANK ? 1 : account.type === AccountType.WALLET ? 2 : 3;
+      return rank(a) - rank(b) || a.name.localeCompare(b.name);
+    }),
+    [accounts],
+  );
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {ordered.map((account) => {
+        const selected = selectedAccountId === account.id;
+        return (
+          <TouchableOpacity
+            key={account.id}
+            delayPressIn={0}
+            activeOpacity={0.8}
+            onPress={() => onSelect(account)}
+            style={{
+              minHeight: 42,
+              justifyContent: 'center',
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: selected ? (isDark ? '#F9AB55' : '#CFE0F2') : c.border,
+              backgroundColor: selected ? (isDark ? '#000000' : '#EDF3FA') : (isDark ? '#141416' : '#FFFFFF'),
+            }}
+          >
+            <Text style={{ color: selected ? (isDark ? '#F9AB55' : '#084887') : c.textPrimary, fontSize: 13.5, fontWeight: selected ? '700' : '500' }}>
+              {account.name}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+};
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  CASH: 'Cash', UPI: 'UPI', DEBIT_CARD: 'Debit card', CREDIT_CARD: 'Credit card',
+  BANK_TRANSFER: 'Bank transfer', WALLET: 'Wallet', OTHER: 'Other',
+};
+
+function allowedMethodsFor(account: Account | undefined): PaymentMethod[] {
+  if (!account) return [];
+  if (account.paymentMethods?.allowed?.length) return account.paymentMethods.allowed;
+  if (account.type === AccountType.CASH) return [PaymentMethod.CASH];
+  if (account.type === AccountType.WALLET) return [PaymentMethod.WALLET, PaymentMethod.UPI];
+  if (account.type === AccountType.CREDIT_CARD) return [PaymentMethod.CREDIT_CARD, PaymentMethod.UPI, PaymentMethod.OTHER];
+  return [PaymentMethod.UPI, PaymentMethod.DEBIT_CARD, PaymentMethod.BANK_TRANSFER, PaymentMethod.OTHER];
+}
+
+export const MyPaymentControls: React.FC<{
+  accounts: Account[];
+  accountId: string;
+  onAccountChange: (account: Account) => void;
+  paymentMethod: string;
+  onPaymentMethodChange: (method: string) => void;
+  paymentInstrumentId?: string;
+  onPaymentInstrumentChange?: (id: string | undefined) => void;
+  record: boolean;
+  onRecordChange: (value: boolean) => void;
+  directionLabel: string;
+}> = ({
+  accounts, accountId, onAccountChange, paymentMethod, onPaymentMethodChange,
+  paymentInstrumentId, onPaymentInstrumentChange, record, onRecordChange, directionLabel,
+}) => {
+  const { colors: c, isDark } = useTheme();
+  const selected = accounts.find((a) => a.id === accountId);
+  const methods = allowedMethodsFor(selected);
+  const instruments = (selected?.paymentInstruments ?? []).filter((i) => !i.isArchived);
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: c.textMuted, fontSize: 12.5, fontWeight: '700' }}>{directionLabel}</Text>
+      <MyPaymentAccountChips accounts={accounts} selectedAccountId={accountId} onSelect={onAccountChange} />
+      {instruments.length > 0 ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+          {instruments.map((instrument) => {
+            const active = paymentInstrumentId === instrument.id;
+            return (
+              <TouchableOpacity
+                key={instrument.id}
+                onPress={() => {
+                  onPaymentInstrumentChange?.(instrument.id);
+                  onPaymentMethodChange(instrument.method);
+                }}
+                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: active ? (isDark ? '#000000' : '#EDF3FA') : c.surfacePressed, borderWidth: 1, borderColor: active ? c.accent : c.border }}
+                delayPressIn={0}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? c.accent : c.textPrimary }}>{instrument.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+      {methods.length > 1 ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+          {methods.map((method) => {
+            const active = paymentMethod === method && !paymentInstrumentId;
+            return (
+              <TouchableOpacity
+                key={method}
+                onPress={() => {
+                  onPaymentInstrumentChange?.(undefined);
+                  onPaymentMethodChange(method);
+                }}
+                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: active ? c.accent : c.surfacePressed }}
+                delayPressIn={0}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? c.onAccent : c.textPrimary }}>{PAYMENT_METHOD_LABELS[method] ?? method}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+      <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 13, color: c.textPrimary }}>Add to my expenses</Text>
+        <Switch value={record} onValueChange={onRecordChange} trackColor={{ false: c.border, true: c.accent }} />
+      </View>
+    </View>
+  );
 };
 
 function firstName(displayName: string): string {
@@ -129,6 +261,12 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   const [notes, setNotes] = useState('');
   const [notesOpen, setNotesOpen] = useState(false);
   const [receiptUrl, setReceiptUrl] = useState('');
+  const [ledgerAccounts, setLedgerAccounts] = useState<Account[]>([]);
+  const [recordMyPayment, setRecordMyPayment] = useState(true);
+  const [myPaymentAccountId, setMyPaymentAccountId] = useState('');
+  const [myPaymentMethod, setMyPaymentMethod] = useState('');
+  const [myPaymentPayee, setMyPaymentPayee] = useState('');
+  const [myPaymentNote, setMyPaymentNote] = useState('');
 
   // Payers
   const [multiplePayers, setMultiplePayers] = useState(false);
@@ -213,6 +351,18 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   }, [contextMode, activeGroup, selectedFriendId, connectionsData?.items, defaultDirectFriend, user]);
 
   // Initialize form state when modal opens
+  useEffect(() => {
+    if (!visible) return;
+    accountsApi.getAccounts().then((list) => {
+      setLedgerAccounts(list);
+      const preferred = list.find((a) => a.isDefault) || list.find((a) => a.type === AccountType.CASH) || list[0];
+      if (preferred) {
+        setMyPaymentAccountId((current) => current || preferred.id);
+        setMyPaymentMethod((current) => current || preferred.paymentMethods?.default || (preferred.type === AccountType.CASH ? 'CASH' : preferred.type === AccountType.WALLET ? 'WALLET' : 'UPI'));
+      }
+    }).catch(() => {});
+  }, [visible]);
+
   useEffect(() => {
     if (!visible) return;
     setGroupDropdownOpen(false);
@@ -468,6 +618,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
       .reduce((acc, sp) => acc + toPaiseBigInt(sp.owedAmountMinor), 0n);
     return myPaid - myOwed;
   }, [totalBig, allPoolMembers, payersPayload, splitResult.splits, user?.id]);
+  const currentUserIsPayer = payersPayload.some((p) => p.userId === user?.id && toPaiseBigInt(p.paidAmountMinor) > 0n);
 
   // Direct split helpers (2-person instant presets)
   const directPair = useMemo(() => {
@@ -578,6 +729,9 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
 
     setSubmitting(true);
     try {
+      const currentUserPaid = payersPayload
+        .filter((payer) => payer.userId === user?.id)
+        .reduce((sum, payer) => sum + toPaiseBigInt(payer.paidAmountMinor), 0n);
       const payload = {
         groupId: contextMode === 'GROUP' ? selectedGroupId : null,
         directWithUserId: contextMode === 'DIRECT' ? selectedFriendId : null,
@@ -594,6 +748,15 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
         items: splitMethod === SplitMethod.ITEMIZED ? itemizedParsedItems : undefined,
         extraCharges: splitMethod === SplitMethod.ITEMIZED ? extraCharges : undefined,
         linkToPersonalTracker: null,
+        myPayment: currentUserPaid > 0n
+          ? {
+              record: recordMyPayment,
+              accountId: myPaymentAccountId || undefined,
+              paymentMethod: myPaymentMethod || undefined,
+              payee: myPaymentPayee.trim() || title.trim(),
+              note: myPaymentNote.trim() || undefined,
+            }
+          : undefined,
       };
 
       if (editingExpense && !isDuplicate) {
@@ -1348,6 +1511,110 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   minHeight: 42,
                 }}
               />
+            ) : null}
+
+            {currentUserIsPayer ? (
+              <View
+                style={[
+                  s.card,
+                  {
+                    gap: 12,
+                    marginTop: 12,
+                    padding: 14,
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    borderColor: cardBorder,
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
+                  },
+                ]}
+              >
+                <View style={{ gap: 2 }}>
+                  <Text style={[s.sectionTitle, { fontSize: 16 }]}>You paid</Text>
+                  <Text style={{ color: textMuted, fontSize: 13 }}>
+                    Add the money you paid to your personal tracker.
+                  </Text>
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <Text style={{ color: textMuted, fontSize: 12.5, fontWeight: '700' }}>Paid from</Text>
+                  <MyPaymentAccountChips
+                    accounts={ledgerAccounts}
+                    selectedAccountId={myPaymentAccountId}
+                    onSelect={(account) => {
+                      setMyPaymentAccountId(account.id);
+                      setMyPaymentMethod(
+                        account.paymentMethods?.default ||
+                          (account.type === AccountType.CASH
+                            ? 'CASH'
+                            : account.type === AccountType.WALLET
+                            ? 'WALLET'
+                            : 'UPI'),
+                      );
+                    }}
+                  />
+                </View>
+
+                <TextInput
+                  value={myPaymentPayee}
+                  onChangeText={setMyPaymentPayee}
+                  placeholder="Paid to / where (optional)"
+                  placeholderTextColor={textMuted}
+                  style={{
+                    minHeight: 46,
+                    borderWidth: 1,
+                    borderColor: cardBorder,
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    fontSize: 16,
+                    backgroundColor: cardBg,
+                    color: textPrimary,
+                  }}
+                />
+                <TextInput
+                  value={myPaymentNote}
+                  onChangeText={setMyPaymentNote}
+                  placeholder="Note (optional)"
+                  placeholderTextColor={textMuted}
+                  style={{
+                    minHeight: 46,
+                    borderWidth: 1,
+                    borderColor: cardBorder,
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    fontSize: 16,
+                    backgroundColor: cardBg,
+                    color: textPrimary,
+                  }}
+                />
+                <TouchableOpacity
+                  delayPressIn={0}
+                  activeOpacity={0.8}
+                  onPress={() => setRecordMyPayment((value) => !value)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: recordMyPayment }}
+                  style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                >
+                  <View
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: 7,
+                      borderWidth: 2,
+                      borderColor: recordMyPayment ? pillTint : cardBorder,
+                      backgroundColor: recordMyPayment ? pillTint : 'transparent',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {recordMyPayment ? (
+                      <AppIcon name="Check" size={14} color="#FFFFFF" strokeWidth={3} />
+                    ) : null}
+                  </View>
+                  <Text style={{ color: textPrimary, fontSize: 15, fontWeight: '700' }}>
+                    Add to my expenses
+                  </Text>
+                </TouchableOpacity>
+              </View>
             ) : null}
           </View>
 

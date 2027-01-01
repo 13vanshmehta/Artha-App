@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -19,11 +19,106 @@ import {
   SmartSettleSimulationView,
 } from '../../api/smartSettleTypes';
 import { smartSettleApi } from '../../api/smartSettle';
+import { accountsApi } from '../../api/accounts';
+import { Account, AccountType } from '../../api/types';
 import { toast } from '../../context/ToastContext';
 import { describeApiError } from '../../utils/apiErrors';
 import { GroupsModalHeader, makeSharedGroupStyles } from './GroupsSharedUI';
 import { statusLabel } from './MoneyFlowGraph';
 import { BookingsBreakdown, RelationshipChip } from './SmartSettleInsights';
+import { MyPaymentControls } from './SharedExpenseModal';
+
+export const SmartSettlePaymentModal: React.FC<{
+  visible: boolean;
+  edge: SmartSettleEdge | null;
+  currentUserId?: string;
+  onClose: () => void;
+  onSubmit: (payment: {
+    record: boolean;
+    accountId?: string;
+    paymentInstrumentId?: string;
+    paymentMethod?: string;
+    payee?: string;
+  }) => Promise<void>;
+}> = ({ visible, edge, currentUserId, onClose, onSubmit }) => {
+  const { colors: c, isDark } = useTheme();
+  const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountId, setAccountId] = useState('');
+  const [instrumentId, setInstrumentId] = useState<string | undefined>();
+  const [method, setMethod] = useState('');
+  const [record, setRecord] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const isPaying = Boolean(currentUserId && edge?.fromUserId === currentUserId);
+  const isReceiving = Boolean(currentUserId && edge?.toUserId === currentUserId);
+  const defaultMethod = (account: Account) =>
+    account.paymentMethods?.default || account.paymentMethods?.allowed?.[0] ||
+    (account.type === AccountType.CASH ? 'CASH' : account.type === AccountType.WALLET ? 'WALLET' : 'UPI');
+
+  useEffect(() => {
+    if (!visible) return;
+    accountsApi.getAccounts().then((list) => {
+      setAccounts(list);
+      const preferred = list.find((a) => a.isDefault) || list.find((a) => a.type === AccountType.CASH) || list[0];
+      if (preferred) {
+        setAccountId(preferred.id);
+        setInstrumentId(undefined);
+        setMethod(defaultMethod(preferred));
+      }
+    }).catch(() => {});
+    setRecord(true);
+    setSaving(false);
+  }, [visible]);
+
+  if (!edge) return null;
+  const directionLabel = isPaying ? 'Paid from' : isReceiving ? 'Received into' : 'Account';
+  const submit = async () => {
+    setSaving(true);
+    try {
+      await onSubmit({
+        record,
+        accountId: accountId || undefined,
+        paymentInstrumentId: instrumentId,
+        paymentMethod: method || undefined,
+        payee: isPaying ? edge.toDisplayName : edge.fromDisplayName,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <BottomSheetModal visible={visible} onClose={onClose} maxHeight="78%">
+      <GroupsModalHeader title="Record plan payment" subtitle={`${edge.fromDisplayName} → ${edge.toDisplayName}`} onBack={onClose} />
+      <ScrollView contentContainerStyle={{ padding: 18, gap: 14, paddingBottom: 36 }}>
+        <View style={[s.card, { alignItems: 'center', gap: 5 }]}>
+          <Text style={{ fontSize: 28, fontWeight: '800', color: c.textPrimary }}>{formatPaise(edge.remainingAmountMinor, { currencySymbol: getCurrencySymbol(edge.currency) })}</Text>
+          <Text style={{ fontSize: 12, color: c.textMuted }}>Record the money movement in your tracker too, if you want.</Text>
+        </View>
+        <View style={[s.card, { gap: 10 }]}>
+          <MyPaymentControls
+            accounts={accounts}
+            accountId={accountId}
+            onAccountChange={(account) => {
+              setAccountId(account.id);
+              setInstrumentId(undefined);
+              setMethod(defaultMethod(account));
+            }}
+            paymentMethod={method}
+            onPaymentMethodChange={setMethod}
+            paymentInstrumentId={instrumentId}
+            onPaymentInstrumentChange={setInstrumentId}
+            record={record}
+            onRecordChange={setRecord}
+            directionLabel={directionLabel}
+          />
+        </View>
+        <TouchableOpacity onPress={() => void submit()} disabled={saving} style={[s.primaryBtn, saving && { opacity: 0.6 }]} delayPressIn={0}>
+          <Text style={s.primaryBtnText}>{saving ? 'Recording...' : 'Record payment'}</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </BottomSheetModal>
+  );
+};
 
 // ---------------------------------------------------------------------------
 // 1. Explain My Payment Modal

@@ -9,6 +9,7 @@ import {
   Platform,
   PermissionsAndroid,
   Image,
+  Share,
 } from 'react-native';
 import { pickGroupPhotoDataUrl } from '../../utils/groupPhoto';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
@@ -17,7 +18,7 @@ import { PhoneNumberInput } from '../common/PhoneNumberInput';
 import { CompactListSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import {useAuth} from '../../context/AuthContext';
-import {openGroupInvitation,normalizePhoneE164,shareMessage,buildGroupInvitationMessage} from '../../services/whatsapp';
+import {openGroupInvitation,normalizePhoneE164,shareMessage,buildGroupInvitationMessage,copyMessage} from '../../services/whatsapp';
 import { useTheme } from '../../context/ThemeContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -53,6 +54,8 @@ import { getCurrencySymbol } from '../../utils/splitCalculator';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'];
 const CATEGORIES = Object.values(GroupCategory);
+const GUEST_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GUEST_PHONE_RE = /^\+?[0-9][0-9\s-]{6,20}$/;
 
 // ---------------------------------------------------------------------------
 // 1. Create Group Modal
@@ -74,7 +77,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   const { data: connectionsData } = useConnections();
 
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [category, setCategory] = useState<GroupCategory>(GroupCategory.FRIENDS);
@@ -87,7 +90,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   const [friendsDropdownOpen, setFriendsDropdownOpen] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
+  const [guestPhone, setGuestPhone] = useState('+91 ');
   const [guests, setGuests] = useState<
     Array<{ displayName: string; email?: string; phoneNumber?: string }>
   >([]);
@@ -227,22 +230,30 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
       toast.error('Enter a guest name.', 'Missing Name');
       return;
     }
+    if (!GUEST_EMAIL_RE.test(guestEmail.trim())) {
+      toast.error('Enter a valid email address.', 'Check email');
+      return;
+    }
+    if (!GUEST_PHONE_RE.test(guestPhone.trim())) {
+      toast.error('Enter a valid mobile number.', 'Check mobile number');
+      return;
+    }
     setGuests((prev) => [
       ...prev,
       {
         displayName: trimmed,
-        email: guestEmail.trim() || undefined,
-        phoneNumber: guestPhone.trim() || undefined,
+        email: guestEmail.trim(),
+        phoneNumber: guestPhone.trim(),
       },
     ]);
     setGuestName('');
     setGuestEmail('');
-    setGuestPhone('');
+    setGuestPhone('+91 ');
   };
 
   const resetForm = () => {
     setName('');
-    setDescription('');
+    setBannerUrl('');
     setImageUrl('');
     setPhotoError(null);
     setCategory(GroupCategory.FRIENDS);
@@ -270,8 +281,8 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     try {
       const created = await groupsApi.createGroup({
         name: trimmed,
-        description: description.trim() || undefined,
         imageUrl: imageUrl || undefined,
+        bannerUrl: bannerUrl || undefined,
         category,
         currency,
         simplifyDebts,
@@ -438,13 +449,74 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
               placeholderTextColor={c.textMuted}
               style={s.input}
             />
-            <TextInput
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Optional description"
-              placeholderTextColor={c.textMuted}
-              style={s.input}
-            />
+            <TouchableOpacity
+              delayPressIn={0}
+              activeOpacity={0.82}
+              onPress={async () => {
+                const result = await pickGroupPhotoDataUrl();
+                if (result.status === 'picked') setBannerUrl(result.dataUrl);
+                else if (result.status === 'error') toast.error(result.message, result.title);
+              }}
+              accessibilityLabel={bannerUrl ? 'Change group banner' : 'Add group banner'}
+              style={{
+                height: 108,
+                borderRadius: 16,
+                overflow: 'hidden',
+                borderWidth: bannerUrl ? 0 : 1.5,
+                borderStyle: 'dashed',
+                borderColor: c.border,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {bannerUrl ? (
+                <>
+                  <Image
+                    source={{ uri: bannerUrl }}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                  />
+                  <View
+                    style={{
+                      position: 'absolute',
+                      right: 10,
+                      bottom: 10,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(0,0,0,0.62)',
+                    }}
+                  >
+                    <AppIcon name="Pencil" size={13} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
+                      Change banner
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <View style={{ alignItems: 'center', gap: 6 }}>
+                  <AppIcon name="Plus" size={22} color={c.accent} />
+                  <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>
+                    Add group banner
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            {bannerUrl ? (
+              <TouchableOpacity
+                delayPressIn={0}
+                onPress={() => setBannerUrl('')}
+                style={{ alignSelf: 'flex-end', minHeight: 36, justifyContent: 'center', paddingHorizontal: 4 }}
+              >
+                <Text style={{ color: c.textMuted, fontSize: 13, fontWeight: '600' }}>
+                  Remove banner
+                </Text>
+              </TouchableOpacity>
+            ) : null}
 
             <Text style={[s.sectionTitle, { marginTop: 4 }]}>Category</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -763,9 +835,9 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
 
           {/* Add Guest Members */}
           <View style={[s.card, { gap: 10 }]}>
-            <Text style={s.sectionTitle}>Add Guest Members (Optional)</Text>
+            <Text style={s.sectionTitle}>Add Guest Members</Text>
             <Text style={{ fontSize: 12, color: c.textMuted }}>
-              If they already use Artha or join later with this email or mobile number, they will be linked automatically.
+              When they join Artha with this email or number, they'll take over their place in the group.
             </Text>
             <TextInput
               value={guestName}
@@ -777,7 +849,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             <TextInput
               value={guestEmail}
               onChangeText={setGuestEmail}
-              placeholder="Email (optional)"
+              placeholder="Email (required)"
               placeholderTextColor={c.textMuted}
               style={s.input}
               autoCapitalize="none"
@@ -786,7 +858,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             <PhoneNumberInput
               value={guestPhone}
               onChangeText={setGuestPhone}
-              placeholder="Mobile number (optional)"
+              placeholder="Mobile number (required)"
             />
             <TouchableOpacity onPress={handleAddGuest} style={s.secondaryBtn} delayPressIn={0}>
               <AppIcon name="UserPlus" size={16} color={c.textPrimary} />
@@ -846,7 +918,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
   const { colors: c, isDark } = useTheme();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [category, setCategory] = useState<GroupCategory>(GroupCategory.FRIENDS);
@@ -869,7 +941,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
     if (group && (justOpened || switchedGroup)) {
       editedGroupIdRef.current = group.id;
       setName(group.name);
-      setDescription(group.description ?? '');
+      setBannerUrl(group.bannerUrl ?? '');
       setImageUrl(group.imageUrl ?? '');
       setPhotoError(null);
       setCategory(group.category);
@@ -899,8 +971,8 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
     try {
       await groupsApi.updateGroup(group.id, {
         name: name.trim(),
-        description: description.trim() || null,
         imageUrl: imageUrl.trim() || null,
+        bannerUrl: bannerUrl.trim() || null,
         category,
         currency,
         simplifyDebts,
@@ -985,13 +1057,74 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
               placeholderTextColor={c.textMuted}
               style={s.input}
             />
-            <TextInput
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Description"
-              placeholderTextColor={c.textMuted}
-              style={s.input}
-            />
+            <TouchableOpacity
+              delayPressIn={0}
+              activeOpacity={0.82}
+              onPress={async () => {
+                const result = await pickGroupPhotoDataUrl();
+                if (result.status === 'picked') setBannerUrl(result.dataUrl);
+                else if (result.status === 'error') toast.error(result.message, result.title);
+              }}
+              accessibilityLabel={bannerUrl ? 'Change group banner' : 'Add group banner'}
+              style={{
+                height: 108,
+                borderRadius: 16,
+                overflow: 'hidden',
+                borderWidth: bannerUrl ? 0 : 1.5,
+                borderStyle: 'dashed',
+                borderColor: c.border,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {bannerUrl ? (
+                <>
+                  <Image
+                    source={{ uri: bannerUrl }}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                  />
+                  <View
+                    style={{
+                      position: 'absolute',
+                      right: 10,
+                      bottom: 10,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(0,0,0,0.62)',
+                    }}
+                  >
+                    <AppIcon name="Pencil" size={13} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
+                      Change banner
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <View style={{ alignItems: 'center', gap: 6 }}>
+                  <AppIcon name="Plus" size={22} color={c.accent} />
+                  <Text style={{ color: c.accent, fontWeight: '700', fontSize: 14 }}>
+                    Add group banner
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            {bannerUrl ? (
+              <TouchableOpacity
+                delayPressIn={0}
+                onPress={() => setBannerUrl('')}
+                style={{ alignSelf: 'flex-end', minHeight: 36, justifyContent: 'center', paddingHorizontal: 4 }}
+              >
+                <Text style={{ color: c.textMuted, fontSize: 13, fontWeight: '600' }}>
+                  Remove banner
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {CATEGORIES.map((cat) => {
                 const active = category === cat;
@@ -1277,11 +1410,14 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
   const [results, setResults] = useState<PublicUserSummary[]>([]);
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
+  const [guestPhone, setGuestPhone] = useState('+91 ');
   const {user}=useAuth();
   const [invitePhone,setInvitePhone]=useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [busy, setBusy] = useState(false);
+  const [joinCode, setJoinCode] = useState<import('../../api/groupsTypes').JoinCodeView | null>(null);
+  const [joinCodeLoading, setJoinCodeLoading] = useState(false);
+  const [groupName, setGroupName] = useState('this group');
 
   useEffect(() => {
     if (!visible) return;
@@ -1298,6 +1434,27 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
     }, 350);
     return () => clearTimeout(timer);
   }, [query, visible]);
+
+  useEffect(() => {
+    if (!visible || !groupId) return;
+    let active = true;
+    setJoinCodeLoading(true);
+    Promise.all([groupsApi.getJoinCode(groupId), groupsApi.getGroup(groupId)])
+      .then(([code, group]) => {
+        if (!active) return;
+        setJoinCode(code);
+        setGroupName(group.name);
+      })
+      .catch((err) => {
+        if (active) toast.error(describeApiError(err, 'load join code').message, 'Join code');
+      })
+      .finally(() => {
+        if (active) setJoinCodeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [visible, groupId]);
 
   if (!groupId) return null;
 
@@ -1322,25 +1479,33 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
 
   const handleAddGuest = async () => {
     if (!guestName.trim() || busy) return;
+    if (!GUEST_EMAIL_RE.test(guestEmail.trim())) {
+      toast.error('Enter a valid email address.', 'Check email');
+      return;
+    }
+    if (!GUEST_PHONE_RE.test(guestPhone.trim())) {
+      toast.error('Enter a valid mobile number.', 'Check mobile number');
+      return;
+    }
     setBusy(true);
     try {
-      const added = await groupsApi.addMember(groupId, {
-        guestName: guestName.trim(),
-        guestEmail: guestEmail.trim() || undefined,
-        guestPhone: guestPhone.trim() || undefined,
+      const added = await groupsApi.addGuest(groupId, {
+        displayName: guestName.trim(),
+        email: guestEmail.trim(),
+        phoneNumber: guestPhone.trim(),
       });
       invalidateAllGroupsFinancialViews(groupId);
-      if (added.isGuest) {
+      if (!added.autoLinked) {
         toast.success(`Added guest "${guestName.trim()}".`, 'Guest Added');
       } else {
         toast.success(
-          `${added.displayName} is already on Artha and was added to the group!`,
+          "They're already on Artha — added to the group.",
           'Member Linked',
         );
       }
       setGuestName('');
       setGuestEmail('');
-      setGuestPhone('');
+      setGuestPhone('+91 ');
     } catch (err: any) {
       const { title, message } = describeApiError(err, 'add guest');
       toast.error(message, title);
@@ -1381,6 +1546,41 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
     }
   };
 
+  const handleCopyJoinCode = async () => {
+    if (!joinCode) return;
+    if (await copyMessage(joinCode.code)) toast.success('Join code copied.', 'Copied');
+    else toast.error('Could not copy the code. You can share it instead.', 'Copy failed');
+  };
+
+  const handleShareJoinCode = async () => {
+    if (!joinCode) return;
+    await Share.share({
+      message: `Join my group '${groupName}' on Artha with code ${joinCode.code}`,
+    });
+  };
+
+  const handleRotateJoinCode = async () => {
+    if (!groupId || busy) return;
+    const ok = await alert.confirm({
+      title: 'Get a new join code?',
+      message: 'The old code will stop working for anyone who has not joined yet.',
+      confirmText: 'Get new code',
+      cancelText: 'Keep this code',
+      type: 'warning',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      setJoinCode(await groupsApi.rotateJoinCode(groupId));
+      toast.success('A new join code is ready.', 'Code changed');
+    } catch (err: any) {
+      const { title, message } = describeApiError(err, 'rotate join code');
+      toast.error(message, title);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <BottomSheetModal visible={visible} onClose={onClose} height="84%" maxHeight="90%">
       <View style={{ flex: 1 }}>
@@ -1389,6 +1589,39 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
           contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 48 }}
           keyboardShouldPersistTaps="handled"
         >
+          <View style={[s.card, { gap: 12 }]}>
+            <Text style={s.sectionTitle}>Three ways to add people</Text>
+            <Text style={{ fontSize: 12, color: c.textMuted }}>From friends · Join code · Add a guest</Text>
+          </View>
+
+          <View style={[s.card, { gap: 12 }]}>
+            <Text style={s.sectionTitle}>Join code</Text>
+            {joinCodeLoading ? (
+              <CompactListSkeleton count={1} />
+            ) : joinCode ? (
+              <>
+                <Text style={{ fontSize: 30, fontWeight: '800', letterSpacing: 2, color: c.textPrimary, textAlign: 'center' }}>
+                  {joinCode.code}
+                </Text>
+                <Text style={{ fontSize: 12, color: c.textMuted, textAlign: 'center' }}>
+                  Share this code with someone who wants to join {groupName}.
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity onPress={handleCopyJoinCode} style={[s.secondaryBtn, { flex: 1 }]} delayPressIn={0}>
+                    <Text style={s.secondaryBtnText}>Copy</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={handleShareJoinCode} style={[s.primaryBtn, { flex: 1 }]} delayPressIn={0}>
+                    <Text style={s.primaryBtnText}>Share</Text>
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity onPress={handleRotateJoinCode} disabled={busy} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }} delayPressIn={0}>
+                  <Text style={{ color: c.accent, fontWeight: '700', fontSize: 13 }}>Get a new code</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
+          </View>
+
+          <Text style={s.sectionTitle}>From friends</Text>
           <TextInput style={s.input} keyboardType="phone-pad" placeholder="WhatsApp number (optional)" placeholderTextColor={c.textMuted} value={invitePhone} onChangeText={setInvitePhone}/>
           <TouchableOpacity onPress={handleShareInviteLink} style={s.primaryBtn} delayPressIn={0}>
             <AppIcon name="Link" size={18} color={c.onAccent} />
@@ -1481,7 +1714,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
           </View>
 
           <View style={[s.card, { gap: 10 }]}>
-            <Text style={s.sectionTitle}>Create Guest Member</Text>
+            <Text style={s.sectionTitle}>Add a guest</Text>
             <TextInput
               value={guestName}
               onChangeText={setGuestName}
@@ -1492,7 +1725,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
             <TextInput
               value={guestEmail}
               onChangeText={setGuestEmail}
-              placeholder="Guest email (optional)"
+              placeholder="Guest email (required)"
               placeholderTextColor={c.textMuted}
               style={s.input}
               autoCapitalize="none"
@@ -1501,7 +1734,7 @@ export const AddMembersModal: React.FC<AddMembersModalProps> = ({
             <PhoneNumberInput
               value={guestPhone}
               onChangeText={setGuestPhone}
-              placeholder="Guest mobile number (optional)"
+              placeholder="Guest mobile number (required)"
             />
             <TouchableOpacity onPress={handleAddGuest} disabled={busy} style={s.secondaryBtn} delayPressIn={0}>
               <Text style={s.secondaryBtnText}>Add Guest Member</Text>

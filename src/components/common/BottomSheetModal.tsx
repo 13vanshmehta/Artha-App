@@ -246,7 +246,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           styles.sheetContainer,
           {
             backgroundColor: isDark ? c.midnight : c.surface,
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : c.border,
+            borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : c.border,
             maxHeight,
             ...(height !== undefined ? { height } : null),
             transform: [{ translateY: sheetTranslateY }],

@@ -22,6 +22,37 @@ function buildQueryString(params: Record<string, unknown>): string {
 }
 
 /**
+ * Collapses the rows created by a multi-account payment into one display card.
+ * Rows without an entryGroupId remain individual entries. The first row is the
+ * representative so existing screens can keep using their current fields.
+ */
+export function groupTransactionsByEntry(items: Transaction[]): Transaction[] {
+  const grouped = new Map<string, Transaction>();
+  const order: string[] = [];
+  for (const item of items) {
+    const key = item.entryGroupId ? `entry:${item.entryGroupId}` : `row:${item.id}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, { ...item, entryRows: [item] });
+      order.push(key);
+      continue;
+    }
+    const rows = existing.entryRows ?? [existing];
+    const nextRows = [...rows, item];
+    const total = nextRows.reduce((sum, row) => sum + BigInt(row.amountMinor ?? '0'), 0n);
+    grouped.set(key, {
+      ...existing,
+      amountMinor: total.toString(),
+      amount: paiseMinorToDecimal(total.toString()),
+      entryRows: nextRows,
+    });
+  }
+  return order.map((key) => grouped.get(key)!);
+}
+
+export const groupTransactionEntries = groupTransactionsByEntry;
+
+/**
  * Normalizes backend TransactionView into frontend Transaction model
  */
 export function normalizeTransaction(raw: any): Transaction {
@@ -54,6 +85,11 @@ export function normalizeTransaction(raw: any): Transaction {
 
   const destinationAccountId = raw.destinationAccountId || null;
   const destinationAccountName = raw.destinationAccount?.name || raw.destinationAccountName || null;
+
+  const entryRows = Array.isArray(raw.entryRows)
+    ? raw.entryRows.map((row: any) => normalizeTransaction(row))
+    : undefined;
+  const shared = raw.sharedOrigin ?? raw.collaborativeMeta?.sharedOrigin ?? null;
 
   // Category mappings
   // Transfers and adjustments have no category; name them by what they are.
@@ -96,6 +132,33 @@ export function normalizeTransaction(raw: any): Transaction {
       : null,
     refundedMinor: raw.refundedMinor != null ? String(raw.refundedMinor) : null,
     refundableMinor: raw.refundableMinor != null ? String(raw.refundableMinor) : null,
+    reimbursedMinor: raw.reimbursedMinor != null ? String(raw.reimbursedMinor) : null,
+    cashbackMinor: raw.cashbackMinor != null ? String(raw.cashbackMinor) : null,
+    expectedReimbursementMinor:
+      raw.expectedReimbursementMinor != null ? String(raw.expectedReimbursementMinor) : null,
+    pendingReimbursementMinor:
+      raw.pendingReimbursementMinor != null ? String(raw.pendingReimbursementMinor) : null,
+    netCostMinor: raw.netCostMinor != null ? String(raw.netCostMinor) : null,
+    entryGroupId: raw.entryGroupId ?? null,
+    entryRows,
+    source: raw.source ?? raw.sourceType ?? 'MANUAL',
+    sharedOrigin: shared
+      ? {
+          kind: shared.kind ?? shared.sourceType ?? 'SHARED_EXPENSE',
+          sharedExpenseId: shared.sharedExpenseId ?? null,
+          settlementId: shared.settlementId ?? null,
+          groupId: shared.groupId ?? null,
+          groupName: shared.groupName ?? null,
+          counterpartyName: shared.counterpartyName ?? shared.friendDisplayName ?? null,
+          yourShareMinor:
+            shared.yourShareMinor != null
+              ? String(shared.yourShareMinor)
+              : shared.allocatedShareMinor != null
+                ? String(shared.allocatedShareMinor)
+                : null,
+        }
+      : null,
+    paymentInstrumentId: raw.paymentInstrumentId ?? null,
     sourceType: raw.sourceType || raw.collaborativeMeta?.sourceType || 'PERSONAL',
     collaborativeMeta: raw.collaborativeMeta
       ? {
@@ -138,7 +201,7 @@ export const transactionsApi = {
 
     const days: RecentDayGroup[] = raw.days.map((day: any) => {
       const rawTxList = day.items || day.transactions || [];
-      const normalizedTx = rawTxList.map(normalizeTransaction);
+      const normalizedTx = groupTransactionsByEntry(rawTxList.map(normalizeTransaction));
 
       let spentTotal = typeof day.spentTotal === 'number' ? day.spentTotal : 0;
       let incomeTotal = typeof day.incomeTotal === 'number' ? day.incomeTotal : 0;
@@ -212,7 +275,7 @@ export const transactionsApi = {
       method: 'GET',
     });
 
-    const items = (raw.items || []).map(normalizeTransaction);
+    const items = groupTransactionsByEntry((raw.items || []).map(normalizeTransaction));
     return {
       items,
       nextCursor: raw.nextCursor || null,
@@ -234,6 +297,7 @@ export const transactionsApi = {
     const isIncome = dto.type === TransactionType.INCOME;
     const isTransfer = dto.type === TransactionType.TRANSFER;
     const isRefund = dto.type === TransactionType.REFUND;
+    const isMoneyIn = isRefund || dto.type === TransactionType.REIMBURSEMENT || dto.type === TransactionType.CASHBACK;
     const isAdjustment = dto.type === TransactionType.ADJUSTMENT;
 
     // Transform to backend format with minor units support
@@ -252,13 +316,13 @@ export const transactionsApi = {
       incurredAt: dto.incurredAt || new Date().toISOString(),
       ...(validCategoryId ? { categoryId: validCategoryId } : {}),
       ...(!isTransfer && !isAdjustment && dto.category ? { category: dto.category } : {}),
-      ...(isExpense && dto.paymentMethod ? { paymentMethod: dto.paymentMethod } : {}),
+      ...((isExpense || isMoneyIn) && dto.paymentMethod ? { paymentMethod: dto.paymentMethod } : {}),
       ...(dto.merchant ? { payee: dto.merchant, merchant: dto.merchant } : {}),
       ...(dto.notes || dto.reason
         ? { note: dto.notes || dto.reason, notes: dto.notes || dto.reason, reason: dto.reason || dto.notes }
         : {}),
       ...(isExpense || isTransfer ? { sourceAccountId: dto.accountId } : {}),
-      ...(isIncome || isRefund
+      ...(isIncome || isMoneyIn
         ? { destinationAccountId: dto.destinationAccountId || dto.accountId }
         : isTransfer
         ? { destinationAccountId: dto.destinationAccountId }
@@ -267,10 +331,26 @@ export const transactionsApi = {
       ...(isAdjustment && dto.adjustmentDirection
         ? { direction: dto.adjustmentDirection, adjustmentDirection: dto.adjustmentDirection }
         : {}),
-      ...(isRefund && dto.originalTransactionId
-        ? { relatedTransactionId: dto.originalTransactionId, originalTransactionId: dto.originalTransactionId }
+      ...(isMoneyIn && (dto.relatedTransactionId || dto.originalTransactionId)
+        ? {
+            relatedTransactionId: dto.relatedTransactionId || dto.originalTransactionId,
+            originalTransactionId: dto.relatedTransactionId || dto.originalTransactionId,
+          }
         : {}),
+      ...(dto.expectedReimbursementMinor != null
+        ? { expectedReimbursementMinor: dto.expectedReimbursementMinor }
+        : {}),
+      ...(dto.paymentInstrumentId ? { paymentInstrumentId: dto.paymentInstrumentId } : {}),
+      ...(dto.payments?.length ? { payments: dto.payments } : {}),
     };
+
+    if (dto.payments?.length) {
+      delete body.accountId;
+      delete body.sourceAccountId;
+      delete body.destinationAccountId;
+      delete body.paymentMethod;
+      delete body.paymentInstrumentId;
+    }
 
     const res = await apiClient.request<{ transaction: any }>('/transactions', {
       method: 'POST',
@@ -287,6 +367,7 @@ export const transactionsApi = {
     const isIncome = dto.type === TransactionType.INCOME;
     const isTransfer = dto.type === TransactionType.TRANSFER;
     const isRefund = dto.type === TransactionType.REFUND;
+    const isMoneyIn = isRefund || dto.type === TransactionType.REIMBURSEMENT || dto.type === TransactionType.CASHBACK;
     const isAdjustment = dto.type === TransactionType.ADJUSTMENT;
 
     const amountMinor =
@@ -306,15 +387,23 @@ export const transactionsApi = {
       ...(dto.notes !== undefined || dto.reason !== undefined
         ? { note: dto.notes || dto.reason, notes: dto.notes || dto.reason, reason: dto.reason || dto.notes }
         : {}),
-      ...(isExpense && dto.paymentMethod !== undefined ? { paymentMethod: dto.paymentMethod } : {}),
-      ...(dto.originalTransactionId !== undefined
-        ? { relatedTransactionId: dto.originalTransactionId, originalTransactionId: dto.originalTransactionId }
+      ...((isExpense || isMoneyIn) && dto.paymentMethod !== undefined ? { paymentMethod: dto.paymentMethod } : {}),
+      ...((dto.relatedTransactionId !== undefined || dto.originalTransactionId !== undefined)
+        ? {
+            relatedTransactionId: dto.relatedTransactionId || dto.originalTransactionId,
+            originalTransactionId: dto.relatedTransactionId || dto.originalTransactionId,
+          }
         : {}),
+      ...(dto.expectedReimbursementMinor !== undefined
+        ? { expectedReimbursementMinor: dto.expectedReimbursementMinor }
+        : {}),
+      ...(dto.paymentInstrumentId !== undefined ? { paymentInstrumentId: dto.paymentInstrumentId } : {}),
+      ...(dto.payments?.length ? { payments: dto.payments } : {}),
     };
 
     if (isExpense) {
       if (dto.accountId) body.sourceAccountId = dto.accountId;
-    } else if (isIncome || isRefund) {
+    } else if (isIncome || isMoneyIn) {
       if (dto.accountId || dto.destinationAccountId) {
         body.destinationAccountId = dto.destinationAccountId || dto.accountId;
       }
@@ -334,6 +423,14 @@ export const transactionsApi = {
       if (dto.destinationAccountId !== undefined) {
         body.destinationAccountId = dto.destinationAccountId;
       }
+    }
+
+    if (dto.payments?.length) {
+      delete body.accountId;
+      delete body.sourceAccountId;
+      delete body.destinationAccountId;
+      delete body.paymentMethod;
+      delete body.paymentInstrumentId;
     }
 
     const res = await apiClient.request<{ transaction: any }>(

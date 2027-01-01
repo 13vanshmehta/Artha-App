@@ -623,6 +623,20 @@ function AppContent() {
           iconColor: '#0D9488',
           iconBg: '#CCFBF1',
         },
+        [TransactionType.REIMBURSEMENT]: {
+          title: 'Got Paid Back',
+          message: `${displayAmt} paid back by ${label} ${when}.`,
+          iconName: 'ArrowDownLeft',
+          iconColor: '#0D9488',
+          iconBg: '#CCFBF1',
+        },
+        [TransactionType.CASHBACK]: {
+          title: 'Cashback Received',
+          message: `${displayAmt} cashback from ${label} ${when}.`,
+          iconName: 'ArrowDownLeft',
+          iconColor: '#0D9488',
+          iconBg: '#CCFBF1',
+        },
         [TransactionType.ADJUSTMENT]: {
           title: 'Balance Adjusted',
           message: `Account adjustment of ${displayAmt} applied ${when}.`,

@@ -103,6 +103,30 @@ describe('TransactionModal Component', () => {
     });
   });
 
+  it('tapping another account switches to it; splitting only starts from the "Split it" link', async () => {
+    const renderer = await renderModal({ defaultType: TransactionType.EXPENSE });
+    const textOf = () =>
+      renderer.root.findAllByType(Text).map((n) => n.props.children).flat().join(' ');
+    const pill = (name: string) =>
+      renderer.root
+        .findAllByType(TouchableOpacity)
+        .find((t) => t.findAllByType(Text).some((x) => [x.props.children].flat().join('').trim() === name))!;
+
+    await act(async () => { pill('HDFC Savings').props.onPress(); await Promise.resolve(); });
+    expect(textOf()).not.toContain('Amount & method per account');
+
+    const split = renderer.root.find((n) => n.props.testID === 'txn-split-start' && typeof n.props.onPress === 'function');
+    await act(async () => { split.props.onPress(); await Promise.resolve(); });
+    expect(textOf()).toContain('Tap another account above to add it.');
+
+    await act(async () => { pill('Cash').props.onPress(); await Promise.resolve(); });
+    expect(textOf()).toContain('Amount & method per account');
+
+    const stop = renderer.root.find((n) => n.props.testID === 'txn-split-stop' && typeof n.props.onPress === 'function');
+    await act(async () => { stop.props.onPress(); await Promise.resolve(); });
+    expect(textOf()).not.toContain('Amount & method per account');
+  });
+
   it('rejects invalid or zero amount on save attempt', async () => {
     const errorToastSpy = jest.spyOn(toast, 'error');
     const renderer = await renderModal({ defaultType: TransactionType.EXPENSE });
@@ -152,7 +176,7 @@ describe('TransactionModal Component', () => {
     // Income requires a source
     const sourceInput = renderer.root
       .findAllByType(TextInput)
-      .find((i) => String(i.props.placeholder || '').includes('Employer'));
+      .find((i) => i.props.accessibilityLabel === 'Received from');
     await act(async () => {
       sourceInput!.props.onChangeText('Acme Corp');
       await Promise.resolve();

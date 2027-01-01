@@ -10,7 +10,7 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
-import { transactionMetaLine } from '../utils/refunds';
+import { transactionMetaLine, transactionQuietBadges } from '../utils/refunds';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import { AppIcon } from '../components/icons/AppIcon';
@@ -850,7 +850,8 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
                   {group.transactions.map((tx) => {
                     const catConfig = getCategoryIconConfig(tx.category, isDark);
                     const isIncome =
-                      tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
+                      tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND ||
+                      tx.type === TransactionType.REIMBURSEMENT || tx.type === TransactionType.CASHBACK;
                     const isTransfer = tx.type === TransactionType.TRANSFER;
 
                     return (
@@ -886,6 +887,15 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
                               showNotes: true,
                             })}
                           </Text>
+                          {transactionQuietBadges(tx).length > 0 ? (
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
+                              {transactionQuietBadges(tx).map((badge) => (
+                                <View key={badge} style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F7', borderWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#CBD5E1' }}>
+                                  <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? 'rgba(255,255,255,0.78)' : '#475569' }} numberOfLines={1}>{badge}</Text>
+                                </View>
+                              ))}
+                            </View>
+                          ) : null}
                         </View>
 
                         <View style={styles.txRight}>
@@ -1034,7 +1044,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       overflow: 'hidden',
       position: 'relative',
       borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'transparent',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
       shadowColor: isDark ? '#000000' : '#031D44',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: isDark ? 0.3 : 0.18,
@@ -1177,7 +1187,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 2,
       marginBottom: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
       shadowColor: isDark ? '#000000' : '#031D44',
       shadowOffset: { width: 0, height: 3 },
       shadowOpacity: isDark ? 0 : 0.06,
@@ -1224,7 +1234,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingHorizontal: 16,
       height: 48,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
       shadowColor: isDark ? '#000000' : '#031D44',
       shadowOffset: { width: 0, height: 3 },
       shadowOpacity: isDark ? 0 : 0.05,
@@ -1356,7 +1366,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 999,
       backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
       marginTop: 6,
     },
     viewAllText: {

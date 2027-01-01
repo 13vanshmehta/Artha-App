@@ -1398,7 +1398,14 @@ describe('Artha Frontend Authentication, Storage, Biometrics, PIN & OAuth Suite'
       ];
       (globalThis.fetch as jest.Mock).mockImplementation((url: string) =>
         Promise.resolve(
-          String(url).includes('/users/me/privacy')
+          // The "Group expenses in my tracker" section loads these on mount.
+          String(url).includes('/personal-sync/preferences')
+            ? createJsonResponse(200, { autoRecord: true, defaultAccountId: null })
+            : String(url).includes('/personal-sync/pending')
+            ? createJsonResponse(200, { items: [] })
+            : /\/accounts(\?|$)/.test(String(url))
+            ? createJsonResponse(200, { accounts: [] })
+            : String(url).includes('/users/me/privacy')
             ? createJsonResponse(200, {
                 profile: {
                   id: sampleUser.id,

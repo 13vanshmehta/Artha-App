@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
   Platform,
 } from 'react-native';
-import { transactionMetaLine } from '../utils/refunds';
+import { transactionMetaLine, transactionQuietBadges } from '../utils/refunds';
 import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import { AppIcon } from '../components/icons/AppIcon';
 import { getCategoryIconConfig } from '../components/icons/categoryIcons';
@@ -1232,7 +1232,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                           // Money in: income, and refunds coming back.
                           const isIncome =
                             tx.type === TransactionType.INCOME ||
-                            tx.type === TransactionType.REFUND;
+                            tx.type === TransactionType.REFUND ||
+                            tx.type === TransactionType.REIMBURSEMENT ||
+                            tx.type === TransactionType.CASHBACK;
                           const catConfig = getCategoryIconConfig(tx.category || '', isDark);
 
                           return (
@@ -1267,6 +1269,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                                   <Text style={styles.activityMetaText} numberOfLines={1}>
                                     {transactionMetaLine(tx, { title: tx.merchant || tx.category })}
                                   </Text>
+                                  {transactionQuietBadges(tx).length > 0 ? (
+                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
+                                      {transactionQuietBadges(tx).map((badge) => (
+                                        <View key={badge} style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F7', borderWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#CBD5E1' }}>
+                                          <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? 'rgba(255,255,255,0.78)' : '#475569' }} numberOfLines={1}>{badge}</Text>
+                                        </View>
+                                      ))}
+                                    </View>
+                                  ) : null}
                                 </View>
                               </View>
 
@@ -1606,7 +1617,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       marginBottom: 16,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
       shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: isDark ? 0 : 0.1,
@@ -1669,7 +1680,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       height: 40,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
     },
     sliderIndicatorPill: {
       position: 'absolute',
@@ -1737,7 +1748,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       justifyContent: 'center',
       marginRight: 12,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
       shadowColor: '#031D44',
       shadowOffset: { width: 0, height: 2 },
       shadowOpacity: isDark ? 0 : 0.06,
@@ -1780,7 +1791,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 23,
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
       alignItems: 'center',
       justifyContent: 'center',
       shadowColor: '#031D44',
@@ -1874,7 +1885,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 3,
       backgroundColor: 'rgba(255, 255, 255, 0.12)',
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.14)',
+      borderColor: 'rgba(255, 255, 255, 0.20)',
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: 12,
@@ -1929,7 +1940,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     monthPanel: {
       backgroundColor: 'rgba(255, 255, 255, 0.07)',
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.08)',
+      borderColor: 'rgba(255, 255, 255, 0.16)',
       borderRadius: 18,
       padding: 14,
     },
@@ -1957,7 +1968,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       marginTop: 10,
       paddingTop: 9,
       borderTopWidth: 1,
-      borderTopColor: 'rgba(255, 255, 255, 0.08)',
+      borderTopColor: 'rgba(255, 255, 255, 0.16)',
     },
     monthTopSpendDot: {
       width: 6,
@@ -2119,7 +2130,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       padding: 18,
       marginBottom: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
       shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: isDark ? 0 : 0.1,
@@ -2146,7 +2157,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     dropdownBadge: {
       backgroundColor: isDark ? '#000000' : '#F1F5F9',
       borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 12,
@@ -2214,7 +2225,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 18,
       padding: 12,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
     },
     categoryCardTop: {
       flexDirection: 'row',
@@ -2315,7 +2326,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 20,
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2323,7 +2334,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       backgroundColor: isDark ? '#000000' : '#F1F5F9',
       borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
       borderRadius: 14,
       padding: 4,
       marginBottom: 16,
@@ -2373,7 +2384,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       padding: 22,
       marginBottom: 18,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
       shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: isDark ? 0 : 0.1,
@@ -2563,7 +2574,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 16,
       padding: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
       marginBottom: 16,
     },
     drilldownBudgetTitle: {
@@ -2594,7 +2605,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       marginBottom: 'auto',
       width: '88%',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
     },
     goalsTitle: {
       fontSize: 18,
@@ -2612,7 +2623,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       marginTop: 12,
       paddingTop: 10,
       borderTopWidth: 1,
-      borderTopColor: 'rgba(255, 255, 255, 0.14)',
+      borderTopColor: 'rgba(255, 255, 255, 0.20)',
     },
     balanceInsightText: {
       fontSize: 12,
@@ -2787,7 +2798,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 20,
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
     },
     accountMiniTop: {
       flexDirection: 'row',

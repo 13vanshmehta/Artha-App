@@ -9,7 +9,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import {useRequests} from './RequestSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
@@ -154,6 +153,13 @@ export const PeopleBalancesSection: React.FC<{
     amountMinor: string;
     paymentMethod: SettlementPaymentMethod;
     isFull: boolean;
+    myPayment?: {
+      record: boolean;
+      accountId?: string;
+      paymentInstrumentId?: string;
+      paymentMethod?: string;
+      payee?: string;
+    };
   }) => {
     if (!active) return;
     // Debtor paying a real Artha user asks the owner to confirm instead of settling unilaterally.
@@ -188,6 +194,7 @@ export const PeopleBalancesSection: React.FC<{
         ...(p.isFull ? {} : { amountMinor: p.amountMinor }),
         paymentMethod: p.paymentMethod,
         settledAt: new Date().toISOString(),
+        myPayment: p.myPayment,
       });
       setActive(null);
       invalidateAllGroupsFinancialViews(undefined, active.row.person.userId ?? undefined);
@@ -380,56 +387,6 @@ export const PeopleBalancesSection: React.FC<{
             Across all groups
           </Text>
         </View>
-        {rows.length > 1 ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <TouchableOpacity
-              delayPressIn={0}
-              onPress={() => goToIndex(safeIndex - 1)}
-              hitSlop={8}
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 15,
-                backgroundColor: isDark ? '#141416' : '#FFFFFF',
-                borderWidth: 1,
-                borderColor: isDark ? '#29292C' : '#DCE3F0',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <ChevronLeft size={15} color={isDark ? '#F8F8FA' : '#031D44'} />
-            </TouchableOpacity>
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: '700',
-                color: isDark ? '#B9B9C1' : '#475569',
-                minWidth: 34,
-                textAlign: 'center',
-                fontVariant: ['tabular-nums'],
-              }}
-            >
-              {safeIndex + 1} / {rows.length}
-            </Text>
-            <TouchableOpacity
-              delayPressIn={0}
-              onPress={() => goToIndex(safeIndex + 1)}
-              hitSlop={8}
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 15,
-                backgroundColor: isDark ? '#141416' : '#FFFFFF',
-                borderWidth: 1,
-                borderColor: isDark ? '#29292C' : '#DCE3F0',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <ChevronRight size={15} color={isDark ? '#F8F8FA' : '#031D44'} />
-            </TouchableOpacity>
-          </View>
-        ) : null}
       </View>
 
       <View

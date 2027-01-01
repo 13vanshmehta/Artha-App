@@ -495,7 +495,7 @@ export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
           justifyContent: 'center',
           backgroundColor: isDark ? '#000000' : 'rgba(111, 181, 238, 0.16)',
           borderWidth: 1,
-          borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+          borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
         }}
       >
         <AppIcon name="ChevronLeft" size={18} color={isDark ? '#FFFFFF' : c.navyPrimary} />
@@ -832,7 +832,7 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
       borderRadius: 24,
       padding: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
       shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: isDark ? 0 : 0.1,
@@ -881,7 +881,7 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
     secondaryBtn: {
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
       borderRadius: 999,
       paddingVertical: 13,
       paddingHorizontal: 18,

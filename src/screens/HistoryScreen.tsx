@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { transactionTypeLabel } from '../utils/transactionLabels';
 import { describeApiError } from '../utils/apiErrors';
-import { transactionMetaLine } from '../utils/refunds';
+import { transactionMetaLine, transactionQuietBadges } from '../utils/refunds';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
 import { HistorySkeleton, LoadMoreSkeleton } from '../components/common/Skeleton';
@@ -643,7 +643,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <View style={styles.filterDrawer}>
               <Text style={styles.drawerSectionTitle}>Transaction Type</Text>
               <View style={styles.drawerChipsRow}>
-                {[undefined, TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.TRANSFER, TransactionType.REFUND, TransactionType.ADJUSTMENT].map((t) => (
+                {[undefined, TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.REFUND, TransactionType.CASHBACK, TransactionType.REIMBURSEMENT, TransactionType.TRANSFER].map((t) => (
                   <TouchableOpacity
                     key={t || 'ALL'}
                     style={[styles.drawerChip, selectedType === t && styles.drawerChipActive]}
@@ -784,7 +784,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               }
               renderItem={({ item: tx, index: txIdx }) => {
                 const iconCfg = getCategoryIconConfig(tx.category, isDark);
-                const isIncome = tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND;
+                const isIncome = tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND || tx.type === TransactionType.REIMBURSEMENT || tx.type === TransactionType.CASHBACK;
                 const isTransfer = tx.type === TransactionType.TRANSFER;
 
                 return (
@@ -811,6 +811,38 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                             showNotes: true,
                           })}
                         </Text>
+                        {(() => {
+                          const badges = transactionQuietBadges(tx);
+                          if (badges.length === 0) return null;
+                          return (
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
+                              {badges.map((badge) => (
+                                <View
+                                  key={badge}
+                                  style={{
+                                    paddingHorizontal: 7,
+                                    paddingVertical: 2,
+                                    borderRadius: 999,
+                                    backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F7',
+                                    borderWidth: StyleSheet.hairlineWidth,
+                                    borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#CBD5E1',
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: '600',
+                                      color: isDark ? 'rgba(255,255,255,0.78)' : '#475569',
+                                    }}
+                                    numberOfLines={1}
+                                  >
+                                    {badge}
+                                  </Text>
+                                </View>
+                              ))}
+                            </View>
+                          );
+                        })()}
                       </View>
 
                       <View style={styles.txRight}>
@@ -1103,7 +1135,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       alignItems: 'center',
       justifyContent: 'center',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
     },
     filterToggleBtnActive: {
       backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
@@ -1124,7 +1156,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 999,
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
     },
     accountPillActive: {
       backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
@@ -1146,7 +1178,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 16,
       marginBottom: 10,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
     },
     drawerSectionTitle: {
       fontSize: 11,
@@ -1218,7 +1250,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       padding: 12,
       marginBottom: 8,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#F1F5F9',
     },
     catIconCircle: {
       width: 40,
@@ -1274,7 +1306,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 12,
       backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
       alignItems: 'center',
       marginTop: 8,
     },
@@ -1347,7 +1379,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 12,
       backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
     },
     periodTabActive: {
       backgroundColor: colors.bluePrimary,
@@ -1372,7 +1404,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingVertical: 10,
       marginBottom: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
     },
     navArrow: {
       padding: 6,
@@ -1399,7 +1431,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 16,
       padding: 14,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
     },
     summaryLabel: {
       fontSize: 11,
@@ -1418,7 +1450,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       padding: 16,
       marginBottom: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
     },
     chartTitle: {
       fontSize: 14,
@@ -1507,7 +1539,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       minWidth: 270,
       maxWidth: 340,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(226, 232, 240, 0.95)',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(226, 232, 240, 0.95)',
       shadowColor: '#000000',
       shadowOffset: { width: 0, height: 10 },
       shadowOpacity: 0.14,

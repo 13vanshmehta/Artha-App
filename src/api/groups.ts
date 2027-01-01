@@ -7,6 +7,7 @@ import {
   GroupInviteView,
   GroupMemberView,
   GroupRole,
+  JoinCodeView,
   GroupSummaryView,
   InvitationPreview,
   OverallBalancesSummary,
@@ -86,10 +87,10 @@ export function normalizeGroupSummary(raw: any): GroupSummaryView {
   return {
     id: raw.id,
     name: raw.name,
-    description: raw.description ?? null,
     category: raw.category ?? 'OTHER',
     currency: raw.currency ?? 'INR',
     imageUrl: raw.imageUrl ?? null,
+    bannerUrl: raw.bannerUrl ?? null,
     simplifyDebts: Boolean(raw.simplifyDebts),
     isArchived: Boolean(raw.isArchived),
     memberCount: typeof raw.memberCount === 'number' ? raw.memberCount : members.length,
@@ -159,6 +160,22 @@ export function normalizeGroupDetail(raw: any): GroupDetailView {
       ? raw.myBalancesByCurrency
       : (summary.balancesByCurrency ?? []),
     totalSpendingByCurrency: spending,
+  };
+}
+
+export function normalizeJoinCodeToken(value: string): string {
+  return value.replace(/[^a-z0-9]/gi, '').toUpperCase();
+}
+
+export function normalizeJoinCode(raw: any): JoinCodeView {
+  const rawCode = normalizeJoinCodeToken(String(raw?.rawCode ?? raw?.code ?? ''));
+  const formatted = String(raw?.code ?? rawCode).toUpperCase();
+  return {
+    invitationId: String(raw?.invitationId ?? ''),
+    code: formatted || rawCode,
+    rawCode,
+    expiresAt: raw?.expiresAt ?? null,
+    usesLeft: Number(raw?.usesLeft ?? 0),
   };
 }
 
@@ -284,6 +301,63 @@ export const groupsApi = {
       },
     );
     return normalizeGroupMember(res.member);
+  },
+
+  addGuest: async (
+    groupId: string,
+    payload: { displayName: string; email: string; phoneNumber: string },
+  ): Promise<{ autoLinked: boolean; member: GroupMemberView }> => {
+    const res = await apiClient.request<{ guest?: any; member?: any; autoLinked?: boolean }>(
+      `/groups/${encodeURIComponent(groupId)}/guests`,
+      {
+        method: 'POST',
+        body: {
+          displayName: payload.displayName.trim(),
+          email: payload.email.trim(),
+          phoneNumber: payload.phoneNumber.trim(),
+        },
+      },
+    );
+    return {
+      autoLinked: Boolean(res.autoLinked),
+      member: res.member
+        ? normalizeGroupMember(res.member)
+        : normalizeGuestMember(res.guest, groupId),
+    };
+  },
+
+  getJoinCode: async (groupId: string): Promise<JoinCodeView> => {
+    const res = await apiClient.request<any>(
+      `/groups/${encodeURIComponent(groupId)}/join-code`,
+      { method: 'GET' },
+    );
+    return normalizeJoinCode(res);
+  },
+
+  rotateJoinCode: async (groupId: string): Promise<JoinCodeView> => {
+    const res = await apiClient.request<any>(
+      `/groups/${encodeURIComponent(groupId)}/join-code/rotate`,
+      { method: 'POST', body: {} },
+    );
+    return normalizeJoinCode(res);
+  },
+
+  previewJoinCode: async (code: string): Promise<InvitationPreview> => {
+    const token = normalizeJoinCodeToken(code);
+    const res = await apiClient.request<{ preview: InvitationPreview }>('/invitations/preview', {
+      method: 'POST',
+      body: { token },
+    });
+    return res.preview;
+  },
+
+  redeemJoinCode: async (code: string): Promise<{ groupId: string }> => {
+    const token = normalizeJoinCodeToken(code);
+    const res = await apiClient.request<{ groupId: string }>('/invitations/redeem', {
+      method: 'POST',
+      body: { token },
+    });
+    return { groupId: res.groupId };
   },
 
   /** Member routes are keyed by the member's userId. Guests have no role. */

@@ -225,7 +225,7 @@ export const oledDarkColors: typeof sunsetNavyColors = {
   midnightSubtle: '#000000',    // True Pitch Black surface
   white: '#FFFFFF',             // Crisp White
   grayBg: '#000000',            // True Pitch Black Canvas
-  grayLight: 'rgba(255, 255, 255, 0.14)', // Subtle border
+  grayLight: 'rgba(255, 255, 255, 0.18)', // Subtle visible border on OLED black
   grayMuted: 'rgba(255, 255, 255, 0.64)', // Secondary text
 
   // Backgrounds
@@ -277,15 +277,15 @@ export const oledDarkColors: typeof sunsetNavyColors = {
   // Auth & Input Surfaces (Pure black with 1px border)
   inputSurface: '#000000',
   inputSurfaceFocused: '#000000',
-  inputBorder: 'rgba(255, 255, 255, 0.14)',
+  inputBorder: 'rgba(255, 255, 255, 0.20)',
   inputBorderFocused: '#F58A07',
   inputBorderError: '#EF4444',
 
   // Glass & Frosted Surfaces
-  borderLight: 'rgba(255, 255, 255, 0.14)',
-  borderNavy: 'rgba(255, 255, 255, 0.14)',
-  borderBlue: 'rgba(245, 138, 7, 0.4)',
-  borderSpecular: 'rgba(255, 255, 255, 0.14)',
+  borderLight: 'rgba(255, 255, 255, 0.20)',
+  borderNavy: 'rgba(255, 255, 255, 0.20)',
+  borderBlue: 'rgba(245, 138, 7, 0.42)',
+  borderSpecular: 'rgba(255, 255, 255, 0.20)',
   liquidGlassCard: '#000000',
   liquidGlassCardSubtle: '#000000',
   liquidGlassPill: 'rgba(255, 255, 255, 0.08)',
@@ -299,14 +299,14 @@ export const oledDarkColors: typeof sunsetNavyColors = {
   surface: '#000000',
   surfaceElevated: '#000000',
   surfacePressed: 'rgba(255, 255, 255, 0.08)',
-  border: 'rgba(255, 255, 255, 0.14)',
-  borderHairline: 'rgba(255, 255, 255, 0.14)',
+  border: 'rgba(255, 255, 255, 0.20)',
+  borderHairline: 'rgba(255, 255, 255, 0.16)',
   borderFocus: '#F58A07',
   accent: '#F58A07',
   accentSecondary: '#F9AB55',
   onAccent: '#000000',
   card: '#000000',
-  cardBorder: 'rgba(255, 255, 255, 0.14)',
+  cardBorder: 'rgba(255, 255, 255, 0.20)',
   heroBackground: '#000000',
   heroBorder: 'rgba(245, 138, 7, 0.5)',
   modalBackdrop: 'rgba(0, 0, 0, 0.6)',

@@ -44,6 +44,12 @@ export function transactionMetaLine(
 ): string {
   const { title, showTime = true, showAccount = false, showNotes = false } = options;
   const parts: string[] = [];
+  if (tx.entryRows && tx.entryRows.length > 1) {
+    const paymentParts = tx.entryRows
+      .map((row) => `${row.accountName || 'Account'} ${formatPaise(row.amountMinor ?? '0')}`)
+      .join(' + ');
+    if (paymentParts) parts.push(paymentParts);
+  }
   const refundLine = refundContextLine(tx, title);
   if (tx.type === TransactionType.REFUND && refundLine) parts.push(refundLine);
   if (showTime) {
@@ -56,4 +62,17 @@ export function transactionMetaLine(
   if (tx.type !== TransactionType.REFUND && refundLine) parts.push(refundLine);
   if (showNotes && tx.notes) parts.push(`"${tx.notes}"`);
   return parts.join(' · ');
+}
+
+export function transactionQuietBadges(tx: Transaction): string[] {
+  const badges: string[] = [];
+  if (tx.sharedOrigin?.groupName) badges.push(`From group ${tx.sharedOrigin.groupName}`);
+  else if (tx.sharedOrigin?.counterpartyName) badges.push(`With ${tx.sharedOrigin.counterpartyName}`);
+  if (tx.pendingReimbursementMinor && toPaiseBigInt(tx.pendingReimbursementMinor) > 0n) {
+    badges.push(`${formatPaise(tx.pendingReimbursementMinor)} still to come back`);
+  }
+  if (tx.cashbackMinor && toPaiseBigInt(tx.cashbackMinor) > 0n) {
+    badges.push(`Cashback ${formatPaise(tx.cashbackMinor)}`);
+  }
+  return badges;
 }

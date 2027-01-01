@@ -56,6 +56,7 @@ export function normalizeSharedExpense(raw: any, viewerId = currentUserId()): Sh
   );
   return {
     id: raw.id,
+    kind: raw.kind === 'PAID_FOR' || raw.kind === 'MONEY_GIVEN' ? raw.kind : 'SPLIT',
     groupId: raw.groupId ?? null,
     groupName: raw.groupName ?? null,
     directWithUserId,
@@ -124,6 +125,7 @@ function toBackendExpenseBody(
 
   const body: Record<string, any> = {
     ...(isCreate ? { context: isGroup ? 'GROUP' : 'DIRECT' } : null),
+    ...(isCreate && dto.kind && dto.kind !== 'SPLIT' ? { kind: dto.kind } : null),
     ...(isCreate && isGroup && dto.groupId ? { groupId: dto.groupId } : null),
     ...(isCreate && !isGroup && dto.directWithUserId
       ? { counterpartyUserId: dto.directWithUserId }
@@ -138,6 +140,7 @@ function toBackendExpenseBody(
     ...(dto.splitMethod !== undefined ? { splitMethod: dto.splitMethod } : null),
     ...(dto.payers ? { payers } : null),
     ...(dto.splits ? { participants } : null),
+    ...(dto.myPayment ? { myPayment: dto.myPayment } : null),
   };
   return body;
 }

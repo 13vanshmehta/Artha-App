@@ -3,7 +3,7 @@
  * Matches docs/GROUPS_API_CONTRACT.md §8 (v2.1.0-draft).
  */
 
-import { SettlementPaymentMethod } from './groupsTypes';
+import { MyPaymentInput, SettlementPaymentMethod } from './groupsTypes';
 
 export type SmartSettleScopeType =
   | 'GROUP'
@@ -265,4 +265,5 @@ export interface SmartSettleRecordPaymentDto {
   paymentMethod: SettlementPaymentMethod;
   notes?: string;
   proofUrl?: string;
+  myPayment?: MyPaymentInput | null;
 }

@@ -170,7 +170,9 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
         {section.items.map((tx, idx) => {
           const isPositive =
             tx.type === TransactionType.INCOME ||
-            tx.type === TransactionType.REFUND;
+            tx.type === TransactionType.REFUND ||
+            tx.type === TransactionType.REIMBURSEMENT ||
+            tx.type === TransactionType.CASHBACK;
           const isNeutral =
             tx.type === TransactionType.TRANSFER ||
             tx.type === TransactionType.ADJUSTMENT;

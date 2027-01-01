@@ -13,10 +13,13 @@ import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisib
 import { useTheme } from '../../context/ThemeContext';
 import { useAlert } from '../../context/AlertContext';
 import { SettlementPaymentMethod } from '../../api/groupsTypes';
+import { accountsApi } from '../../api/accounts';
+import { Account, AccountType } from '../../api/types';
 import { decimalInputToPaiseMinor, formatPaise, paiseMinorToDecimal } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
 import { buildUpiPayUrl, canPayWithUpi } from '../../utils/upi';
 import { Avatar, GroupsModalHeader, makeSharedGroupStyles } from './GroupsSharedUI';
+import { MyPaymentControls } from './SharedExpenseModal';
 
 export interface PayPersonRequest {
   /** YOU_PAY: you are paying them. THEY_PAY: you are recording money you received. */
@@ -62,6 +65,13 @@ export const PayPersonSheet: React.FC<{
     amountMinor: string;
     paymentMethod: SettlementPaymentMethod;
     isFull: boolean;
+    myPayment?: {
+      record: boolean;
+      accountId?: string;
+      paymentInstrumentId?: string;
+      paymentMethod?: string;
+      payee?: string;
+    };
   }) => Promise<void>;
 }> = ({ visible, request, onClose, onRecord }) => {
   const { colors: c, isDark } = useTheme();
@@ -72,8 +82,30 @@ export const PayPersonSheet: React.FC<{
   const [amountText, setAmountText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ledgerAccounts, setLedgerAccounts] = useState<Account[]>([]);
+  const [myPaymentAccountId, setMyPaymentAccountId] = useState('');
+  const [myPaymentInstrumentId, setMyPaymentInstrumentId] = useState<string | undefined>();
+  const [myPaymentMethod, setMyPaymentMethod] = useState('');
+  const [recordMyPayment, setRecordMyPayment] = useState(true);
   const scrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   useKeepFocusedInputVisible(scrollRef);
+
+  const defaultLedgerMethod = (account: Account) =>
+    account.paymentMethods?.default || account.paymentMethods?.allowed?.[0] ||
+    (account.type === AccountType.CASH ? 'CASH' : account.type === AccountType.WALLET ? 'WALLET' : 'UPI');
+
+  useEffect(() => {
+    if (!visible) return;
+    accountsApi.getAccounts().then((list) => {
+      setLedgerAccounts(list);
+      const preferred = list.find((a) => a.isDefault) || list.find((a) => a.type === AccountType.CASH) || list[0];
+      if (preferred) {
+        setMyPaymentAccountId(preferred.id);
+        setMyPaymentInstrumentId(undefined);
+        setMyPaymentMethod(defaultLedgerMethod(preferred));
+      }
+    }).catch(() => {});
+  }, [visible]);
 
   useEffect(() => {
     if (!visible || !request) return;
@@ -131,11 +163,21 @@ export const PayPersonSheet: React.FC<{
     setBusy(true);
     setError(null);
     try {
-      await onRecord({
+      const params = {
         amountMinor: enteredMinor.toString(),
         paymentMethod: method,
         isFull: enteredMinor === fullMinor,
-      });
+        ...(myPaymentAccountId || !recordMyPayment ? {
+          myPayment: {
+            record: recordMyPayment,
+            accountId: myPaymentAccountId || undefined,
+            paymentInstrumentId: myPaymentInstrumentId,
+            paymentMethod: myPaymentMethod || undefined,
+            payee: request.counterpartyName,
+          },
+        } : {}),
+      };
+      await onRecord(params);
     } catch (err: any) {
       setError(err?.message ?? 'Could not record the payment.');
       setBusy(false);
@@ -265,6 +307,23 @@ export const PayPersonSheet: React.FC<{
                 </Text>
               ) : null}
             </View>
+
+            <MyPaymentControls
+              accounts={ledgerAccounts}
+              accountId={myPaymentAccountId}
+              onAccountChange={(account) => {
+                setMyPaymentAccountId(account.id);
+                setMyPaymentInstrumentId(undefined);
+                setMyPaymentMethod(defaultLedgerMethod(account));
+              }}
+              paymentMethod={myPaymentMethod}
+              onPaymentMethodChange={setMyPaymentMethod}
+              paymentInstrumentId={myPaymentInstrumentId}
+              onPaymentInstrumentChange={setMyPaymentInstrumentId}
+              record={recordMyPayment}
+              onRecordChange={setRecordMyPayment}
+              directionLabel={youPay ? 'Paid from' : 'Received into'}
+            />
 
             {error ? <Text style={{ color: c.negative, fontSize: 13 }}>{error}</Text> : null}
 

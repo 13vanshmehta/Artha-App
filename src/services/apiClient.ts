@@ -168,6 +168,8 @@ export class ArthaApiClient {
       body?: unknown;
       authenticated?: boolean;
       timeoutMs?: number;
+      /** Extra request headers (e.g. X-Chat-Device). */
+      headers?: Record<string, string>;
       _retried?: boolean;
       _networkRetried?: boolean;
     } = {},
@@ -203,6 +205,7 @@ export class ArthaApiClient {
       ...(APP_CONFIG.CLIENT_GATE_KEY
         ? { 'X-Artha-App-Key': APP_CONFIG.CLIENT_GATE_KEY }
         : {}),
+      ...(options.headers ?? {}),
     };
 
     if (authenticated && currentSession?.accessToken) {

@@ -1,0 +1,26 @@
+:root {
+  --artha-safe-top: env(safe-area-inset-top, 0px);
+  --artha-safe-right: env(safe-area-inset-right, 0px);
+  --artha-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --artha-safe-left: env(safe-area-inset-left, 0px);
+}
+html, body, #root { min-height: 100%; }
+body { background: #f7f5fb; overscroll-behavior: none; touch-action: manipulation; }
+button, a, [role='button'] { touch-action: manipulation; }
+input, textarea, select { font-size: 16px !important; }
+.artha-app-shell { min-height: 100dvh; padding: var(--artha-safe-top) var(--artha-safe-right) var(--artha-safe-bottom) var(--artha-safe-left); box-sizing: border-box; }
+.artha-desktop-block { min-height: 100dvh; box-sizing: border-box; display: grid; place-items: center; padding: 28px; background: radial-gradient(circle at 20% 0%, #fff3e5, #f7f5fb 52%); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #031d44; }
+.artha-desktop-card { width: min(100%, 430px); padding: 32px 24px; box-sizing: border-box; border-radius: 28px; text-align: center; background: rgba(255,255,255,.94); border: 1px solid rgba(8,72,135,.14); box-shadow: 0 24px 70px rgba(3,29,68,.16); }
+.artha-desktop-card h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -.03em; }
+.artha-desktop-card p { margin: 0 auto 18px; max-width: 330px; color: #687387; line-height: 1.5; }
+.artha-desktop-mark { width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 17px; background: #031d44 url('/icons/icon-192.png') center / 48px no-repeat; }
+.artha-desktop-qr { display: block; width: 172px; height: 172px; margin: 0 auto 18px; border-radius: 14px; background: #fff; }
+.artha-desktop-card small { color: #8e94a5; line-height: 1.45; }
+.artha-install-button { position: fixed; z-index: 10000; right: 16px; bottom: calc(16px + var(--artha-safe-bottom)); border: 0; border-radius: 999px; padding: 12px 16px; background: #f58a07; color: #fff; font: 700 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; box-shadow: 0 8px 24px rgba(3,29,68,.22); }
+.artha-install-sheet-backdrop { position: fixed; inset: 0; z-index: 10001; display: grid; place-items: end center; padding: 16px; background: rgba(3,29,68,.52); }
+.artha-install-sheet { width: min(100%, 420px); padding: 22px; box-sizing: border-box; border-radius: 24px; background: #fff; color: #031d44; box-shadow: 0 24px 80px rgba(3,29,68,.3); }
+.artha-install-sheet h2 { margin: 0 0 8px; font-size: 20px; }
+.artha-install-sheet p { margin: 8px 0; color: #687387; line-height: 1.5; }
+.artha-install-sheet button { margin-top: 12px; border: 0; border-radius: 12px; padding: 12px 16px; background: #031d44; color: #fff; font-weight: 700; }
+.artha-update-toast { position: fixed; z-index: 10002; left: 16px; right: 16px; bottom: calc(16px + var(--artha-safe-bottom)); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 14px; background: #031d44; color: #fff; box-shadow: 0 8px 24px rgba(3,29,68,.24); font: 600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.artha-update-toast button { border: 0; border-radius: 8px; padding: 7px 10px; background: #f58a07; color: #fff; font-weight: 700; }

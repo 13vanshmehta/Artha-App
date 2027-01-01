@@ -608,17 +608,71 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
               </ScrollView>
             )}
 
-            <Text style={styles.fieldLabel}>
-              {editingAccount ? 'Opening Balance (₹)' : 'Current Balance (₹)'}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 4 }}>
+              <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>
+                {editingAccount ? 'Opening Balance (₹)' : 'Current Balance (₹)'}
+              </Text>
+              {editingAccount?.openingBalanceLocked ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
+                  }}
+                >
+                  <AppIcon name="Lock" size={11} color={themeColors.textMuted} strokeWidth={2.4} />
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: themeColors.textMuted }}>
+                    Locked
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={{ color: themeColors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }}>
+              {editingAccount?.openingBalanceLocked
+                ? 'Set once. To correct your balance, add an income or expense.'
+                : 'You can set this once when creating or first updating the account.'}
             </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="0"
-              placeholderTextColor={themeColors.textMuted}
-              keyboardType="decimal-pad"
-              value={balanceInput}
-              onChangeText={setBalanceInput}
-            />
+            {editingAccount?.openingBalanceLocked ? (
+              <View
+                accessibilityLabel={`Opening balance locked at rupees ${balanceInput || '0'}`}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  minHeight: 50,
+                  borderRadius: 16,
+                  paddingHorizontal: 15,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#E9EEF5',
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(255,255,255,0.16)' : '#CBD5E1',
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 18,
+                    fontWeight: '700',
+                    color: isDark ? 'rgba(255,255,255,0.64)' : '#475569',
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  ₹ {balanceInput || '0'}
+                </Text>
+                <AppIcon name="Lock" size={15} color={themeColors.textMuted} />
+              </View>
+            ) : (
+              <TextInput
+                style={[styles.input, { fontSize: 16, minHeight: 50 }]}
+                placeholder="0"
+                placeholderTextColor={themeColors.textMuted}
+                keyboardType="decimal-pad"
+                value={balanceInput}
+                onChangeText={setBalanceInput}
+              />
+            )}
 
             <TouchableOpacity
               style={styles.defaultToggleRow}
@@ -832,7 +886,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     },
     heroCardDark: {
       backgroundColor: '#000000',
-      borderColor: 'rgba(255, 255, 255, 0.12)',
+      borderColor: 'rgba(255, 255, 255, 0.20)',
     },
     heroTopRow: {
       flexDirection: 'row',
@@ -958,7 +1012,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       borderRadius: 999,
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
     },
     quickAddIconDot: {
       width: 24,
@@ -1016,7 +1070,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       borderRadius: 16,
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
     },
     typeChipActive: {
       borderColor: isDark ? '#F58A07' : '#084887',
@@ -1034,7 +1088,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     input: {
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
       borderRadius: 16,
       paddingHorizontal: 15,
       paddingVertical: 12,
@@ -1048,7 +1102,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
     suggestionPill: {
       backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 999,
@@ -1119,7 +1173,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       borderRadius: 24,
       backgroundColor: isDark ? '#000000' : '#F3F6FC',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
       alignItems: 'center',
       gap: 8,
     },
@@ -1142,7 +1196,7 @@ const createStyles = (themeColors: any, isDark: boolean) =>
       padding: 14,
       borderRadius: 22,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
     },
     accountLeft: {
       flexDirection: 'row',

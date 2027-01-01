@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#031D44" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Artha" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Artha</title>
+    <style>
+      :root { color-scheme: light; background: #f7f5fb; }
+      html, body, #root { width: 100%; min-height: 100%; margin: 0; }
+      html { background: #f7f5fb; }
+      body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+      #root { min-height: 100dvh; }
+      .preboot-block { min-height: 100dvh; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 28px; background: radial-gradient(circle at 20% 0%, #fff3e5, #f7f5fb 52%); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #031d44; }
+      .preboot-card { width: min(100%, 420px); box-sizing: border-box; border: 1px solid rgba(8,72,135,.14); border-radius: 28px; padding: 30px 24px; background: rgba(255,255,255,.92); box-shadow: 0 24px 70px rgba(3,29,68,.16); text-align: center; }
+      .preboot-mark { width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 17px; background: #031d44 url('/icons/icon-192.png') center / 48px no-repeat; }
+      .preboot-card h1 { margin: 0 0 8px; font-size: 25px; letter-spacing: -.03em; }
+      .preboot-card p { margin: 0 auto 18px; max-width: 320px; line-height: 1.5; color: #687387; }
+      .preboot-qr { width: 156px; height: 156px; margin: 0 auto 18px; border-radius: 14px; background: #fff; object-fit: contain; }
+      .preboot-url { font-weight: 600; color: #031d44 !important; word-break: break-all; }
+      .preboot-card small { color: #8e94a5; line-height: 1.45; }
+    </style>
+    <script>
+      (function () {
+        var mode = '%MODE%';
+        var params = new URLSearchParams(window.location.search);
+        var forced = mode === 'development' && params.get('forceMobile') === '1';
+        var ua = navigator.userAgent || '';
+        var isIPad = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+        var isAndroid = /Android/i.test(ua);
+        var desktopOs = /Windows NT|CrOS|X11|Linux x86_64/i.test(ua) && !isAndroid;
+        var isTouchPhoneOrTablet = isIPad || isAndroid || /iPhone|iPod|Mobile/i.test(ua) || (!desktopOs && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) <= 1366);
+        if (!forced && !isTouchPhoneOrTablet) {
+          document.documentElement.dataset.arthaDesktop = 'true';
+          document.write('<div class="preboot-block" role="alert"><div class="preboot-card"><div class="preboot-mark"></div><h1>Artha is made for your phone</h1><p>Open this link on an iPhone, iPad, or Android phone to use the Artha app.</p><p class="preboot-url">' + window.location.host + '</p><small>Open this address in Safari on your iPhone or iPad, then tap Share → Add to Home Screen.</small></div></div>');
+          window.__ARTHA_DESKTOP_BLOCKED__ = true;
+        }
+        if (!window.__ARTHA_DESKTOP_BLOCKED__) {
+          var script = document.createElement('script');
+          script.type = 'module';
+          script.src = mode === 'development' ? '/index.web.tsx' : '/assets/app.js';
+          document.head.appendChild(script);
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

@@ -16,6 +16,8 @@ import { LoadMoreSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import { getCategoryIconConfig } from '../icons/categoryIcons';
 import {useRequests} from './RequestSheet';
+import { PaidForContext, PaidForSheet } from './PaidForSheet';
+import { paidForLabel } from '../../utils/paidFor';
 import { useTheme } from '../../context/ThemeContext';
 import { formatPaise, toPaiseBigInt } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
@@ -68,6 +70,7 @@ interface GroupDetailModalProps {
   onOpenMembers: (group: GroupDetailType) => void;
   onOpenSettings: (group: GroupDetailType) => void;
   onOpenInsights: (group: GroupDetailType) => void;
+  onOpenChat?: (groupId: string) => void;
 }
 
 export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
@@ -83,8 +86,10 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
   onOpenMembers,
   onOpenSettings: _onOpenSettings,
   onOpenInsights: _onOpenInsights,
+  onOpenChat,
 }) => {
   const requests=useRequests();
+  const [paidForCtx, setPaidForCtx] = useState<PaidForContext | null>(null);
   const { colors: c, isDark } = useTheme();
   const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
@@ -111,9 +116,9 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
 
   // In-place Group Settings state
   const [editName, setEditName] = useState('');
-  const [editDesc, setEditDesc] = useState('');
   const [editCategory, setEditCategory] = useState<GroupCategory>(GroupCategory.FRIENDS);
   const [editImageUrl, setEditImageUrl] = useState('');
+  const [editBannerUrl, setEditBannerUrl] = useState('');
   const [editSimplify, setEditSimplify] = useState(true);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -187,9 +192,9 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
     if (group && (justEnteredEdit || switchedGroup)) {
       editingGroupIdRef.current = group.id;
       setEditName(group.name);
-      setEditDesc(group.description ?? '');
       setEditCategory(group.category);
       setEditImageUrl(group.imageUrl ?? '');
+      setEditBannerUrl(group.bannerUrl ?? '');
       setEditSimplify(group.simplifyDebts);
       setEditError(null);
     }
@@ -220,9 +225,9 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
     try {
       await groupsApi.updateGroup(group.id, {
         name: editName.trim(),
-        description: editDesc.trim() || null,
         category: editCategory,
         imageUrl: editImageUrl.trim() || null,
+        bannerUrl: editBannerUrl.trim() || null,
       });
       invalidateAllGroupsFinancialViews(group.id);
       await Promise.all([refetch(), refetchBalances()]);
@@ -488,7 +493,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
             >
               {/* 1. Artha-themed Group Banner */}
               {(() => {
-                const bannerImageUrl = ((isEditingGroup ? editImageUrl.trim() : group.imageUrl) || '').trim();
+                const bannerImageUrl = ((isEditingGroup ? (editBannerUrl.trim() || editImageUrl.trim()) : (group.bannerUrl || group.imageUrl)) || '').trim();
                 const bannerCategory = isEditingGroup ? editCategory : group.category;
                 const useLightBanner = !isDark && !bannerImageUrl;
                 const bannerFg = useLightBanner ? '#18181B' : '#FFFFFF';
@@ -785,28 +790,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           </Text>
                         </View>
                       ) : null}
-                      <TextInput
-                        value={editDesc}
-                        onChangeText={setEditDesc}
-                        placeholder="Add a short group description (optional)..."
-                        placeholderTextColor={bannerPlaceholder}
-                        style={{
-                          fontSize: 13,
-                          fontWeight: '500',
-                          color: bannerFg,
-                          paddingHorizontal: 10,
-                          paddingVertical: 7,
-                          borderRadius: 10,
-                          backgroundColor: bannerInputBg,
-                          borderWidth: 1,
-                          borderColor: bannerInputBorder,
-                        }}
-                      />
                     </View>
-                  ) : group.description ? (
-                    <Text style={{ fontSize: 13, color: bannerMuted }} numberOfLines={2}>
-                      {group.description}
-                    </Text>
                   ) : null}
 
                   {isEditingGroup ? (
@@ -1177,6 +1161,26 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                   >
                     Members
                   </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => onOpenChat?.(group.id)}
+                  activeOpacity={0.85}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: 16,
+                    paddingVertical: 9,
+                    borderRadius: 999,
+                    backgroundColor: isDark ? c.midnightCard : c.surface,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                  }}
+                  delayPressIn={0}
+                >
+                  <AppIcon name="MessageSquare" size={15} color={c.accent} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>Chat</Text>
                 </TouchableOpacity>
               </ScrollView>
 
@@ -2171,7 +2175,9 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                   {exp.title}
                                 </Text>
                                 <Text style={{ fontSize: 12, color: c.textMuted }} numberOfLines={1}>
-                                  {payerNames} paid{' '}
+                                  {paidForLabel(exp, user?.id)
+                                    ? `${paidForLabel(exp, user?.id)} · `
+                                    : `${payerNames} paid `}
                                   {formatPaise(exp.totalAmountMinor, { currencySymbol: sym })}
                                 </Text>
                               </View>
@@ -2227,16 +2233,59 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
               )}
             </ScrollView>
 
-            {/* Bottom-right Floating Add Expense Pill */}
+            {/* Bottom-right floating pills: Paid for / Lent, and Add expense */}
+            <View
+              pointerEvents="box-none"
+              style={{ position: 'absolute', right: 18, bottom: 22, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+            >
+            <TouchableOpacity
+              testID="group-paid-for"
+              onPress={() =>
+                setPaidForCtx({
+                  groupId: group.id,
+                  label: group.name,
+                  currency: group.currency,
+                  people: group.members
+                    .filter((m) => m.userId !== user?.id)
+                    .map((m) => ({
+                      memberId: m.userId ?? m.id,
+                      userId: m.userId,
+                      displayName: m.displayName,
+                      avatarUrl: m.avatarUrl,
+                      isGuest: m.isGuest,
+                    })),
+                })
+              }
+              activeOpacity={0.9}
+              accessibilityRole="button"
+              accessibilityLabel="Paid for someone or lent money"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 14,
+                paddingVertical: 13,
+                borderRadius: 999,
+                backgroundColor: isDark ? '#000000' : c.surface,
+                borderWidth: 1,
+                borderColor: c.border,
+                shadowColor: '#000000',
+                shadowOffset: { width: 0, height: 6 },
+                shadowOpacity: isDark ? 0 : 0.08,
+                shadowRadius: 12,
+                elevation: isDark ? 0 : 3,
+              }}
+              delayPressIn={0}
+            >
+              <AppIcon name="ArrowUpRight" size={16} color={c.textPrimary} />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>Paid for / Lent</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => onAddExpense(group)}
               activeOpacity={0.9}
               accessibilityRole="button"
               accessibilityLabel="Add group expense"
               style={{
-                position: 'absolute',
-                right: 18,
-                bottom: 22,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 8,
@@ -2259,6 +2308,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                 Add expense
               </Text>
             </TouchableOpacity>
+            </View>
           </View>
         ) : null}
       </View>
@@ -2274,6 +2324,16 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
             throw new Error(message);
           }
         }}
+      />
+      <PaidForSheet
+        visible={Boolean(paidForCtx)}
+        context={paidForCtx}
+        onClose={() => setPaidForCtx(null)}
+        onAskToPay={(person) =>
+          person.userId && group
+            ? requests.open({ debtorId: person.userId, groupId: group.id, currency: paidForCtx?.currency ?? group.currency })
+            : undefined
+        }
       />
       {requests.sheet}
     </BottomSheetModal>

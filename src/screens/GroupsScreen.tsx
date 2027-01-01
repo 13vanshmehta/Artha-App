@@ -11,6 +11,14 @@ import {
   BackHandler,
   Image,
   Platform,
+  TextInput,
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  Dimensions,
+  Animated,
+  Easing,
+  AccessibilityInfo,
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
@@ -50,6 +58,7 @@ import {
   GroupSummaryView,
   SettlementView,
   SharedExpenseView,
+  InvitationPreview,
 } from '../api/groupsTypes';
 import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import {
@@ -109,6 +118,7 @@ import { groupsApi } from '../api/groups';
 import { toast } from '../context/ToastContext';
 import { alert } from '../context/AlertContext';
 import { describeApiError } from '../utils/apiErrors';
+import { ChatInboxButton, ChatModal, ChatTarget } from '../components/chat/ChatScreens';
 
 export interface GroupsDeepLinkRequest {
   key: number;
@@ -265,7 +275,146 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
 
   // Navigation / Modal stack state
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [chatVisible, setChatVisible] = useState(false);
+  const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [groupMenuOpen, setGroupMenuOpen] = useState(false);
+  const [groupMenuMounted, setGroupMenuMounted] = useState(false);
+  const [groupMenuActiveIdx, setGroupMenuActiveIdx] = useState<number>(0);
+  const [groupMenuAnchor, setGroupMenuAnchor] = useState<{ top: number; right: number }>({
+    top: 96,
+    right: 16,
+  });
+  const newGroupBtnRef = useRef<any>(null);
+  const morphAnim = useRef(new Animated.Value(0)).current;
+  const row0Anim = useRef(new Animated.Value(0)).current;
+  const row1Anim = useRef(new Animated.Value(0)).current;
+  const hiY = useRef(new Animated.Value(0)).current;
+  const reduceMotionRef = useRef(false);
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled?.()
+      .then((enabled) => {
+        reduceMotionRef.current = Boolean(enabled);
+      })
+      .catch(() => {});
+  }, []);
+
+  const closeGroupMenu = useCallback(
+    (afterClose?: () => void) => {
+      setGroupMenuOpen(false);
+      if (reduceMotionRef.current) {
+        morphAnim.setValue(0);
+        row0Anim.setValue(0);
+        row1Anim.setValue(0);
+        setGroupMenuMounted(false);
+        afterClose?.();
+        return;
+      }
+      Animated.parallel([
+        Animated.timing(row0Anim, {
+          toValue: 0,
+          duration: 120,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(row1Anim, {
+          toValue: 0,
+          duration: 120,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(morphAnim, {
+          toValue: 0,
+          duration: 240,
+          easing: Easing.bezier(0.23, 1, 0.32, 1),
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) {
+          setGroupMenuMounted(false);
+          afterClose?.();
+        }
+      });
+    },
+    [morphAnim, row0Anim, row1Anim],
+  );
+
+  const openGroupMenu = useCallback(() => {
+    const node = newGroupBtnRef.current;
+    const launch = () => {
+      setGroupMenuActiveIdx(0);
+      hiY.setValue(0);
+      setGroupMenuMounted(true);
+      setGroupMenuOpen(true);
+      if (reduceMotionRef.current) {
+        morphAnim.setValue(1);
+        row0Anim.setValue(1);
+        row1Anim.setValue(1);
+        return;
+      }
+      morphAnim.setValue(0);
+      row0Anim.setValue(0);
+      row1Anim.setValue(0);
+      Animated.parallel([
+        Animated.timing(morphAnim, {
+          toValue: 1,
+          duration: 420,
+          easing: Easing.bezier(0.37, 0, 0.18, 1),
+          useNativeDriver: true,
+        }),
+        Animated.sequence([
+          Animated.delay(70),
+          Animated.timing(row0Anim, {
+            toValue: 1,
+            duration: 200,
+            easing: Easing.bezier(0.23, 1, 0.32, 1),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.delay(110),
+          Animated.timing(row1Anim, {
+            toValue: 1,
+            duration: 200,
+            easing: Easing.bezier(0.23, 1, 0.32, 1),
+            useNativeDriver: true,
+          }),
+        ]),
+      ]).start();
+    };
+
+    if (node && typeof node.measureInWindow === 'function') {
+      node.measureInWindow((x: number, y: number, w: number, h: number) => {
+        const winW = Dimensions.get('window').width;
+        setGroupMenuAnchor({
+          top: y + h + 8,
+          right: Math.max(12, winW - (x + w)),
+        });
+        launch();
+      });
+    } else {
+      launch();
+    }
+  }, [hiY, morphAnim, row0Anim, row1Anim]);
+
+  const moveGroupMenuHighlight = useCallback(
+    (idx: number) => {
+      setGroupMenuActiveIdx(idx);
+      if (reduceMotionRef.current) {
+        hiY.setValue(idx * 44);
+        return;
+      }
+      Animated.spring(hiY, {
+        toValue: idx * 44,
+        stiffness: 280,
+        damping: 28,
+        mass: 0.95,
+        useNativeDriver: true,
+      }).start();
+    },
+    [hiY],
+  );
   const [actionMenuGroup, setActionMenuGroup] = useState<GroupSummaryView | null>(null);
   const [groupActionBusy, setGroupActionBusy] = useState(false);
   const [editingGroup, setEditingGroup] = useState<GroupDetailView | null>(null);
@@ -276,6 +425,10 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   const [insightsGroup, setInsightsGroup] = useState<GroupDetailView | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [invitationsOpen, setInvitationsOpen] = useState(false);
+  const [joinCodeOpen, setJoinCodeOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [joinPreview, setJoinPreview] = useState<InvitationPreview | null>(null);
+  const [joinBusy, setJoinBusy] = useState(false);
 
   // Social modals
   const [friendsOpen, setFriendsOpen] = useState(false);
@@ -409,6 +562,8 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
       if (archivedOpen) { setArchivedOpen(false); return true; }
       if (overallBalancesOpen) { setOverallBalancesOpen(false); return true; }
       if (activityOpen) { setActivityOpen(false); return true; }
+      if (joinCodeOpen) { setJoinCodeOpen(false); return true; }
+      if (groupMenuOpen) { closeGroupMenu(); return true; }
       if (createGroupOpen) { setCreateGroupOpen(false); return true; }
       if (selectedGroupId) { setSelectedGroupId(null); return true; }
       return false;
@@ -435,6 +590,8 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
     archivedOpen,
     overallBalancesOpen,
     activityOpen,
+    groupMenuOpen,
+    joinCodeOpen,
     createGroupOpen,
     selectedGroupId,
   ]);
@@ -584,20 +741,28 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             <Text style={styles.headerCaption}>COLLABORATIVE</Text>
             <Text style={styles.headerTitle}>Groups</Text>
           </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <ChatInboxButton onPress={() => { setChatTarget(null); setChatVisible(true); }} />
           <TouchableOpacity
-            style={styles.newGroupBtn}
+            ref={newGroupBtnRef}
+            style={[
+              styles.newGroupBtn,
+              groupMenuOpen && { borderColor: isDark ? '#F58A07' : c.navyPrimary },
+            ]}
             delayPressIn={0}
             activeOpacity={0.78}
-            onPress={() => setCreateGroupOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="New group or join with code"
+            accessibilityState={{ expanded: groupMenuOpen }}
+            onPress={() => (groupMenuOpen ? closeGroupMenu() : openGroupMenu())}
           >
-            <AppIcon
-              name="Plus"
-              size={15}
-              color={isDark ? '#F9AB55' : c.navyPrimary}
-              strokeWidth={2.5}
-            />
+            <AppIcon name="Plus" size={15} color={isDark ? '#F9AB55' : c.navyPrimary} strokeWidth={2.5} />
             <Text style={styles.newGroupBtnText}>New Group</Text>
+            <Animated.View style={{ transform: [{ rotate: morphAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}>
+              <AppIcon name="ChevronDown" size={14} color={isDark ? '#F9AB55' : c.navyPrimary} strokeWidth={2.4} />
+            </Animated.View>
           </TouchableOpacity>
+          </View>
         </View>
 
         {showFullSkeleton ? (
@@ -782,7 +947,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                     style={{
                       flexDirection: 'row',
                       borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)',
+                      borderTopColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(3,29,68,0.08)',
                       paddingTop: 13,
                     }}
                   >
@@ -825,7 +990,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                         gap: 10,
                         paddingLeft: 14,
                         borderLeftWidth: StyleSheet.hairlineWidth,
-                        borderLeftColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)',
+                        borderLeftColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(3,29,68,0.08)',
                       }}
                     >
                       <View
@@ -1063,7 +1228,150 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
         onOpenMembers={(grp) => setMembersGroup(grp)}
         onOpenSettings={(grp) => setSettingsGroup(grp)}
         onOpenInsights={(grp) => setInsightsGroup(grp)}
+        onOpenChat={(gid) => { setChatTarget({ type: 'group', id: gid }); setChatVisible(true); }}
       />
+
+      <Modal
+        visible={groupMenuMounted}
+        transparent
+        animationType="none"
+        onRequestClose={() => closeGroupMenu()}
+      >
+        <Pressable
+          style={{ flex: 1, backgroundColor: 'transparent' }}
+          onPress={() => closeGroupMenu()}
+        >
+          <Animated.View
+            accessibilityRole="menu"
+            style={{
+              position: 'absolute',
+              top: groupMenuAnchor.top,
+              right: groupMenuAnchor.right,
+              width: 196,
+              borderRadius: 22,
+              backgroundColor: isDark ? '#111113' : '#FFFFFF',
+              borderWidth: 1,
+              borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#DCE3F0',
+              padding: 6,
+              transformOrigin: 'top right',
+              opacity: morphAnim.interpolate({
+                inputRange: [0, 0.28, 1],
+                outputRange: [0, 0.92, 1],
+              }),
+              transform: [
+                {
+                  translateY: morphAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-18, 0],
+                  }),
+                },
+                {
+                  scaleX: morphAnim.interpolate({
+                    inputRange: [0, 0.55, 1],
+                    outputRange: [0.68, 0.96, 1],
+                  }),
+                },
+                {
+                  scaleY: morphAnim.interpolate({
+                    inputRange: [0, 0.55, 1],
+                    outputRange: [0.22, 0.92, 1],
+                  }),
+                },
+              ],
+              shadowColor: '#000000',
+              shadowOffset: { width: 0, height: 12 },
+              shadowOpacity: isDark ? 0.48 : 0.12,
+              shadowRadius: 22,
+              elevation: 10,
+            }}
+          >
+            {/* Gliding concentric highlight pill */}
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: 6,
+                left: 6,
+                right: 6,
+                height: 44,
+                borderRadius: 16,
+                backgroundColor: isDark
+                  ? 'rgba(245, 138, 7, 0.14)'
+                  : '#EDF3FA',
+                transform: [{ translateY: hiY }],
+              }}
+            />
+
+            {[
+              {
+                key: 'new',
+                label: 'New Group',
+                anim: row0Anim,
+                onSelect: () => closeGroupMenu(() => setCreateGroupOpen(true)),
+              },
+              {
+                key: 'join',
+                label: 'Join with code',
+                anim: row1Anim,
+                onSelect: () =>
+                  closeGroupMenu(() => {
+                    setJoinCode('');
+                    setJoinPreview(null);
+                    setJoinCodeOpen(true);
+                  }),
+              },
+            ].map((item, idx) => {
+              const active = groupMenuActiveIdx === idx;
+              return (
+                <Animated.View
+                  key={item.key}
+                  style={{
+                    opacity: item.anim,
+                    transform: [
+                      {
+                        translateY: item.anim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [6, 0],
+                        }),
+                      },
+                    ],
+                  }}
+                >
+                  <Pressable
+                    accessibilityRole="menuitem"
+                    onPress={item.onSelect}
+                    onPressIn={() => moveGroupMenuHighlight(idx)}
+                    onHoverIn={() => moveGroupMenuHighlight(idx)}
+                    style={{
+                      height: 44,
+                      justifyContent: 'center',
+                      paddingHorizontal: 16,
+                      borderRadius: 16,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 15,
+                        fontWeight: active ? '700' : '500',
+                        letterSpacing: -0.15,
+                        color: active
+                          ? isDark
+                            ? '#F9AB55'
+                            : c.navyPrimary
+                          : isDark
+                          ? 'rgba(248, 248, 250, 0.72)'
+                          : '#475569',
+                      }}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                </Animated.View>
+              );
+            })}
+          </Animated.View>
+        </Pressable>
+      </Modal>
 
       {createGroupOpen ? (
         <CreateGroupModal
@@ -1072,6 +1380,107 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onCreated={(grp) => setSelectedGroupId(grp.id)}
         />
       ) : null}
+
+      <BottomSheetModal visible={joinCodeOpen} onClose={() => setJoinCodeOpen(false)} maxHeight="75%">
+        <View style={{ padding: 20, gap: 16 }}>
+          <View style={{ gap: 4 }}>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: c.textPrimary }}>Join with code</Text>
+            <Text style={{ fontSize: 15, lineHeight: 21, color: c.textMuted }}>
+              Enter the code your group shared with you.
+            </Text>
+          </View>
+          <TextInput
+            value={joinCode}
+            onChangeText={(value) => {
+              setJoinCode(value.replace(/[^a-z0-9]/gi, '').toUpperCase());
+              setJoinPreview(null);
+            }}
+            placeholder="K7QM-3RPX"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            placeholderTextColor={c.textMuted}
+            accessibilityLabel="Group join code"
+            style={{
+              minHeight: 56,
+              borderWidth: 1.5,
+              borderColor: joinPreview?.group ? c.accent : c.border,
+              borderRadius: 16,
+              paddingHorizontal: 16,
+              backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+              color: c.textPrimary,
+              fontSize: 22,
+              fontWeight: '800',
+              letterSpacing: 3,
+              textAlign: 'center',
+              fontVariant: ['tabular-nums'],
+            }}
+          />
+          {joinPreview?.group ? (
+            <View
+              style={{
+                padding: 16,
+                borderRadius: 16,
+                backgroundColor: isDark ? 'rgba(245, 138, 7, 0.1)' : '#FFF7ED',
+                borderWidth: 1,
+                borderColor: isDark ? 'rgba(245, 138, 7, 0.35)' : '#FED7AA',
+                gap: 4,
+              }}
+            >
+              <Text style={{ color: c.accent, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+                Group found
+              </Text>
+              <Text style={{ color: c.textPrimary, fontSize: 18, fontWeight: '800' }}>
+                {joinPreview.group.name}
+              </Text>
+              <Text style={{ color: c.textMuted, fontSize: 14 }}>
+                {joinPreview.inviterName ? `Invited by ${joinPreview.inviterName}` : 'Group invitation'}
+              </Text>
+            </View>
+          ) : null}
+          <TouchableOpacity
+            disabled={joinBusy || joinCode.length < 6}
+            activeOpacity={0.85}
+            delayPressIn={0}
+            onPress={async () => {
+              setJoinBusy(true);
+              try {
+                if (!joinPreview) {
+                  setJoinPreview(await groupsApi.previewJoinCode(joinCode));
+                } else {
+                  const result = await groupsApi.redeemJoinCode(joinCode);
+                  invalidateAllGroupsFinancialViews(result.groupId);
+                  setJoinCodeOpen(false);
+                  toast.success('You joined the group.', 'Welcome');
+                  setSelectedGroupId(result.groupId);
+                }
+              } catch (err: any) {
+                const { title, message } = describeApiError(err, 'join the group');
+                toast.error(message, title);
+              } finally {
+                setJoinBusy(false);
+              }
+            }}
+            style={{
+              minHeight: 52,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              borderRadius: 16,
+              backgroundColor: c.accent,
+              opacity: joinBusy || joinCode.length < 6 ? 0.55 : 1,
+            }}
+          >
+            {joinBusy ? (
+              <ActivityIndicator color={c.onAccent} />
+            ) : (
+              <Text style={{ color: c.onAccent, fontSize: 16, fontWeight: '800' }}>
+                {joinPreview ? 'Join group' : 'Preview group'}
+              </Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </BottomSheetModal>
 
       {editingGroup ? (
         <EditGroupModal
@@ -1239,8 +1648,11 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onOpenGroup={(gid) => setSelectedGroupId(gid)}
           onOpenSettlement={(st) => setDetailSettlement(st)}
           onOpenProfile={() => {}}
+          onOpenChat={(uid) => { setChatTarget({ type: 'direct', id: uid }); setChatVisible(true); }}
         />
       ) : null}
+
+      <ChatModal visible={chatVisible} onClose={() => { setChatVisible(false); setChatTarget(null); }} target={chatTarget} />
 
       {expenseModalOpen ? (
         <SharedExpenseModal

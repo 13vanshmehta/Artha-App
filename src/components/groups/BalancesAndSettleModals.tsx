@@ -21,6 +21,8 @@ import { generateClientTransactionId } from '../../utils/idempotency';
 import { decimalInputToPaiseMinor, formatPaise, paiseMinorToDecimal, toPaiseBigInt } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
 import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
+import { accountsApi } from '../../api/accounts';
+import { Account, AccountType } from '../../api/types';
 import {
   GroupDetailView,
   SettlementPaymentMethod,
@@ -41,6 +43,7 @@ import {
   GroupsModalHeader,
   makeSharedGroupStyles,
 } from './GroupsSharedUI';
+import { MyPaymentControls } from './SharedExpenseModal';
 
 const SETTLEMENT_METHODS: Array<{ key: SettlementPaymentMethod; label: string }> = [
   { key: 'UPI', label: 'UPI' },
@@ -394,7 +397,29 @@ export const SettleUpModal: React.FC<{
   const [paymentMethod, setPaymentMethod] = useState<SettlementPaymentMethod>('UPI');
   const [notes, setNotes] = useState('');
   const [proofUrl, setProofUrl] = useState('');
+  const [ledgerAccounts, setLedgerAccounts] = useState<Account[]>([]);
+  const [myPaymentAccountId, setMyPaymentAccountId] = useState('');
+  const [myPaymentInstrumentId, setMyPaymentInstrumentId] = useState<string | undefined>();
+  const [myPaymentMethod, setMyPaymentMethod] = useState('');
+  const [recordMyPayment, setRecordMyPayment] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  const defaultLedgerMethod = (account: Account) =>
+    account.paymentMethods?.default || account.paymentMethods?.allowed?.[0] ||
+    (account.type === AccountType.CASH ? 'CASH' : account.type === AccountType.WALLET ? 'WALLET' : 'UPI');
+
+  useEffect(() => {
+    if (!visible) return;
+    accountsApi.getAccounts().then((list) => {
+      setLedgerAccounts(list);
+      const preferred = list.find((a) => a.isDefault) || list.find((a) => a.type === AccountType.CASH) || list[0];
+      if (preferred) {
+        setMyPaymentAccountId(preferred.id);
+        setMyPaymentInstrumentId(undefined);
+        setMyPaymentMethod(defaultLedgerMethod(preferred));
+      }
+    }).catch(() => {});
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -420,7 +445,10 @@ export const SettleUpModal: React.FC<{
     setSettledAt(new Date());
     setNotes('');
     setProofUrl('');
+    setRecordMyPayment(true);
   }, [visible, prefill, user?.id]);
+
+  const connections = connectionsData?.items ?? [];
 
   const handleSettle = async () => {
     if (submitting || !user?.id) return;
@@ -436,6 +464,15 @@ export const SettleUpModal: React.FC<{
 
     const fromUserId = direction === 'YOU_PAY' ? user.id : selectedFriendId;
     const toUserId = direction === 'YOU_PAY' ? selectedFriendId : user.id;
+    const selectedFriend = connections.find((conn) => conn.userId === selectedFriendId);
+    const myPayment = {
+      record: recordMyPayment,
+      accountId: myPaymentAccountId || undefined,
+      paymentInstrumentId: myPaymentInstrumentId,
+      paymentMethod: myPaymentMethod || undefined,
+      payee: selectedFriend?.displayName || 'Settlement',
+      note: notes.trim() || undefined,
+    };
 
     setSubmitting(true);
     try {
@@ -452,6 +489,7 @@ export const SettleUpModal: React.FC<{
           notes: notes.trim() || undefined,
           proofUrl: proofUrl.trim() || undefined,
           linkToPersonalTracker: null,
+          myPayment,
         });
       } else {
         // No group picked: settle with the person across every group and the
@@ -490,6 +528,7 @@ export const SettleUpModal: React.FC<{
           paymentMethod,
           settledAt: settledAt.toISOString(),
           notes: notes.trim() || undefined,
+          myPayment,
         });
       }
       invalidateAllGroupsFinancialViews(prefill?.groupId ?? undefined, selectedFriendId);
@@ -502,8 +541,6 @@ export const SettleUpModal: React.FC<{
       setSubmitting(false);
     }
   };
-
-  const connections = connectionsData?.items ?? [];
 
   return (
     <BottomSheetModal visible={visible} onClose={onClose} height="84%" maxHeight="90%">
@@ -706,6 +743,23 @@ export const SettleUpModal: React.FC<{
               placeholderTextColor={c.textMuted}
               style={s.input}
               autoCapitalize="none"
+            />
+
+            <MyPaymentControls
+              accounts={ledgerAccounts}
+              accountId={myPaymentAccountId}
+              onAccountChange={(account) => {
+                setMyPaymentAccountId(account.id);
+                setMyPaymentInstrumentId(undefined);
+                setMyPaymentMethod(defaultLedgerMethod(account));
+              }}
+              paymentMethod={myPaymentMethod}
+              onPaymentMethodChange={setMyPaymentMethod}
+              paymentInstrumentId={myPaymentInstrumentId}
+              onPaymentInstrumentChange={setMyPaymentInstrumentId}
+              record={recordMyPayment}
+              onRecordChange={setRecordMyPayment}
+              directionLabel={direction === 'YOU_PAY' ? 'Paid from' : 'Received into'}
             />
 
           </View>

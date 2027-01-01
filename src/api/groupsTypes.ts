@@ -162,10 +162,10 @@ export interface GroupMemberView extends GroupMemberPreview {
 export interface GroupSummaryView {
   id: string;
   name: string;
-  description: string | null;
   category: GroupCategory;
   currency: string;
   imageUrl: string | null;
+  bannerUrl: string | null;
   simplifyDebts: boolean;
   isArchived: boolean;
   memberCount: number;
@@ -190,10 +190,10 @@ export interface GroupDetailView extends GroupSummaryView {
 
 export interface CreateGroupDto {
   name: string;
-  description?: string;
   category?: GroupCategory;
   currency?: string;
   imageUrl?: string;
+  bannerUrl?: string;
   simplifyDebts?: boolean;
   memberUserIds?: string[];
   guestMembers?: Array<{ displayName: string; email?: string; phoneNumber?: string }>;
@@ -201,10 +201,10 @@ export interface CreateGroupDto {
 
 export interface UpdateGroupDto {
   name?: string;
-  description?: string | null;
   category?: GroupCategory;
   currency?: string;
   imageUrl?: string | null;
+  bannerUrl?: string | null;
   simplifyDebts?: boolean;
 }
 
@@ -214,6 +214,14 @@ export interface AddGroupMemberDto {
   guestEmail?: string;
   guestPhone?: string;
   role?: GroupRole;
+}
+
+export interface JoinCodeView {
+  invitationId: string;
+  code: string;
+  rawCode: string;
+  expiresAt: string | null;
+  usesLeft: number;
 }
 
 export interface GroupInviteView {
@@ -294,8 +302,16 @@ export interface PersonalTrackerLinkInput {
   paymentInstrumentId?: string;
 }
 
+/**
+ * SPLIT: a normal bill everyone shares.
+ * PAID_FOR: one person paid for someone else's thing; those people owe all of it.
+ * MONEY_GIVEN: one person handed money over (a loan); the receivers owe all of it.
+ */
+export type SharedExpenseKind = 'SPLIT' | 'PAID_FOR' | 'MONEY_GIVEN';
+
 export interface SharedExpenseView {
   id: string;
+  kind: SharedExpenseKind;
   groupId: string | null;
   groupName: string | null;
   directWithUserId: string | null;
@@ -325,6 +341,8 @@ export interface SharedExpenseView {
 
 export interface CreateSharedExpenseDto {
   clientRequestId: string;
+  /** Set on create only; the backend keeps it fixed afterwards. Defaults to SPLIT. */
+  kind?: SharedExpenseKind;
   groupId?: string | null;
   directWithUserId?: string | null;
   title: string;
@@ -341,9 +359,20 @@ export interface CreateSharedExpenseDto {
   extraCharges?: ExpenseExtraChargesInput | null;
   recurrence?: ExpenseRecurrenceInput | null;
   linkToPersonalTracker?: PersonalTrackerLinkInput | null;
+  myPayment?: MyPaymentInput | null;
 }
 
 export type UpdateSharedExpenseDto = Partial<Omit<CreateSharedExpenseDto, 'clientRequestId'>>;
+
+export interface MyPaymentInput {
+  record: boolean;
+  accountId?: string | null;
+  paymentInstrumentId?: string | null;
+  paymentMethod?: string | null;
+  payee?: string;
+  note?: string;
+  categoryId?: string | null;
+}
 
 export interface ExpenseCommentView {
   id: string;
@@ -481,6 +510,7 @@ export interface SettleWithPersonDto {
   paymentMethod?: SettlementPaymentMethod;
   settledAt?: string;
   notes?: string;
+  myPayment?: MyPaymentInput | null;
 }
 
 export interface SettleWithPersonResult {
@@ -578,6 +608,7 @@ export interface CreateSettlementDto {
   notes?: string;
   proofUrl?: string;
   linkToPersonalTracker?: PersonalTrackerLinkInput | null;
+  myPayment?: MyPaymentInput | null;
 }
 
 // ---------------------------------------------------------------------------

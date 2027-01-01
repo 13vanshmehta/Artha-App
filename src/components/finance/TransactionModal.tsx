@@ -29,6 +29,7 @@ import {
   CreateTransactionDto,
   Transaction,
   TransactionType,
+  TransactionPayment,
   UpdateTransactionDto,
 } from '../../api/types';
 import { accountsApi } from '../../api/accounts';
@@ -90,10 +91,21 @@ export const BANK_PAYMENT_METHOD_OPTIONS: { key: string; label: string }[] = [
 
 const DEFAULT_EXPENSE_CATEGORIES = [
   'Food & Dining',
-  'Transport',
+  'Supplements',
+  'Health & Medical',
+  'Groceries',
   'Shopping',
   'Bills & Utilities',
 ];
+
+const EXPENSE_BASE_ALIASES: Record<string, string[]> = {
+  'Food & Dining': ['food & dining', 'food and dining', 'food'],
+  Supplements: ['supplements', 'supplement'],
+  'Health & Medical': ['health & medical', 'medicines & doctor', 'health & wellness', 'health', 'medical'],
+  Groceries: ['groceries', 'grocery'],
+  Shopping: ['shopping'],
+  'Bills & Utilities': ['bills & utilities', 'bills'],
+};
 
 const DEFAULT_INCOME_CATEGORIES = [
   'Salary',
@@ -101,6 +113,8 @@ const DEFAULT_INCOME_CATEGORIES = [
   'Investments',
   'Gift',
 ];
+
+const MONEY_BACK_TYPES = [TransactionType.REFUND, TransactionType.REIMBURSEMENT, TransactionType.CASHBACK];
 
 // Preserved for external callers (e.g. HomeScreen)
 export const getAccountEmoji = (type: AccountType | string) => {
@@ -142,17 +156,31 @@ function getTypeAccent(type: TransactionType, isDark: boolean) {
       };
     case TransactionType.REFUND:
       return {
-        color: isDark ? '#B8B9FC' : '#4338CA',
-        bg: isDark ? 'rgba(184, 185, 252, 0.12)' : '#EEF2FF',
-        border: isDark ? 'rgba(184, 185, 252, 0.42)' : '#C7D2FE',
-        pillBg: isDark ? '#000000' : '#EEF2FF',
+        color: isDark ? '#A5B4FC' : '#4F46E5',
+        bg: isDark ? 'rgba(165, 180, 252, 0.14)' : '#EEF2FF',
+        border: isDark ? 'rgba(165, 180, 252, 0.45)' : '#C7D2FE',
+        pillBg: isDark ? 'rgba(165, 180, 252, 0.14)' : '#EEF2FF',
+      };
+    case TransactionType.REIMBURSEMENT:
+      return {
+        color: isDark ? '#2DD4BF' : '#0D9488',
+        bg: isDark ? 'rgba(45, 212, 191, 0.14)' : '#F0FDFA',
+        border: isDark ? 'rgba(45, 212, 191, 0.45)' : '#99F6E4',
+        pillBg: isDark ? 'rgba(45, 212, 191, 0.14)' : '#F0FDFA',
+      };
+    case TransactionType.CASHBACK:
+      return {
+        color: isDark ? '#FBBF24' : '#D97706',
+        bg: isDark ? 'rgba(251, 191, 36, 0.14)' : '#FFFBEB',
+        border: isDark ? 'rgba(251, 191, 36, 0.45)' : '#FDE68A',
+        pillBg: isDark ? 'rgba(251, 191, 36, 0.14)' : '#FFFBEB',
       };
     case TransactionType.TRANSFER:
       return {
-        color: isDark ? '#F9AB55' : '#084887',
-        bg: isDark ? 'rgba(249, 171, 85, 0.12)' : '#EDF3FA',
-        border: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-        pillBg: isDark ? '#000000' : '#EDF3FA',
+        color: isDark ? '#38BDF8' : '#0284C7',
+        bg: isDark ? 'rgba(56, 189, 248, 0.14)' : '#F0F9FF',
+        border: isDark ? 'rgba(56, 189, 248, 0.45)' : '#BAE6FD',
+        pillBg: isDark ? 'rgba(56, 189, 248, 0.14)' : '#F0F9FF',
       };
     case TransactionType.ADJUSTMENT:
       return {
@@ -199,6 +227,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     AdjustmentDirection.DECREASE,
   );
   const [originalTransactionId, setOriginalTransactionId] = useState('');
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitPayments, setSplitPayments] = useState<TransactionPayment[]>([]);
+  const [openMethodDropdownIdx, setOpenMethodDropdownIdx] = useState<number | null>(null);
 
   const typeTransition = useSkeletonTransition(145);
 
@@ -221,6 +252,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const selectedAccount = useMemo(
     () => accounts.find((a) => a.id === accountId),
     [accounts, accountId],
+  );
+  const isMoneyBackType = MONEY_BACK_TYPES.includes(type);
+  const splitAssignedMinor = useMemo(
+    () => splitPayments.reduce((sum, p) => sum + toPaiseBigInt(p.amountMinor || '0'), 0n),
+    [splitPayments],
   );
 
   // Sync paymentMethod automatically when Cash or Wallet account is chosen
@@ -260,25 +296,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   useKeepFocusedInputVisible(bodyScrollRef);
   const isMountedRef = useRef(true);
-
-  useEffect(() => {
-    if (!visible || Boolean(initialData) || typeof jest !== 'undefined') return;
-    let cancelled = false;
-    let rafId: number | null = null;
-    // Defer soft-keyboard focus until after AccountPageSheetModal finishes sliding in
-    const timerId = setTimeout(() => {
-      rafId = requestAnimationFrame(() => {
-        if (!cancelled && isMountedRef.current) {
-          amountInputRef.current?.focus();
-        }
-      });
-    }, 190);
-    return () => {
-      cancelled = true;
-      clearTimeout(timerId);
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [visible, initialData]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -376,7 +393,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       if (initType === TransactionType.TRANSFER) {
         setAccountId(initialData.accountId || fallbackAccId);
         setDestinationAccountId(initialData.destinationAccountId || '');
-      } else if (initType === TransactionType.INCOME || initType === TransactionType.REFUND) {
+      } else if (initType === TransactionType.INCOME || MONEY_BACK_TYPES.includes(initType)) {
         setAccountId(initialData.destinationAccountId || initialData.accountId || fallbackAccId);
         setDestinationAccountId('');
       } else if (initType === TransactionType.ADJUSTMENT) {
@@ -390,15 +407,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setNotes(initialData.notes || '');
       setReason(initialData.notes || '');
       setOriginalTransactionId(initialData.originalTransactionId || '');
+      setSplitPayments(
+        (initialData.entryRows ?? []).map((row) => ({
+          accountId: row.accountId,
+          amountMinor: row.amountMinor ?? '0',
+          paymentMethod: row.paymentMethod || undefined,
+          paymentInstrumentId: row.paymentInstrumentId ?? null,
+        })),
+      );
+      setSplitMode(Boolean(initialData.entryRows && initialData.entryRows.length > 1));
     } else {
       setType(defaultType);
       setAmount('');
       setMerchant('');
 
-      const isIncome = defaultType === TransactionType.INCOME;
+      const isIncome = defaultType === TransactionType.INCOME || defaultType === TransactionType.CASHBACK;
       const initialCatName = isIncome
         ? 'Salary'
-        : defaultType === TransactionType.REFUND
+        : defaultType === TransactionType.REFUND || defaultType === TransactionType.REIMBURSEMENT
           ? 'Refund'
           : 'Food & Dining';
       setCategory(initialCatName);
@@ -420,6 +446,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setReason('');
       setAdjustmentDirection(AdjustmentDirection.DECREASE);
       setOriginalTransactionId('');
+      setSplitPayments([]);
+      setSplitMode(false);
       clientTxIdRef.current = generateClientTransactionId();
     }
     setIsCreatingCategory(false);
@@ -436,14 +464,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setType(selected);
       setIsCreatingCategory(false);
       setDeletingCategoryId(null);
-      if (selected === TransactionType.REFUND && !refundTarget) {
+      if (MONEY_BACK_TYPES.includes(selected) && !refundTarget) {
         setRefundBrowseDate(txDate);
       }
-      const isIncome = selected === TransactionType.INCOME;
+      const isIncome = selected === TransactionType.INCOME || selected === TransactionType.CASHBACK;
       const catName = isIncome
         ? 'Salary'
         : selected === TransactionType.REFUND
           ? 'Refund'
+          : selected === TransactionType.REIMBURSEMENT
+            ? 'Other'
           : selected === TransactionType.TRANSFER
             ? 'Transfer'
             : selected === TransactionType.ADJUSTMENT
@@ -460,12 +490,48 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   const availableCategories = useMemo(() => {
-    const isIncomeType = type === TransactionType.INCOME;
+    const isIncomeType = type === TransactionType.INCOME || type === TransactionType.CASHBACK;
     const backendMatching = categories.filter((c) =>
       isIncomeType
         ? c.type === 'INCOME' || c.type === 'ALL'
         : c.type === 'EXPENSE' || c.type === 'ALL',
     );
+
+    if (!isIncomeType) {
+      const usedIds = new Set<string>();
+      const baseList: Array<{ id: string; name: string; isCustom: boolean }> = [];
+
+      for (const baseName of DEFAULT_EXPENSE_CATEGORIES) {
+        const aliases = EXPENSE_BASE_ALIASES[baseName] || [baseName.toLowerCase()];
+        const match = backendMatching.find(
+          (c) => aliases.includes(c.name.trim().toLowerCase()),
+        );
+        if (match) {
+          usedIds.add(match.id);
+          baseList.push({
+            id: match.id,
+            name: baseName,
+            isCustom: Boolean(match.isCustom),
+          });
+        } else {
+          baseList.push({
+            id: `default-${baseName}`,
+            name: baseName,
+            isCustom: false,
+          });
+        }
+      }
+
+      const customList = backendMatching
+        .filter((c) => Boolean(c.isCustom) && !usedIds.has(c.id))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          isCustom: true,
+        }));
+
+      return [...baseList, ...customList];
+    }
 
     if (backendMatching.length > 0) {
       return backendMatching.map((c) => ({
@@ -475,8 +541,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }));
     }
 
-    const defaultNames = isIncomeType ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES;
-    return defaultNames.map((name) => ({ id: `default-${name}`, name, isCustom: false }));
+    return DEFAULT_INCOME_CATEGORIES.map((name) => ({ id: `default-${name}`, name, isCustom: false }));
   }, [categories, type]);
 
   const handleDeleteCategory = async (cat: { id: string; name: string; isCustom: boolean }) => {
@@ -594,7 +659,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
     if (!accountId) {
       const accountLabel =
-        type === TransactionType.INCOME || type === TransactionType.REFUND
+        type === TransactionType.INCOME || isMoneyBackType
           ? 'Received Into'
           : type === TransactionType.EXPENSE
             ? 'Paid From'
@@ -611,6 +676,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         : selectedAccount?.type === AccountType.WALLET
           ? 'WALLET'
           : paymentMethod || 'UPI';
+    const amountMinor = decimalInputToPaiseMinor(amount.trim());
 
     if (type === TransactionType.EXPENSE) {
       if (!category) {
@@ -642,7 +708,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         toast.error('Source and destination accounts cannot be the same.', 'Invalid Transfer');
         return;
       }
-    } else if (type === TransactionType.REFUND) {
+    } else if (isMoneyBackType) {
       if (!refundTarget || !originalTransactionId) {
         toast.error('Choose the expense this refund/cashback is for.', 'Expense Required');
         return;
@@ -667,12 +733,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       const fromAcc = accounts.find((a) => a.id === accountId)?.name || 'Account';
       const toAcc = accounts.find((a) => a.id === destinationAccountId)?.name || 'Account';
       defaultTitle = `Transfer: ${fromAcc} → ${toAcc}`;
-    } else if (type === TransactionType.REFUND) {
+    } else if (isMoneyBackType) {
       defaultTitle = merchant.trim() || refundTarget?.payee || 'Refund/Cashback';
     } else if (type === TransactionType.ADJUSTMENT) {
       defaultTitle = `Balance Adjustment (${
         adjustmentDirection === AdjustmentDirection.INCREASE ? '+' : '-'
       })`;
+    }
+
+    if (splitMode && (type === TransactionType.EXPENSE || type === TransactionType.INCOME)) {
+      if (splitPayments.length < 2 || splitPayments.length > 5 || splitAssignedMinor !== toPaiseBigInt(amountMinor)) {
+        toast.error('Split payment amounts must add up to the total.', 'Check split payment');
+        return;
+      }
+      if (new Set(splitPayments.map((p) => p.accountId)).size !== splitPayments.length) {
+        toast.error('Choose a different account for each part.', 'Check split payment');
+        return;
+      }
     }
 
     const payload: CreateTransactionDto = {
@@ -690,11 +767,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       destinationAccountId:
         type === TransactionType.TRANSFER
           ? destinationAccountId
-          : type === TransactionType.INCOME || type === TransactionType.REFUND
+          : type === TransactionType.INCOME || isMoneyBackType
             ? accountId
             : undefined,
       paymentMethod:
-        type === TransactionType.EXPENSE || type === TransactionType.INCOME
+        (type === TransactionType.EXPENSE || type === TransactionType.INCOME)
           ? effectivePaymentMethod
           : undefined,
       merchant: merchant.trim() || defaultTitle,
@@ -702,10 +779,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       reason: type === TransactionType.ADJUSTMENT ? reason.trim() : undefined,
       adjustmentDirection: type === TransactionType.ADJUSTMENT ? adjustmentDirection : undefined,
       originalTransactionId:
-        type === TransactionType.REFUND && originalTransactionId.trim()
+        isMoneyBackType && originalTransactionId.trim()
           ? originalTransactionId.trim()
           : undefined,
       incurredAt: resolveIncurredAt(),
+      payments: splitMode ? splitPayments : undefined,
     };
 
     setSubmitting(true);
@@ -741,7 +819,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const isEditing = Boolean(initialData);
 
-  const showRefundBrowser = visible && type === TransactionType.REFUND && !refundTarget;
+  const showRefundBrowser = visible && isMoneyBackType && !refundTarget;
   const refundBrowseKey = toLocalDateKey(refundBrowseDate);
   useEffect(() => {
     if (!showRefundBrowser) return;
@@ -825,7 +903,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   }
 
   const refundExpenseDay =
-    type === TransactionType.REFUND && refundTarget
+    isMoneyBackType && refundTarget
       ? startOfLocalDay(new Date(refundTarget.occurredAt))
       : null;
   const pickerMinDate =
@@ -854,27 +932,92 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const cardBg = isDark ? '#141416' : '#FFFFFF';
   const cardBorder = isDark ? '#29292C' : '#DCE3F0';
   const heroBorder = isDark ? '#36302D' : '#DCE3F0';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
+  const hairline = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(3,29,68,0.08)';
   const textPrimary = isDark ? '#F8F8FA' : '#031D44';
   const textMuted = isDark ? '#8F8F9A' : '#64748B';
   const hasAmount = parseFloat(amount.trim()) > 0;
+  const effectivePaymentMethodForUi =
+    selectedAccount?.type === AccountType.CASH
+      ? 'CASH'
+      : selectedAccount?.type === AccountType.WALLET
+        ? 'WALLET'
+        : paymentMethod || 'UPI';
+
+  const getDefaultMethodForAccount = (acc?: Account) =>
+    acc?.paymentMethods?.default ??
+    (acc?.type === AccountType.CASH
+      ? 'CASH'
+      : acc?.type === AccountType.WALLET
+      ? 'WALLET'
+      : 'UPI');
+
+  const handleToggleMultiSourceAccount = (accId: string) => {
+    const totalMinor = decimalInputToPaiseMinor(amount.trim() || '0');
+    const targetAcc = accounts.find((a) => a.id === accId);
+    const defaultMethod = getDefaultMethodForAccount(targetAcc);
+
+    // Outside split mode a tap just picks that account. Splitting starts only
+    // from the explicit "Split it" link, so nobody splits by accident.
+    if (!splitMode) {
+      setAccountId(accId);
+      return;
+    }
+
+    const exists = splitPayments.some((p) => p.accountId === accId);
+    if (exists) {
+      const next = splitPayments.filter((p) => p.accountId !== accId);
+      setOpenMethodDropdownIdx(null);
+      if (next.length <= 1) {
+        const remaining = next[0];
+        setSplitMode(false);
+        setSplitPayments([]);
+        if (remaining?.accountId) {
+          setAccountId(remaining.accountId);
+          if (remaining.paymentMethod) {
+            setPaymentMethod(remaining.paymentMethod as any);
+          }
+        }
+      } else {
+        setSplitPayments(next);
+      }
+      return;
+    }
+
+    if (splitPayments.length >= 5) return;
+    const assigned = splitPayments.reduce((sum, p) => sum + toPaiseBigInt(p.amountMinor || '0'), 0n);
+    const remaining = toPaiseBigInt(totalMinor) - assigned;
+    setSplitPayments([
+      ...splitPayments,
+      {
+        accountId: accId,
+        amountMinor: remaining > 0n ? remaining.toString() : '0',
+        paymentMethod: defaultMethod,
+      },
+    ]);
+  };
 
   const renderAccountPills = (
     selectedId: string,
     onSelect: (id: string) => void,
     target: 'source' | 'destination',
     disableId?: string,
+    multiSelect = false,
   ) => (
     <View style={styles.pillSelectorRow}>
       {accounts.map((acc) => {
         const isSource = Boolean(disableId && acc.id === disableId);
-        const active = selectedId === acc.id;
+        const active =
+          multiSelect && splitMode
+            ? splitPayments.some((p) => p.accountId === acc.id)
+            : selectedId === acc.id;
         return (
           <TouchableOpacity
             key={acc.id}
             delayPressIn={0}
             activeOpacity={0.8}
             disabled={isSource}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active, disabled: isSource }}
             style={[
               styles.accountPill,
               active && {
@@ -958,6 +1101,296 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     );
   };
 
+  const startSplitPayment = () => {
+    const firstAcc = accounts.find((a) => a.id === accountId);
+    setOpenMethodDropdownIdx(null);
+    setSplitMode(true);
+    setSplitPayments([
+      {
+        accountId,
+        amountMinor: decimalInputToPaiseMinor(amount.trim() || '0'),
+        paymentMethod: firstAcc ? getDefaultMethodForAccount(firstAcc) : effectivePaymentMethodForUi,
+      },
+    ]);
+  };
+
+  const stopSplitPayment = () => {
+    const first = splitPayments[0];
+    setOpenMethodDropdownIdx(null);
+    setSplitMode(false);
+    setSplitPayments([]);
+    if (first?.accountId) setAccountId(first.accountId);
+  };
+
+  const renderSplitPaymentEditor = () => {
+    if (type !== TransactionType.EXPENSE && type !== TransactionType.INCOME) return null;
+    if (!splitMode) {
+      if (accounts.length < 2) return null;
+      return (
+        <TouchableOpacity
+          testID="txn-split-start"
+          onPress={startSplitPayment}
+          accessibilityRole="button"
+          style={{ minHeight: 44, justifyContent: 'center', marginTop: 2 }}
+          delayPressIn={0}
+        >
+          <Text style={{ color: typeMeta.color, fontSize: 13.5, fontWeight: '700' }}>
+            {type === TransactionType.INCOME ? 'Received in more than one account? Split it' : 'Paid from more than one account? Split it'}
+          </Text>
+        </TouchableOpacity>
+      );
+    }
+    const splitHint = (
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Text style={{ color: textMuted, fontSize: 12.5, flex: 1 }}>
+          {splitPayments.length < 2 ? 'Tap another account above to add it.' : 'Tap an account above to add or remove it.'}
+        </Text>
+        <TouchableOpacity testID="txn-split-stop" onPress={stopSplitPayment} accessibilityRole="button" style={{ minHeight: 40, justifyContent: 'center' }} delayPressIn={0}>
+          <Text style={{ color: typeMeta.color, fontSize: 13, fontWeight: '700' }}>Use one account</Text>
+        </TouchableOpacity>
+      </View>
+    );
+
+    const totalMinor = decimalInputToPaiseMinor(amount.trim() || '0');
+    const left = toPaiseBigInt(totalMinor) - splitAssignedMinor;
+    const isBalanced = left === 0n;
+    const isOver = left < 0n;
+    const statusColor = isBalanced
+      ? isDark ? '#34D399' : '#059669'
+      : isOver
+      ? isDark ? '#F87171' : '#DC2626'
+      : typeMeta.color;
+    const statusBg = isBalanced
+      ? isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5'
+      : isOver
+      ? isDark ? 'rgba(239, 68, 68, 0.14)' : '#FEF2F2'
+      : typeMeta.bg;
+    const formatMethodLabel = (m: string) =>
+      m
+        .toLowerCase()
+        .split('_')
+        .map((w) => (w === 'upi' ? 'UPI' : w.charAt(0).toUpperCase() + w.slice(1)))
+        .join(' ');
+
+    return (
+      <View
+        style={{
+          marginTop: 10,
+          gap: 10,
+          padding: 12,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: cardBorder,
+          backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
+        }}
+      >
+        {splitHint}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Text style={{ color: textMuted, fontSize: 12.5, fontWeight: '600', flex: 1 }}>
+            Amount & method per account
+          </Text>
+          {!isBalanced ? (
+            <View
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: statusBg,
+                borderWidth: 1,
+                borderColor: statusColor,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: '700',
+                  color: statusColor,
+                  fontVariant: ['tabular-nums'],
+                }}
+              >
+                {`${formatPaise((isOver ? -left : left).toString())} ${isOver ? 'over' : 'left to assign'}`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {splitPayments.map((part, index) => {
+          const partAccount = accounts.find((a) => a.id === part.accountId);
+          const allowed =
+            partAccount?.paymentMethods?.allowed ??
+            (partAccount?.type === AccountType.CASH
+              ? ['CASH']
+              : partAccount?.type === AccountType.WALLET
+              ? ['WALLET', 'UPI']
+              : ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER', 'OTHER']);
+          const currentMethod = part.paymentMethod || allowed[0] || 'UPI';
+          const dropdownOpen = openMethodDropdownIdx === index;
+
+          return (
+            <View
+              key={`${part.accountId}-${index}`}
+              style={{
+                gap: 8,
+                padding: 10,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: cardBorder,
+                backgroundColor: cardBg,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <AppIcon
+                    name={partAccount ? getAccountIconName(partAccount.type) : 'Wallet'}
+                    size={16}
+                    color={typeMeta.color}
+                  />
+                  <Text
+                    style={{ fontSize: 14.5, fontWeight: '700', color: textPrimary, flexShrink: 1 }}
+                    numberOfLines={1}
+                  >
+                    {partAccount?.name || 'Account'}
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    minHeight: 44,
+                    borderWidth: 1,
+                    borderColor: cardBorder,
+                    borderRadius: 10,
+                    paddingHorizontal: 10,
+                    backgroundColor: isDark ? '#0B0B0D' : '#F8FAFC',
+                    width: 112,
+                  }}
+                >
+                  <Text style={{ color: textMuted, fontSize: 15, fontWeight: '700', marginRight: 2 }}>
+                    ₹
+                  </Text>
+                  <TextInput
+                    value={part.amountMinor === '0' ? '' : String(paiseMinorToDecimal(part.amountMinor))}
+                    onChangeText={(value) =>
+                      setSplitPayments((prev) =>
+                        prev.map((p, i) =>
+                          i === index ? { ...p, amountMinor: decimalInputToPaiseMinor(value || '0') } : p,
+                        ),
+                      )
+                    }
+                    keyboardType="decimal-pad"
+                    placeholder="0"
+                    placeholderTextColor={textMuted}
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      fontSize: 16,
+                      fontWeight: '700',
+                      color: textPrimary,
+                      textAlign: 'right',
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  />
+                </View>
+
+                <TouchableOpacity
+                  delayPressIn={0}
+                  onPress={() => handleToggleMultiSourceAccount(part.accountId)}
+                  hitSlop={6}
+                  accessibilityLabel={`Remove ${partAccount?.name || 'account'}`}
+                  style={{ width: 32, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <AppIcon name="X" size={16} color={textMuted} />
+                </TouchableOpacity>
+              </View>
+
+              {allowed.length > 1 ? (
+                <View style={{ gap: 6 }}>
+                  <TouchableOpacity
+                    delayPressIn={0}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: dropdownOpen }}
+                    onPress={() =>
+                      setOpenMethodDropdownIdx((prev) => (prev === index ? null : index))
+                    }
+                    style={{
+                      minHeight: 40,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 12,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: dropdownOpen ? typeMeta.border : cardBorder,
+                      backgroundColor: isDark ? '#111113' : '#F8FAFC',
+                    }}
+                  >
+                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: textPrimary }}>
+                      {formatMethodLabel(currentMethod)}
+                    </Text>
+                    <AppIcon
+                      name={dropdownOpen ? 'ChevronUp' : 'ChevronDown'}
+                      size={14}
+                      color={textMuted}
+                    />
+                  </TouchableOpacity>
+
+                  {dropdownOpen ? (
+                    <View
+                      style={{
+                        borderRadius: 16,
+                        padding: 5,
+                        borderWidth: 1,
+                        borderColor: cardBorder,
+                        backgroundColor: isDark ? '#111113' : '#FFFFFF',
+                        gap: 2,
+                      }}
+                    >
+                      {allowed.map((method: string) => {
+                        const active = currentMethod === method;
+                        return (
+                          <TouchableOpacity
+                            key={method}
+                            delayPressIn={0}
+                            activeOpacity={0.75}
+                            onPress={() => {
+                              setSplitPayments((prev) =>
+                                prev.map((p, i) => (i === index ? { ...p, paymentMethod: method } : p)),
+                              );
+                              setOpenMethodDropdownIdx(null);
+                            }}
+                            style={{
+                              minHeight: 40,
+                              justifyContent: 'center',
+                              paddingHorizontal: 12,
+                              borderRadius: 11,
+                              backgroundColor: active ? typeMeta.bg : 'transparent',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 14,
+                                fontWeight: active ? '700' : '500',
+                                color: active ? typeMeta.color : textPrimary,
+                              }}
+                            >
+                              {formatMethodLabel(method)}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
+      </View>
+    );
+  };
+
   return (
     <AccountPageSheetModal
       visible={visible}
@@ -988,17 +1421,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 [
                   { key: TransactionType.EXPENSE, label: 'Expense', icon: 'ArrowUpRight' as AppIconName },
                   { key: TransactionType.INCOME, label: 'Income', icon: 'ArrowDownLeft' as AppIconName },
+                  { key: TransactionType.REFUND, label: 'Refund', icon: 'RotateCcw' as AppIconName },
+                  { key: TransactionType.CASHBACK, label: 'Cashback', icon: 'Tag' as AppIconName },
+                  { key: TransactionType.REIMBURSEMENT, label: 'Reimbursement', icon: 'ArrowDownLeft' as AppIconName },
                   { key: TransactionType.TRANSFER, label: 'Transfer', icon: 'ArrowLeftRight' as AppIconName },
-                  {
-                    key: TransactionType.REFUND,
-                    label: TRANSACTION_TYPE_LABELS[TransactionType.REFUND],
-                    icon: 'RotateCcw' as AppIconName,
-                  },
-                  {
-                    key: TransactionType.ADJUSTMENT,
-                    label: 'Adjustment',
-                    icon: 'SlidersHorizontal' as AppIconName,
-                  },
                 ]
               ).map((tab) => {
                 const isSelected = type === tab.key;
@@ -1141,7 +1567,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
             {(type === TransactionType.EXPENSE ||
               type === TransactionType.INCOME ||
-              type === TransactionType.REFUND) ? (
+              isMoneyBackType) ? (
               <View
                 style={[
                   styles.heroPayeeRow,
@@ -1165,7 +1591,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         ? 'Paid to (e.g. Starbucks, Swiggy, Rent)'
                         : type === TransactionType.INCOME
                           ? 'Received from (e.g. Employer, Client Name)'
-                          : 'Received from (e.g. Amazon, Paytm Cashback)'}
+                          : 'Who paid you?'}
                     </Text>
                   ) : null}
                   <TextInput
@@ -1216,7 +1642,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </Text>
                 </View>
               ) : null}
-              {type === TransactionType.REFUND ? (
+              {isMoneyBackType ? (
                 <View style={[styles.typeHintBox, { borderColor: typeMeta.border, backgroundColor: typeMeta.bg }]}>
                   <Text style={[styles.typeHintText, { color: typeMeta.color }]}>
                     Money back for a past purchase. Credits your account and lowers net spending.
@@ -1314,10 +1740,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
                   <View style={styles.sectionBlock}>
                     <Text style={styles.sectionLabel}>Paid From</Text>
-                    {renderAccountPills(accountId, setAccountId, 'source')}
+                    {renderAccountPills(accountId, handleToggleMultiSourceAccount, 'source', undefined, true)}
+                    {renderSplitPaymentEditor()}
                   </View>
 
-                  {selectedAccount?.type !== AccountType.CASH &&
+                  {!splitMode &&
+                  selectedAccount?.type !== AccountType.CASH &&
                   selectedAccount?.type !== AccountType.WALLET ? (
                     <>
                       <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
@@ -1328,7 +1756,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               ) : null}
 
               {/* ============ INCOME ============ */}
-              {type === TransactionType.INCOME ? (
+              {(type === TransactionType.INCOME || type === TransactionType.CASHBACK) ? (
                 <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
                   <View style={styles.sectionBlock}>
                     <View style={styles.labelRow}>
@@ -1410,10 +1838,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
                   <View style={styles.sectionBlock}>
                     <Text style={styles.sectionLabel}>Received Into</Text>
-                    {renderAccountPills(accountId, setAccountId, 'source')}
+                    {renderAccountPills(
+                      accountId,
+                      type === TransactionType.INCOME ? handleToggleMultiSourceAccount : setAccountId,
+                      'source',
+                      undefined,
+                      type === TransactionType.INCOME,
+                    )}
+                    {renderSplitPaymentEditor()}
                   </View>
 
-                  {selectedAccount?.type !== AccountType.CASH &&
+                  {type === TransactionType.INCOME ? null : null}
+
+                  {!(splitMode && type === TransactionType.INCOME) &&
+                  selectedAccount?.type !== AccountType.CASH &&
                   selectedAccount?.type !== AccountType.WALLET ? (
                     <>
                       <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
@@ -1452,7 +1890,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               ) : null}
 
               {/* ============ REFUND ============ */}
-              {type === TransactionType.REFUND ? (
+              {isMoneyBackType ? (
                 <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
                   <View style={styles.sectionBlock}>
                     <Text style={styles.sectionLabel}>Received Into</Text>

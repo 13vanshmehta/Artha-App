@@ -11,6 +11,9 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
 import {useRequests} from './RequestSheet';
+import { PaidForContext, PaidForSheet } from './PaidForSheet';
+import { paidForLabel } from '../../utils/paidFor';
+import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -30,6 +33,7 @@ import {
 import {
   groupsQueryKeys,
   invalidateAllSocialViews,
+  useConnections,
   useFriendDetail,
   useGroupsList,
 } from '../../hooks/useGroupsQueries';
@@ -56,6 +60,7 @@ interface FriendDetailModalProps {
   onOpenGroup: (groupId: string) => void;
   onOpenSettlement: (settlement: SettlementView) => void;
   onOpenProfile: (userId: string) => void;
+  onOpenChat?: (userId: string) => void;
 }
 
 export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
@@ -68,14 +73,18 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   onOpenGroup,
   onOpenSettlement,
   onOpenProfile,
+  onOpenChat,
 }) => {
   const requests=useRequests();
+  const { user: me } = useAuth();
+  const [paidForCtx, setPaidForCtx] = useState<PaidForContext | null>(null);
   const { colors: c, isDark } = useTheme();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const { data: friend, isLoading, isError, error, refetch } = useFriendDetail(
     visible ? userId : null,
   );
   const { data: groupsListData } = useGroupsList(false);
+  const { data: acceptedConnectionsData } = useConnections();
   const [expenses, setExpenses] = useState<SharedExpenseView[]>([]);
   const [settlements, setSettlements] = useState<SettlementView[]>([]);
   const [breakdownExpanded, setBreakdownExpanded] = useState(true);
@@ -117,8 +126,20 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
     }
   }, [visible, userId, friend?.user?.connectionStatus, loadPublicProfile]);
 
+  const isAlreadyFriend = useMemo(() => {
+    if (!userId) return false;
+    if (
+      friend?.user?.connectionStatus === ConnectionStatus.CONNECTED ||
+      publicProfile?.connectionStatus === ConnectionStatus.CONNECTED
+    ) {
+      return true;
+    }
+    const list = acceptedConnectionsData?.items ?? [];
+    return list.some((conn) => conn.userId === userId);
+  }, [userId, friend?.user?.connectionStatus, publicProfile?.connectionStatus, acceptedConnectionsData]);
+
   const showProfilePopup = Boolean(
-    visible && !showFullDetail && !sheetTransitioning,
+    visible && !showFullDetail && !isAlreadyFriend && !sheetTransitioning,
   );
 
   const popupProfile: ProfileCardPopupData | null = useMemo(() => {
@@ -837,6 +858,26 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                 }}
               >
                 <TouchableOpacity
+                  onPress={() => onOpenChat?.(friend.user.id)}
+                  activeOpacity={0.85}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 999,
+                    backgroundColor: isDark ? c.midnightCard : c.surface,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                  }}
+                  delayPressIn={0}
+                >
+                  <AppIcon name="MessageSquare" size={15} color={c.accent} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>Message</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   onPress={() => {
                     const first = (friend.netAcrossAllByCurrency ?? [])[0];
                     onSettleUp({
@@ -911,6 +952,45 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                   <AppIcon name="Plus" size={15} color={c.textPrimary} />
                   <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
                     Split Expense
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  testID="friend-paid-for"
+                  onPress={() =>
+                    setPaidForCtx({
+                      friendUserId: friend.user.id,
+                      label: `With ${friend.user.displayName}`,
+                      currency: (friend.netAcrossAllByCurrency ?? [])[0]?.currency ?? 'INR',
+                      people: [
+                        {
+                          memberId: friend.user.id,
+                          userId: friend.user.id,
+                          displayName: friend.user.displayName,
+                          avatarUrl: friend.user.avatarUrl,
+                        },
+                      ],
+                    })
+                  }
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Paid for or lent money to ${friend.user.displayName}`}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 999,
+                    backgroundColor: isDark ? c.midnightCard : c.surface,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                  }}
+                  delayPressIn={0}
+                >
+                  <AppIcon name="ArrowUpRight" size={15} color={c.textPrimary} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
+                    Paid for / Lent
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
@@ -1055,6 +1135,11 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                           <Text style={{ fontSize: 15, fontWeight: '700', color: c.textPrimary }}>
                             {exp.title}
                           </Text>
+                          {paidForLabel(exp, me?.id) ? (
+                            <Text style={{ fontSize: 12, fontWeight: '600', color: c.textSecondary }}>
+                              {paidForLabel(exp, me?.id)}
+                            </Text>
+                          ) : null}
                           <Text style={{ fontSize: 12, color: c.textMuted }}>
                             {exp.groupName ?? 'Direct'} •{' '}
                             {new Date(exp.occurredAt).toLocaleDateString('en-IN', {
@@ -1105,6 +1190,16 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           ) : null}
         </ScrollView>
       </View>
+      <PaidForSheet
+        visible={Boolean(paidForCtx)}
+        context={paidForCtx}
+        onClose={() => setPaidForCtx(null)}
+        onAskToPay={(person) =>
+          person.userId
+            ? requests.open({ debtorId: person.userId, currency: paidForCtx?.currency ?? 'INR' })
+            : undefined
+        }
+      />
       {requests.sheet}
     </BottomSheetModal>
   );

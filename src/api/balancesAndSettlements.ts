@@ -14,6 +14,7 @@ import {
   SettlementView,
   SettleWithPersonDto,
   SettleWithPersonResult,
+  MyPaymentInput,
 } from './groupsTypes';
 import { formatPaise } from '../utils/money';
 
@@ -162,7 +163,7 @@ export const balancesAndSettlementsApi = {
   settleWithPerson: async (dto: SettleWithPersonDto): Promise<SettleWithPersonResult> => {
     const res = await apiClient.request<SettleWithPersonResult>('/balances/people/settle', {
       method: 'POST',
-      body: dto,
+      body: { ...dto, ...(dto.myPayment ? { myPayment: dto.myPayment } : {}) },
     });
     return {
       ...res,
@@ -279,6 +280,7 @@ export const balancesAndSettlementsApi = {
         ...(dto.settledAt ? { settledAt: dto.settledAt } : {}),
         ...(dto.paymentMethod ? { paymentMethod: dto.paymentMethod } : {}),
         ...(dto.notes?.trim() ? { notes: dto.notes.trim() } : {}),
+        ...(dto.myPayment ? { myPayment: dto.myPayment } : {}),
         idempotencyKey: dto.clientRequestId,
         // Group suggestions can be pairwise debts that differ from a member's
         // net; direct settlements keep the server's overpayment guard.
