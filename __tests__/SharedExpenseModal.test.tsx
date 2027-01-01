@@ -164,5 +164,46 @@ describe('SharedExpenseModal (Group & Direct Split)', () => {
       tree.root.findByProps({ testID: 'split-method-PERCENTAGE' }).props.onPress();
     });
     expect(getAllText()).toContain('Split 100%');
+
+    // Only the friend in "Split between": not a split, a loan (or paid for them).
+    const posts: any[] = [];
+    (apiClient.request as jest.Mock).mockImplementation(async (path: string, opts: any = {}) => {
+      if (path === '/shared-expenses' && opts.method === 'POST') {
+        posts.push(opts.body);
+        return { expense: { id: 'e1', kind: opts.body.kind, payers: [], splits: [] } } as any;
+      }
+      if (path.startsWith('/shared-expenses/duplicates') || path.includes('duplicate')) return { items: [] } as any;
+      if (path.startsWith('/connections?')) {
+        return { items: [{ userId: 'u2', username: 'priya', displayName: 'Priya Shah', avatarUrl: null, connectedAt: '2026-10-01T00:00:00.000Z' }], nextCursor: null } as any;
+      }
+      return {} as any;
+    });
+    await act(async () => {
+      tree.root.findByProps({ testID: 'split-between-toggle' }).props.onPress();
+    });
+    await act(async () => {
+      tree.root.findByProps({ testID: 'split-participant-me' }).props.onPress();
+    });
+    expect(tree.root.findAllByProps({ testID: 'split-one-way' }).length).toBeGreaterThan(0);
+    expect(getAllText()).toContain('You lent Priya money');
+    expect(getAllText()).toContain('You lent Priya ₹1,200');
+    expect(getAllText()).not.toContain('600 each');
+
+    await act(async () => {
+      tree.root.findByProps({ testID: 'split-one-way-PAYMENT' }).props.onPress();
+    });
+    expect(getAllText()).toContain('You paid Priya');
+    expect(getAllText()).toContain("Priya doesn't owe you anything");
+    expect(getAllText()).toContain('Paid to Priya · nothing owed back');
+    expect(getAllText()).toContain('Save Expense');
+
+    await act(async () => {
+      tree.root.findByProps({ testID: 'split-one-way-LENT' }).props.onPress();
+    });
+    await act(async () => {
+      await tree.root.findByProps({ testID: 'split-save-btn' }).props.onPress();
+    });
+    const created = posts.find((b) => b.kind);
+    expect(created).toMatchObject({ kind: 'MONEY_GIVEN' });
   });
 });

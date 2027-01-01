@@ -94,6 +94,8 @@ import {
   Flashlight,
   FlashlightOff,
   Camera,
+  ArrowLeft,
+  BellOff,
   LucideProps,
 } from 'lucide-react-native';
 
@@ -190,7 +192,9 @@ export type AppIconName =
   | 'CheckCircle2'
   | 'Flashlight'
   | 'FlashlightOff'
-  | 'Camera';
+  | 'Camera'
+  | 'ArrowLeft'
+  | 'BellOff';
 
 const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Home,
@@ -286,6 +290,8 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Flashlight,
   FlashlightOff,
   Camera,
+  ArrowLeft,
+  BellOff,
 };
 
 export interface AppIconProps {

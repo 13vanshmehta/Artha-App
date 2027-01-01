@@ -956,10 +956,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     const targetAcc = accounts.find((a) => a.id === accId);
     const defaultMethod = getDefaultMethodForAccount(targetAcc);
 
-    // Outside split mode a tap just picks that account. Splitting starts only
-    // from the explicit "Split it" link, so nobody splits by accident.
     if (!splitMode) {
-      setAccountId(accId);
+      if (accId === accountId) return;
+      const firstAcc = accounts.find((a) => a.id === accountId);
+      setOpenMethodDropdownIdx(null);
+      setSplitMode(true);
+      setSplitPayments([
+        {
+          accountId,
+          amountMinor: totalMinor,
+          paymentMethod: firstAcc ? getDefaultMethodForAccount(firstAcc) : effectivePaymentMethodForUi,
+        },
+        {
+          accountId: accId,
+          amountMinor: '0',
+          paymentMethod: defaultMethod,
+        },
+      ]);
       return;
     }
 
@@ -1125,20 +1138,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const renderSplitPaymentEditor = () => {
     if (type !== TransactionType.EXPENSE && type !== TransactionType.INCOME) return null;
     if (!splitMode) {
-      if (accounts.length < 2) return null;
-      return (
-        <TouchableOpacity
-          testID="txn-split-start"
-          onPress={startSplitPayment}
-          accessibilityRole="button"
-          style={{ minHeight: 44, justifyContent: 'center', marginTop: 2 }}
-          delayPressIn={0}
-        >
-          <Text style={{ color: typeMeta.color, fontSize: 13.5, fontWeight: '700' }}>
-            {type === TransactionType.INCOME ? 'Received in more than one account? Split it' : 'Paid from more than one account? Split it'}
-          </Text>
-        </TouchableOpacity>
-      );
+      return null;
     }
     const splitHint = (
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>

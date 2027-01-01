@@ -2,6 +2,7 @@
   "name": "Artha — Know. Spend. Grow.",
   "short_name": "Artha",
   "description": "Personal finance and group expenses, made simple.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

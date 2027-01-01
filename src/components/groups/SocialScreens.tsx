@@ -617,11 +617,8 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
     const filtered = enrichedFriends.filter((item) => {
       if (filter !== 'ALL' && item.status !== filter) return false;
       if (!q) return true;
-      return (
-        item.connection.displayName.toLowerCase().includes(q) ||
-        Boolean(item.connection.username?.toLowerCase().includes(q)) ||
-        Boolean(item.sharedContextLabel?.toLowerCase().includes(q))
-      );
+      // Friends search matches the name only.
+      return item.connection.displayName.toLowerCase().includes(q);
     });
 
     return filtered.sort((a, b) => {
@@ -936,7 +933,7 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
               onChangeText={setSearch}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setSearchFocused(false)}
-              placeholder="Search name, @username, or group"
+              placeholder="Search by name"
               placeholderTextColor={isDark ? 'rgba(255,255,255,0.42)' : '#8E99A9'}
               style={{ flex: 1, fontSize: 13.5, color: textPrimary, paddingVertical: 0 }}
               autoCapitalize="none"

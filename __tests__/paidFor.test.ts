@@ -1,9 +1,4 @@
-import {
-  accountLabelForMode,
-  iAmPayer,
-  kindForMode,
-  paidForLabel,
-} from '../src/utils/paidFor';
+import { paidForLabel } from '../src/utils/paidFor';
 
 const me = { memberId: 'u1', userId: 'u1', displayName: 'Vansh' };
 const rahul = { memberId: 'u2', userId: 'u2', displayName: 'Rahul' };
@@ -16,16 +11,6 @@ const entry = (kind: any, payer: any, owers: any[]) => ({
 });
 
 describe('paidFor labels', () => {
-  it('maps modes to kinds and roles', () => {
-    expect(kindForMode('I_PAID_FOR')).toBe('PAID_FOR');
-    expect(kindForMode('THEY_GAVE')).toBe('MONEY_GIVEN');
-    expect(iAmPayer('I_GAVE')).toBe(true);
-    expect(iAmPayer('THEY_PAID_FOR')).toBe(false);
-    expect(accountLabelForMode('I_PAID_FOR')).toBe('Paid from');
-    expect(accountLabelForMode('THEY_GAVE')).toBe('Received into');
-    expect(accountLabelForMode('THEY_PAID_FOR')).toBeNull();
-  });
-
   it('describes who paid for whom from the viewer side', () => {
     expect(paidForLabel(entry('PAID_FOR', me, [rahul]), 'u1')).toBe('You paid for Rahul');
     expect(paidForLabel(entry('PAID_FOR', rahul, [me]), 'u1')).toBe('Rahul paid for you');

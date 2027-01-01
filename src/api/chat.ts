@@ -160,6 +160,23 @@ export const chatApi = {
       headers: dev(deviceId),
     }),
 
+  sendTyping: (conversationId: string, isTyping = true) =>
+    apiClient.request<{ ok: true }>(`/chat/conversations/${conversationId}/typing`, {
+      method: 'POST',
+      body: { isTyping },
+    }),
+
+  getTyping: (conversationId: string, opts?: { since?: number; waitMs?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.since !== undefined) params.set('since', String(opts.since));
+    if (opts?.waitMs !== undefined) params.set('waitMs', String(opts.waitMs));
+    const qs = params.toString();
+    return apiClient.request<{ typingUserIds: string[]; version: number }>(
+      `/chat/conversations/${conversationId}/typing${qs ? `?${qs}` : ''}`,
+      { timeoutMs: (opts?.waitMs ?? 0) + 10_000 },
+    );
+  },
+
   mute: (conversationId: string, mutedUntil: string | null) =>
     apiClient.request<{ ok: boolean }>(`/chat/conversations/${conversationId}`, {
       method: 'PATCH',

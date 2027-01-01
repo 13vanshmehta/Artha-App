@@ -4,14 +4,12 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
-import {useRequests} from './RequestSheet';
-import { PaidForContext, PaidForSheet } from './PaidForSheet';
+import { useRequests } from './RequestSheet';
 import { paidForLabel } from '../../utils/paidFor';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -23,6 +21,7 @@ import { getCurrencySymbol } from '../../utils/splitCalculator';
 import { sharedExpensesApi } from '../../api/sharedExpenses';
 import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
 import { socialApi } from '../../api/social';
+import { groupsApi } from '../../api/groups';
 import {
   ConnectionStatus,
   GroupCategory,
@@ -49,6 +48,7 @@ import {
   makeSharedGroupStyles,
 } from './GroupsSharedUI';
 import { SettleUpPrefill } from './BalancesAndSettleModals';
+import { FriendHero } from './FriendHero';
 
 interface FriendDetailModalProps {
   visible: boolean;
@@ -75,9 +75,10 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   onOpenProfile,
   onOpenChat,
 }) => {
-  const requests=useRequests();
+  const requests = useRequests();
   const { user: me } = useAuth();
-  const [paidForCtx, setPaidForCtx] = useState<PaidForContext | null>(null);
+  const [addToGroupOpen, setAddToGroupOpen] = useState(false);
+  const [addingGroupId, setAddingGroupId] = useState<string | null>(null);
   const { colors: c, isDark } = useTheme();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
   const { data: friend, isLoading, isError, error, refetch } = useFriendDetail(
@@ -87,7 +88,6 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   const { data: acceptedConnectionsData } = useConnections();
   const [expenses, setExpenses] = useState<SharedExpenseView[]>([]);
   const [settlements, setSettlements] = useState<SettlementView[]>([]);
-  const [breakdownExpanded, setBreakdownExpanded] = useState(true);
   const [publicProfile, setPublicProfile] = useState<PublicUserProfile | null>(null);
   const [publicProfileLoading, setPublicProfileLoading] = useState(false);
   const [publicProfileError, setPublicProfileError] = useState<string | null>(null);
@@ -333,7 +333,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
       ]);
       setExpenses(expRes.items);
       setSettlements(setRes.items);
-    } catch {}
+    } catch { }
   }, [userId]);
 
   useEffect(() => {
@@ -353,6 +353,37 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
     return unsub;
   }, [userId, loadHistory, refetch]);
 
+  // Groups you are in that this friend is not in yet.
+  const addableGroups = useMemo(() => {
+    const shared = new Set((friend?.groupBalances ?? []).map((g) => g.groupId));
+    const friendId = friend?.user.id;
+    return (groupsListData?.groups ?? []).filter(
+      (g) => !g.isArchived && !shared.has(g.id) && !(g.membersPreview ?? []).some((m) => m.userId === friendId),
+    );
+  }, [friend, groupsListData]);
+
+  const addFriendToGroup = async (groupId: string, groupName: string) => {
+    if (!friend || addingGroupId) return;
+    setAddingGroupId(groupId);
+    try {
+      await groupsApi.addMember(groupId, { userId: friend.user.id });
+      toast.success(`${friend.user.displayName} was added to ${groupName}.`, 'Added to group');
+      setAddToGroupOpen(false);
+      queryClient.invalidateQueries(['groups']);
+      queryClient.invalidateQueries(groupsQueryKeys.groupDetail(groupId));
+      queryClient.invalidateQueries(groupsQueryKeys.friendDetail(friend.user.id));
+    } catch (err: any) {
+      const status = err?.status ?? err?.response?.status;
+      const message =
+        status === 403 && err?.errorCode !== 'USER_BLOCKED'
+          ? `Only admins of ${groupName} can add people. Ask an admin to add them.`
+          : describeApiError(err, 'add to group').message;
+      toast.error(message, 'Could not add');
+    } finally {
+      setAddingGroupId(null);
+    }
+  };
+
   const handleSendReminder = async () => {
     if (!friend) return;
     const owed = (friend.netAcrossAllByCurrency ?? []).find((b) => b.direction === 'YOU_ARE_OWED');
@@ -360,7 +391,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
       toast.info('This friend does not currently owe you.', 'No Balance Owed');
       return;
     }
-    requests.open({debtorId:friend.user.id,currency:owed.currency});
+    requests.open({ debtorId: friend.user.id, currency: owed.currency });
   };
 
   if (sheetTransitioning) {
@@ -445,565 +476,31 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
             </View>
           ) : friend?.user ? (
             <>
-              {/* Editorial Full-Bleed Gradient Portrait Card (Exact Card 3 Match) */}
-              <View
-                style={{
-                  marginHorizontal: 14,
-                  marginTop: 8,
-                  marginBottom: 14,
-                  padding: 9,
-                  borderRadius: 34,
-                  backgroundColor: isDark ? '#000000' : '#FFFFFF',
-                  borderWidth: 1,
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E5E9F2',
-                  shadowColor: isDark ? '#000000' : '#334155',
-                  shadowOffset: { width: 0, height: 14 },
-                  shadowOpacity: isDark ? 0 : 0.12,
-                  shadowRadius: 24,
-                  elevation: isDark ? 0 : 5,
-                }}
-              >
-                <View
-                  style={{
-                    width: '100%',
-                    height: 410,
-                    borderRadius: 26,
-                    overflow: 'hidden',
-                    backgroundColor: isDark ? '#111114' : '#334155',
-                    position: 'relative',
-                    justifyContent: 'flex-end',
-                  }}
-                >
-                  {friend.user.avatarUrl ? (
-                    <Image
-                      source={{
-                        uri: friend.user.avatarUrl.includes('googleusercontent.com')
-                          ? friend.user.avatarUrl.replace(/=s\d+(-c)?\b/, '=s800-c')
-                          : friend.user.avatarUrl,
-                      }}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        width: '100%',
-                        height: '100%',
-                      }}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        paddingBottom: 70,
-                        backgroundColor: isDark ? '#0F172A' : '#1E293B',
-                      }}
-                    >
-                      <Avatar
-                        name={friend.user.displayName}
-                        avatarUrl={null}
-                        size={118}
-                      />
-                    </View>
-                  )}
-
-                  {/* Smooth feathered bottom scrim (airy, exact Card 3 look) */}
-                  <Svg
-                    pointerEvents="none"
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      height: 220,
-                    }}
-                    width="100%"
-                    height="100%"
-                    viewBox="0 0 100 100"
-                    preserveAspectRatio="none"
-                  >
-                    <Defs>
-                      <LinearGradient id="profileCardScrim" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0" stopColor="#000000" stopOpacity="0" />
-                        <Stop offset="0.38" stopColor="#000000" stopOpacity="0.2" />
-                        <Stop offset="0.72" stopColor="#000000" stopOpacity="0.54" />
-                        <Stop offset="1" stopColor="#000000" stopOpacity="0.82" />
-                      </LinearGradient>
-                    </Defs>
-                    <Rect x="0" y="0" width="100" height="100" fill="url(#profileCardScrim)" />
-                  </Svg>
-
-                  {/* Floating glass Back button */}
-                  <TouchableOpacity
-                    onPress={onClose}
-                    accessibilityRole="button"
-                    accessibilityLabel="Go back"
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    style={{
-                      position: 'absolute',
-                      top: 14,
-                      left: 14,
-                      width: 38,
-                      height: 38,
-                      borderRadius: 19,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: 'rgba(0, 0, 0, 0.42)',
-                      borderWidth: 1,
-                      borderColor: 'rgba(255, 255, 255, 0.25)',
-                    }}
-                    delayPressIn={0}
-                  >
-                    <AppIcon name="ChevronLeft" size={20} color="#FFFFFF" />
-                  </TouchableOpacity>
-
-                  {/* Overlaid White Identity & Stats (Card 3) */}
-                  <View style={{ paddingHorizontal: 18, paddingBottom: 18, gap: 6 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Text
-                        style={{
-                          fontSize: 25,
-                          fontWeight: '800',
-                          color: '#FFFFFF',
-                          letterSpacing: -0.4,
-                          flexShrink: 1,
-                        }}
-                        numberOfLines={1}
-                      >
-                        {friend.user.displayName}
-                      </Text>
-                      <View
-                        style={{
-                          width: 22,
-                          height: 22,
-                          borderRadius: 11,
-                          backgroundColor: '#FFFFFF',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <AppIcon name="Check" size={13} color="#0F172A" strokeWidth={3} />
-                      </View>
-                    </View>
-
-                    {friend.user.username ? (
-                      <Text
-                        style={{
-                          fontSize: 14,
-                          color: 'rgba(255, 255, 255, 0.85)',
-                          fontWeight: '500',
-                        }}
-                      >
-                        @{friend.user.username}
-                      </Text>
-                    ) : null}
-
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        marginTop: 6,
-                      }}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                          <AppIcon name="Users" size={14} color="rgba(255, 255, 255, 0.85)" />
-                          <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
-                            {(friend.groupBalances ?? []).length}
-                          </Text>
-                        </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                          <AppIcon name="Receipt" size={14} color="rgba(255, 255, 255, 0.85)" />
-                          <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
-                            {expenses.length}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {friend.user.connectionStatus === 'NONE' ? (
-                        <TouchableOpacity
-                          activeOpacity={0.85}
-                          onPress={async () => {
-                            try {
-                              await socialApi.sendConnectionRequest(friend.user.id);
-                              toast.success(
-                                `Friend request sent to ${friend.user.displayName}.`,
-                                'Request Sent',
-                              );
-                              refetch();
-                            } catch (err: any) {
-                              const { title, message } = describeApiError(
-                                err,
-                                'send friend request',
-                              );
-                              toast.error(message, title);
-                            }
-                          }}
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 5,
-                            paddingHorizontal: 14,
-                            paddingVertical: 8,
-                            borderRadius: 999,
-                            backgroundColor: '#FFFFFF',
-                          }}
-                          delayPressIn={0}
-                        >
-                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
-                            Add Friend
-                          </Text>
-                          <AppIcon name="UserPlus" size={14} color="#0F172A" strokeWidth={2.4} />
-                        </TouchableOpacity>
-                      ) : friend.user.connectionStatus === 'REQUEST_SENT' ? (
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 5,
-                            paddingHorizontal: 14,
-                            paddingVertical: 8,
-                            borderRadius: 999,
-                            backgroundColor: 'rgba(255, 255, 255, 0.2)',
-                            borderWidth: 1,
-                            borderColor: 'rgba(255, 255, 255, 0.35)',
-                          }}
-                        >
-                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
-                            Requested
-                          </Text>
-                        </View>
-                      ) : (
-                        <TouchableOpacity
-                          activeOpacity={0.85}
-                          onPress={() =>
-                            onAddDirectExpense({
-                              userId: friend.user.id,
-                              displayName: friend.user.displayName,
-                            })
-                          }
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 5,
-                            paddingHorizontal: 14,
-                            paddingVertical: 8,
-                            borderRadius: 999,
-                            backgroundColor: '#FFFFFF',
-                          }}
-                          delayPressIn={0}
-                        >
-                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
-                            Split
-                          </Text>
-                          <AppIcon name="Plus" size={14} color="#0F172A" strokeWidth={2.5} />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                </View>
-              </View>
-
-              {/* Overall Balance Summary + Expandable Breakdown */}
-              <View style={{ paddingHorizontal: 18, gap: 10 }}>
-
-                {/* Overall Balance Line + Expandable Breakdown */}
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => setBreakdownExpanded((v) => !v)}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginTop: 2,
-                  }}
-                  delayPressIn={0}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    {(friend.netAcrossAllByCurrency ?? []).length === 0 ? (
-                      <Text style={{ fontSize: 15, fontWeight: '700', color: c.textMuted }}>
-                        All settled up overall
-                      </Text>
-                    ) : (
-                      (friend.netAcrossAllByCurrency ?? []).map((b) => {
-                        const sym = getCurrencySymbol(b.currency);
-                        const absAmt = formatPaise(
-                          b.netMinor.startsWith('-') ? b.netMinor.slice(1) : b.netMinor,
-                          { currencySymbol: sym },
-                        );
-                        if (b.direction === 'SETTLED') {
-                          return (
-                            <Text
-                              key={b.currency}
-                              style={{ fontSize: 15, fontWeight: '700', color: c.textMuted }}
-                            >
-                              All settled up overall
-                            </Text>
-                          );
-                        }
-                        const isOwed = b.direction === 'YOU_ARE_OWED';
-                        return (
-                          <Text
-                            key={b.currency}
-                            style={{
-                              fontSize: 15,
-                              fontWeight: '700',
-                              color: isOwed ? c.positive : c.negative,
-                            }}
-                          >
-                            {isOwed
-                              ? `Overall, you'll get back ${absAmt}`
-                              : `Overall, you need to pay ${absAmt}`}
-                          </Text>
-                        );
-                      })
-                    )}
-                  </View>
-                  {((friend.groupBalances ?? []).length > 0 || (friend.directBalancesByCurrency ?? []).length > 0) ? (
-                    <AppIcon
-                      name={breakdownExpanded ? 'ChevronUp' : 'ChevronDown'}
-                      size={18}
-                      color={c.textMuted}
-                    />
-                  ) : null}
-                </TouchableOpacity>
-
-                {breakdownExpanded &&
-                ((friend.groupBalances ?? []).some((g) =>
-                  (g.balancesByCurrency ?? []).some((b) => b.direction !== 'SETTLED'),
-                ) ||
-                  (friend.directBalancesByCurrency ?? []).some((b) => b.direction !== 'SETTLED')) ? (
-                  <View
-                    style={{
-                      borderLeftWidth: 2,
-                      borderLeftColor: c.border,
-                      paddingLeft: 12,
-                      gap: 5,
-                      marginTop: 2,
-                    }}
-                  >
-                    {(friend.directBalancesByCurrency ?? [])
-                      .filter((b) => b.direction !== 'SETTLED')
-                      .map((b) => {
-                        const sym = getCurrencySymbol(b.currency);
-                        const absAmt = formatPaise(
-                          b.netMinor.startsWith('-') ? b.netMinor.slice(1) : b.netMinor,
-                          { currencySymbol: sym },
-                        );
-                        const isOwed = b.direction === 'YOU_ARE_OWED';
-                        return (
-                          <Text key={`direct-${b.currency}`} style={{ fontSize: 13, color: c.textSecondary }}>
-                            {isOwed
-                              ? `${friend.user.displayName} needs to pay you `
-                              : `You need to pay ${friend.user.displayName} `}
-                            <Text style={{ fontWeight: '700', color: isOwed ? c.positive : c.negative }}>
-                              {absAmt}
-                            </Text>
-                            {' in Direct expenses'}
-                          </Text>
-                        );
-                      })}
-
-                    {(friend.groupBalances ?? []).map((gb) =>
-                      (gb.balancesByCurrency ?? [])
-                        .filter((b) => b.direction !== 'SETTLED')
-                        .map((b) => {
-                          const sym = getCurrencySymbol(b.currency);
-                          const absAmt = formatPaise(
-                            b.netMinor.startsWith('-') ? b.netMinor.slice(1) : b.netMinor,
-                            { currencySymbol: sym },
-                          );
-                          const isOwed = b.direction === 'YOU_ARE_OWED';
-                          return (
-                            <Text
-                              key={`${gb.groupId}-${b.currency}`}
-                              style={{ fontSize: 13, color: c.textSecondary }}
-                            >
-                              {isOwed
-                                ? `${friend.user.displayName} needs to pay you `
-                                : `You need to pay ${friend.user.displayName} `}
-                              <Text
-                                style={{
-                                  fontWeight: '700',
-                                  color: isOwed ? c.positive : c.negative,
-                                }}
-                              >
-                                {absAmt}
-                              </Text>
-                              {` in "${gb.groupName}"`}
-                            </Text>
-                          );
-                        }),
-                    )}
-                  </View>
-                ) : null}
-              </View>
-
-              {/* Action Pills Row (no floating buttons) */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{
-                  paddingHorizontal: 18,
-                  paddingVertical: 16,
-                  gap: 10,
-                }}
-              >
-                <TouchableOpacity
-                  onPress={() => onOpenChat?.(friend.user.id)}
-                  activeOpacity={0.85}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 16,
-                    paddingVertical: 10,
-                    borderRadius: 999,
-                    backgroundColor: isDark ? c.midnightCard : c.surface,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                  }}
-                  delayPressIn={0}
-                >
-                  <AppIcon name="MessageSquare" size={15} color={c.accent} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>Message</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const first = (friend.netAcrossAllByCurrency ?? [])[0];
-                    onSettleUp({
-                      toUserId: friend.user.id,
-                      amountMinor: first ? first.netMinor.replace('-', '') : undefined,
-                      currency: first?.currency ?? 'INR',
-                    });
-                  }}
-                  activeOpacity={0.85}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 16,
-                    paddingVertical: 10,
-                    borderRadius: 999,
-                    backgroundColor: isDark ? '#000000' : '#EDEFFD',
-                    borderWidth: 1,
-                    borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
-                  }}
-                  delayPressIn={0}
-                >
-                  <AppIcon name="Check" size={15} color={isDark ? '#E0E7FF' : '#312E81'} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#E0E7FF' : '#312E81' }}>
-                    Settle up
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={handleSendReminder}
-                  activeOpacity={0.85}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 16,
-                    paddingVertical: 10,
-                    borderRadius: 999,
-                    backgroundColor: isDark ? c.midnightCard : c.surface,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                  }}
-                  delayPressIn={0}
-                >
-                  <AppIcon name="Bell" size={15} color={c.textPrimary} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
-                    Remind
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() =>
-                    onAddDirectExpense({
-                      userId: friend.user.id,
-                      displayName: friend.user.displayName,
-                    })
+              {/* Profile hero: centred photo, three numbers, one main action + message */}
+              <FriendHero
+                friend={friend}
+                expenseCount={expenses.length}
+                onBack={onClose}
+                onRemind={handleSendReminder}
+                onAddToGroup={() => setAddToGroupOpen(true)}
+                onSplit={() => onAddDirectExpense({ userId: friend.user.id, displayName: friend.user.displayName })}
+                onSettleUp={(amountMinor, currency) => onSettleUp({ toUserId: friend.user.id, amountMinor, currency })}
+                onMessage={onOpenChat ? () => onOpenChat(friend.user.id) : undefined}
+                onAddFriend={async () => {
+                  try {
+                    await socialApi.sendConnectionRequest(friend.user.id);
+                    toast.success(`Friend request sent to ${friend.user.displayName}.`, 'Request Sent');
+                    refetch();
+                  } catch (err: any) {
+                    const { title, message } = describeApiError(err, 'send friend request');
+                    toast.error(message, title);
                   }
-                  activeOpacity={0.85}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 16,
-                    paddingVertical: 10,
-                    borderRadius: 999,
-                    backgroundColor: isDark ? c.midnightCard : c.surface,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                  }}
-                  delayPressIn={0}
-                >
-                  <AppIcon name="Plus" size={15} color={c.textPrimary} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
-                    Split Expense
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  testID="friend-paid-for"
-                  onPress={() =>
-                    setPaidForCtx({
-                      friendUserId: friend.user.id,
-                      label: `With ${friend.user.displayName}`,
-                      currency: (friend.netAcrossAllByCurrency ?? [])[0]?.currency ?? 'INR',
-                      people: [
-                        {
-                          memberId: friend.user.id,
-                          userId: friend.user.id,
-                          displayName: friend.user.displayName,
-                          avatarUrl: friend.user.avatarUrl,
-                        },
-                      ],
-                    })
-                  }
-                  activeOpacity={0.85}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Paid for or lent money to ${friend.user.displayName}`}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 16,
-                    paddingVertical: 10,
-                    borderRadius: 999,
-                    backgroundColor: isDark ? c.midnightCard : c.surface,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                  }}
-                  delayPressIn={0}
-                >
-                  <AppIcon name="ArrowUpRight" size={15} color={c.textPrimary} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: c.textPrimary }}>
-                    Paid for / Lent
-                  </Text>
-                </TouchableOpacity>
-              </ScrollView>
+                }}
+              />
 
               {/* Month-wise Shared Groups */}
               <View style={{ paddingHorizontal: 18, gap: 14 }}>
-                {monthWiseGroups.length === 0 ? (
-                  <GroupsEmptyState
-                    icon="Users"
-                    title="No shared groups yet"
-                    description="Add this friend to a group or record a direct split expense."
-                  />
-                ) : (
+                {monthWiseGroups.length === 0 ? null : (
                   monthWiseGroups.map((section) => (
                     <View key={section.monthKey} style={{ gap: 10 }}>
                       <Text
@@ -1190,16 +687,63 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           ) : null}
         </ScrollView>
       </View>
-      <PaidForSheet
-        visible={Boolean(paidForCtx)}
-        context={paidForCtx}
-        onClose={() => setPaidForCtx(null)}
-        onAskToPay={(person) =>
-          person.userId
-            ? requests.open({ debtorId: person.userId, currency: paidForCtx?.currency ?? 'INR' })
-            : undefined
-        }
-      />
+      <BottomSheetModal visible={addToGroupOpen} onClose={() => setAddToGroupOpen(false)} maxHeight="70%" avoidKeyboard={false}>
+        <View testID="friend-add-to-group-sheet" style={{ paddingHorizontal: 18, paddingTop: 6, paddingBottom: 24, gap: 12 }}>
+          <View>
+            <Text style={{ color: c.textPrimary, fontSize: 20, fontWeight: '800' }}>Add to a group</Text>
+            <Text style={{ color: c.textSecondary, fontSize: 14.5, marginTop: 4 }}>
+              {friend ? `Pick a group for ${friend.user.displayName}.` : 'Pick a group.'}
+            </Text>
+          </View>
+          {addableGroups.length ? (
+            <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ gap: 8 }}>
+              {addableGroups.map((g) => (
+                <TouchableOpacity
+                  key={g.id}
+                  testID={`friend-add-to-group-${g.id}`}
+                  disabled={Boolean(addingGroupId)}
+                  onPress={() => void addFriendToGroup(g.id, g.name)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add to ${g.name}`}
+                  style={{
+                    minHeight: 60,
+                    paddingHorizontal: 12,
+                    borderRadius: 16,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
+                    borderWidth: 1,
+                    borderColor: isDark ? 'rgba(255,255,255,0.10)' : '#E2E8F0',
+                    opacity: addingGroupId && addingGroupId !== g.id ? 0.5 : 1,
+                  }}
+                >
+                  <Avatar name={g.name} avatarUrl={g.imageUrl} size={40} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: c.textPrimary, fontSize: 16, fontWeight: '700' }} numberOfLines={1}>{g.name}</Text>
+                    <Text style={{ color: c.textMuted, fontSize: 13, marginTop: 2 }}>
+                      {g.memberCount} {g.memberCount === 1 ? 'member' : 'members'}
+                    </Text>
+                  </View>
+                  {addingGroupId === g.id ? (
+                    <ActivityIndicator color={c.accent} />
+                  ) : (
+                    <AppIcon name="Plus" size={18} color={isDark ? '#F9AB55' : '#084887'} strokeWidth={2.4} />
+                  )}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          ) : (
+            <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
+              <AppIcon name="Users" size={28} color={c.textMuted} />
+              <Text style={{ color: c.textSecondary, fontSize: 15, textAlign: 'center' }}>
+                {friend ? `${friend.user.displayName} is already in all your groups.` : 'No groups to add to.'}
+              </Text>
+            </View>
+          )}
+        </View>
+      </BottomSheetModal>
       {requests.sheet}
     </BottomSheetModal>
   );

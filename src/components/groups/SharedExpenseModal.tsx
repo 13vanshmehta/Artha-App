@@ -7,7 +7,6 @@ import {
   TextInput,
   StyleSheet,
   ActivityIndicator,
-  Switch,
 } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
@@ -19,6 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
 import { describeApiError } from '../../utils/apiErrors';
+import { queryClient } from '../../state/queryClient';
 import { generateClientTransactionId } from '../../utils/idempotency';
 import { isSameLocalDay } from '../../utils/date';
 import {
@@ -41,7 +41,8 @@ import {
 } from '../../utils/splitCalculator';
 import { sharedExpensesApi } from '../../api/sharedExpenses';
 import { accountsApi } from '../../api/accounts';
-import { Account, AccountType, PaymentMethod } from '../../api/types';
+import { Account, AccountType, PaymentMethod, TransactionType } from '../../api/types';
+import { transactionsApi } from '../../api/transactions';
 import {
   ExpenseExtraChargesInput,
   ExpenseItemInput,
@@ -153,12 +154,13 @@ export const MyPaymentControls: React.FC<{
   onPaymentMethodChange: (method: string) => void;
   paymentInstrumentId?: string;
   onPaymentInstrumentChange?: (id: string | undefined) => void;
-  record: boolean;
-  onRecordChange: (value: boolean) => void;
+  /** Always on: your side is always copied into your tracker. Kept for callers. */
+  record?: boolean;
+  onRecordChange?: (value: boolean) => void;
   directionLabel: string;
 }> = ({
   accounts, accountId, onAccountChange, paymentMethod, onPaymentMethodChange,
-  paymentInstrumentId, onPaymentInstrumentChange, record, onRecordChange, directionLabel,
+  paymentInstrumentId, onPaymentInstrumentChange, directionLabel,
 }) => {
   const { colors: c, isDark } = useTheme();
   const selected = accounts.find((a) => a.id === accountId);
@@ -208,10 +210,6 @@ export const MyPaymentControls: React.FC<{
           })}
         </View>
       ) : null}
-      <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 13, color: c.textPrimary }}>Add to my expenses</Text>
-        <Switch value={record} onValueChange={onRecordChange} trackColor={{ false: c.border, true: c.accent }} />
-      </View>
     </View>
   );
 };
@@ -262,7 +260,8 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
   const [notesOpen, setNotesOpen] = useState(false);
   const [receiptUrl, setReceiptUrl] = useState('');
   const [ledgerAccounts, setLedgerAccounts] = useState<Account[]>([]);
-  const [recordMyPayment, setRecordMyPayment] = useState(true);
+  // Your side of a split always goes into your tracker.
+  const recordMyPayment = true;
   const [myPaymentAccountId, setMyPaymentAccountId] = useState('');
   const [myPaymentMethod, setMyPaymentMethod] = useState('');
   const [myPaymentPayee, setMyPaymentPayee] = useState('');
@@ -628,6 +627,29 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     return { me, friend, friendShort: firstName(friend.displayName) };
   }, [contextMode, allPoolMembers, user?.id]);
 
+  // Direct, one payer, and only the other person owes: not a split, a loan.
+  // LENT: they pay it back. PAYMENT: I just paid them for something; nothing comes back.
+  const [oneWayKind, setOneWayKind] = useState<'LENT' | 'PAYMENT'>('LENT');
+  const oneWay = useMemo(() => {
+    if (editingExpense || contextMode !== 'DIRECT' || multiplePayers || !directPair) return null;
+    if (participants.length !== 1) return null;
+    const payer = allPoolMembers.find((m) => m.memberId === singlePayerMemberId);
+    const ower = participants[0];
+    if (!payer || payer.memberId === ower.memberId) return null;
+    return { iPaid: payer.userId === user?.id, friendShort: directPair.friendShort };
+  }, [editingExpense, contextMode, multiplePayers, directPair, participants, allPoolMembers, singlePayerMemberId, user?.id]);
+  // If they paid for me it is never "lent": I got no cash, I just owe them.
+  const entryKind: 'SPLIT' | 'MONEY_GIVEN' | 'PAID_FOR' | 'PAYMENT' = oneWay
+    ? oneWay.iPaid
+      ? oneWayKind === 'PAYMENT'
+        ? 'PAYMENT'
+        : 'MONEY_GIVEN'
+      : 'PAID_FOR'
+    : 'SPLIT';
+  useEffect(() => {
+    if (oneWay && splitMethod !== SplitMethod.EQUAL) setSplitMethod(SplitMethod.EQUAL);
+  }, [oneWay, splitMethod]);
+
   const toggleParticipant = (memberId: string) => {
     setIncludedMemberIds((prev) =>
       prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId],
@@ -670,6 +692,45 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     }
   }, [participants, splitMethod, effectiveTotalMinor, splitTransition]);
 
+  /** "Paid to Jay": only my own expense, paid to them. No balance, nothing owed back. */
+  const savePaymentToFriend = async () => {
+    if (!myPaymentAccountId) {
+      toast.error('Choose the account you paid from.', 'Paid from');
+      return;
+    }
+    const friendName = directPair?.friend.displayName ?? 'Friend';
+    const base = {
+      clientTransactionId: generateClientTransactionId(),
+      type: TransactionType.EXPENSE,
+      amount: Number(effectiveTotalMinor) / 100,
+      amountMinor: effectiveTotalMinor,
+      accountId: myPaymentAccountId,
+      paymentMethod: myPaymentMethod || undefined,
+      merchant: friendName,
+      notes: [title.trim(), notes.trim()].filter(Boolean).join(' · ') || undefined,
+      incurredAt: occurredAt.toISOString(),
+    };
+    setSubmitting(true);
+    try {
+      try {
+        await transactionsApi.createTransaction({ ...base, category });
+      } catch (err: any) {
+        // The split categories may not match the user's own; save uncategorised then.
+        if (err?.errorCode !== 'CATEGORY_NOT_FOUND' && err?.code !== 'CATEGORY_NOT_FOUND') throw err;
+        await transactionsApi.createTransaction({ ...base, category: '' });
+      }
+      queryClient.invalidateQueries(['transactions']);
+      queryClient.invalidateQueries(['home']);
+      toast.success(`Added to your expenses as paid to ${friendName}.`, 'Saved');
+      onClose();
+    } catch (err: any) {
+      const { title: errTitle, message } = describeApiError(err, 'save this expense');
+      toast.error(message, errTitle);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (submitting) return;
     if (!title.trim()) {
@@ -682,6 +743,10 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     }
     if (contextMode === 'GROUP' && !selectedGroupId) {
       toast.error('Choose a group to split this expense in.', 'Select Group');
+      return;
+    }
+    if (entryKind === 'PAYMENT') {
+      await savePaymentToFriend();
       return;
     }
     if (contextMode === 'DIRECT' && !selectedFriendId) {
@@ -765,9 +830,13 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
       } else {
         await sharedExpensesApi.createExpense({
           ...payload,
+          ...(entryKind !== 'SPLIT' ? { kind: entryKind } : null),
           clientRequestId: generateClientTransactionId(),
         });
-        toast.success('Shared expense logged.', 'Added');
+        toast.success(
+          entryKind === 'MONEY_GIVEN' ? 'Saved as money you lent.' : entryKind === 'PAID_FOR' ? 'Saved. You owe the full amount back.' : 'Shared expense logged.',
+          'Added',
+        );
       }
 
       invalidateAllGroupsFinancialViews(
@@ -850,6 +919,13 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
 
   const impactLabel = (() => {
     if (myNetImpact === null) return null;
+    if (oneWay && totalBig > 0n) {
+      const full = formatPaise(effectiveTotalMinor, { currencySymbol: sym });
+      if (!oneWay.iPaid) return { text: `${oneWay.friendShort} paid for you · you owe ${full}`, color: rose, bg: roseBg };
+      return entryKind === 'MONEY_GIVEN'
+        ? { text: `You lent ${oneWay.friendShort} ${full}`, color: green, bg: greenBg }
+        : { text: `Paid to ${oneWay.friendShort} · nothing owed back`, color: textMuted, bg: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA' };
+    }
     if (myNetImpact === 0n) {
       return { text: 'Balanced · ₹0 net', color: textMuted, bg: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA' };
     }
@@ -1285,8 +1361,8 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   >
                     <Stop
                       offset="0"
-                      stopColor={isDark ? '#4A2C19' : '#FFEAD1'}
-                      stopOpacity={isDark ? '0.62' : '0.78'}
+                      stopColor={isDark ? '#FB7185' : '#FFE4E6'}
+                      stopOpacity={isDark ? '0.24' : '0.72'}
                     />
                     <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
                   </RadialGradient>
@@ -1296,13 +1372,48 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
               </Svg>
             </View>
 
+            {/* Top Row: AMOUNT label + Calendar date pill (mirrors + Transaction) */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '800',
+                  letterSpacing: 0.9,
+                  color: textMuted,
+                }}
+              >
+                {splitMethod === SplitMethod.ITEMIZED ? 'ITEMIZED TOTAL' : `AMOUNT · ${currency}`}
+              </Text>
+              <TouchableOpacity
+                delayPressIn={0}
+                activeOpacity={0.8}
+                onPress={() => setCalendarOpen(true)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 11,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#F1F5FA',
+                  borderWidth: 1,
+                  borderColor: cardBorder,
+                }}
+              >
+                <AppIcon name="Calendar" size={12.5} color={pillTint} />
+                <Text style={{ fontSize: 12, fontWeight: '600', color: textPrimary }}>
+                  {datePillText}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Centered Amount Input */}
             {splitMethod !== SplitMethod.ITEMIZED ? (
-              <View style={{ alignItems: 'center', gap: 4 }}>
+              <View style={{ alignItems: 'center', gap: 6, paddingVertical: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
                   <Text
                     style={{
-                      fontSize: 30,
+                      fontSize: 32,
                       fontWeight: '700',
                       color: totalBig > 0n ? textPrimary : textMuted,
                       marginRight: 4,
@@ -1310,14 +1421,14 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   >
                     {sym}
                   </Text>
-                  <View style={{ position: 'relative', justifyContent: 'center', minWidth: 108, maxWidth: 260 }}>
+                  <View style={{ position: 'relative', justifyContent: 'center', minWidth: 116, maxWidth: 260 }}>
                     {!amountInput ? (
                       <Text
                         pointerEvents="none"
                         style={{
                           position: 'absolute',
                           left: 0,
-                          fontSize: 40,
+                          fontSize: 44,
                           fontWeight: '800',
                           letterSpacing: -1.4,
                           includeFontPadding: false,
@@ -1336,10 +1447,10 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                       onBlur={() => setAmountFocused(false)}
                       keyboardType="decimal-pad"
                       style={{
-                        fontSize: 40,
+                        fontSize: 44,
                         fontWeight: '800',
                         color: textPrimary,
-                        minWidth: 108,
+                        minWidth: 116,
                         maxWidth: 260,
                         textAlign: 'left',
                         letterSpacing: -1.4,
@@ -1352,7 +1463,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   </View>
                 </View>
 
-                {perPersonEqualMinor ? (
+                {perPersonEqualMinor && !oneWay ? (
                   <View
                     style={{
                       paddingHorizontal: 10,
@@ -1376,293 +1487,237 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                 ) : null}
               </View>
             ) : (
-              <View style={{ alignItems: 'center', gap: 2 }}>
-                <Text style={{ fontSize: 11.5, fontWeight: '700', color: textMuted }}>
-                  ITEMIZED TOTAL
-                </Text>
-                <Text style={{ fontSize: 34, fontWeight: '800', color: pillTint }}>
+              <View style={{ alignItems: 'center', gap: 2, paddingVertical: 4 }}>
+                <Text style={{ fontSize: 38, fontWeight: '800', color: pillTint, fontVariant: ['tabular-nums'] }}>
                   {formatPaise(effectiveTotalMinor, { currencySymbol: sym })}
                 </Text>
               </View>
             )}
 
-            {/* Description Input */}
+            {/* Description Input + inline Note toggle (mirrors + Transaction payee row) */}
             <View
               style={{
                 borderTopWidth: StyleSheet.hairlineWidth,
                 borderTopColor: hairline,
-                paddingTop: 12,
+                paddingTop: 10,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 8,
               }}
             >
-              <TextInput
-                testID="split-title-input"
-                value={title}
-                onChangeText={setTitle}
-                placeholder={
-                  contextMode === 'DIRECT'
-                    ? 'What did you split? (Coffee, cab, dinner...)'
-                    : 'What was this expense for?'
-                }
-                placeholderTextColor={isDark ? 'rgba(255,255,255,0.38)' : '#94A3B8'}
-                style={{
-                  flex: 1,
-                  fontSize: 15,
-                  fontWeight: '600',
-                  color: textPrimary,
-                  paddingVertical: 4,
-                  textAlign: 'center',
-                }}
-              />
-            </View>
-
-            {/* Compact Meta Pills: Date, Currency, Note */}
-            <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <TouchableOpacity
-                delayPressIn={0}
-                activeOpacity={0.8}
-                onPress={() => setCalendarOpen(true)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 5,
-                  paddingHorizontal: 11,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA',
-                  borderWidth: 1,
-                  borderColor: cardBorder,
-                }}
-              >
-                <AppIcon name="Calendar" size={13} color={pillTint} />
-                <Text style={{ fontSize: 12, fontWeight: '600', color: textPrimary }}>
-                  {datePillText}
-                </Text>
-              </TouchableOpacity>
-
-              <View
-                style={{
-                  paddingHorizontal: 11,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA',
-                  borderWidth: 1,
-                  borderColor: cardBorder,
-                }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: textMuted }}>
-                  {currency}
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                delayPressIn={0}
-                activeOpacity={0.8}
-                onPress={() => setNotesOpen((v) => !v)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 5,
-                  paddingHorizontal: 11,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: notesOpen || notes.trim()
-                    ? isDark
-                      ? 'rgba(255,157,67,0.14)'
-                      : 'rgba(8,72,135,0.09)'
-                    : isDark
-                      ? 'rgba(255,255,255,0.06)'
-                      : '#F1F5FA',
-                  borderWidth: 1,
-                  borderColor: notesOpen || notes.trim() ? pillBorder : cardBorder,
-                }}
-              >
-                <AppIcon name="MessageSquare" size={12.5} color={notesOpen || notes.trim() ? pillTint : textMuted} />
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '600',
-                    color: notesOpen || notes.trim() ? pillTint : textMuted,
-                  }}
-                >
-                  {notes.trim() ? 'Note added' : 'Add note'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {notesOpen ? (
-              <TextInput
-                value={notes}
-                onChangeText={setNotes}
-                placeholder="Optional note (table number, split details...)"
-                placeholderTextColor={textMuted}
-                multiline
-                style={{
-                  borderRadius: 14,
-                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
-                  borderWidth: 1,
-                  borderColor: cardBorder,
-                  paddingHorizontal: 12,
-                  paddingVertical: 9,
-                  fontSize: 13,
-                  color: textPrimary,
-                  minHeight: 42,
-                }}
-              />
-            ) : null}
-
-            {currentUserIsPayer ? (
-              <View
-                style={[
-                  s.card,
-                  {
-                    gap: 12,
-                    marginTop: 12,
-                    padding: 14,
-                    borderRadius: 16,
-                    borderWidth: 1,
-                    borderColor: cardBorder,
-                    backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
-                  },
-                ]}
-              >
-                <View style={{ gap: 2 }}>
-                  <Text style={[s.sectionTitle, { fontSize: 16 }]}>You paid</Text>
-                  <Text style={{ color: textMuted, fontSize: 13 }}>
-                    Add the money you paid to your personal tracker.
-                  </Text>
-                </View>
-
-                <View style={{ gap: 6 }}>
-                  <Text style={{ color: textMuted, fontSize: 12.5, fontWeight: '700' }}>Paid from</Text>
-                  <MyPaymentAccountChips
-                    accounts={ledgerAccounts}
-                    selectedAccountId={myPaymentAccountId}
-                    onSelect={(account) => {
-                      setMyPaymentAccountId(account.id);
-                      setMyPaymentMethod(
-                        account.paymentMethods?.default ||
-                          (account.type === AccountType.CASH
-                            ? 'CASH'
-                            : account.type === AccountType.WALLET
-                            ? 'WALLET'
-                            : 'UPI'),
-                      );
-                    }}
-                  />
-                </View>
-
-                <TextInput
-                  value={myPaymentPayee}
-                  onChangeText={setMyPaymentPayee}
-                  placeholder="Paid to / where (optional)"
-                  placeholderTextColor={textMuted}
-                  style={{
-                    minHeight: 46,
-                    borderWidth: 1,
-                    borderColor: cardBorder,
-                    borderRadius: 12,
-                    paddingHorizontal: 12,
-                    fontSize: 16,
-                    backgroundColor: cardBg,
-                    color: textPrimary,
-                  }}
-                />
-                <TextInput
-                  value={myPaymentNote}
-                  onChangeText={setMyPaymentNote}
-                  placeholder="Note (optional)"
-                  placeholderTextColor={textMuted}
-                  style={{
-                    minHeight: 46,
-                    borderWidth: 1,
-                    borderColor: cardBorder,
-                    borderRadius: 12,
-                    paddingHorizontal: 12,
-                    fontSize: 16,
-                    backgroundColor: cardBg,
-                    color: textPrimary,
-                  }}
-                />
-                <TouchableOpacity
-                  delayPressIn={0}
-                  activeOpacity={0.8}
-                  onPress={() => setRecordMyPayment((value) => !value)}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: recordMyPayment }}
-                  style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}
-                >
-                  <View
+              <View style={{ flex: 1, position: 'relative', justifyContent: 'center' }}>
+                {!title ? (
+                  <Text
+                    pointerEvents="none"
+                    numberOfLines={1}
                     style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 7,
-                      borderWidth: 2,
-                      borderColor: recordMyPayment ? pillTint : cardBorder,
-                      backgroundColor: recordMyPayment ? pillTint : 'transparent',
-                      alignItems: 'center',
-                      justifyContent: 'center',
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      textAlign: 'center',
+                      fontSize: 16,
+                      fontWeight: '600',
+                      color: isDark ? 'rgba(255,255,255,0.38)' : '#94A3B8',
                     }}
                   >
-                    {recordMyPayment ? (
-                      <AppIcon name="Check" size={14} color="#FFFFFF" strokeWidth={3} />
-                    ) : null}
-                  </View>
-                  <Text style={{ color: textPrimary, fontSize: 15, fontWeight: '700' }}>
-                    Add to my expenses
+                    {contextMode === 'DIRECT'
+                      ? 'What did you split? (Coffee, cab...)'
+                      : 'What was this expense for?'}
                   </Text>
-                </TouchableOpacity>
+                ) : null}
+                <TextInput
+                  testID="split-title-input"
+                  value={title}
+                  onChangeText={setTitle}
+                  placeholder=""
+                  style={{
+                    minHeight: 40,
+                    fontSize: 16,
+                    fontWeight: '600',
+                    color: textPrimary,
+                    paddingVertical: 4,
+                    textAlign: 'center',
+                  }}
+                />
               </View>
-            ) : null}
+            </View>
+
           </View>
 
-          {/* 4. Category Icon Pills */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ gap: 7, paddingRight: 4 }}
+          {/* 4. Category, Paid From & Payment Method (mirrors Record Expense) */}
+          <View
+            style={{
+              borderRadius: 20,
+              padding: 14,
+              backgroundColor: cardBg,
+              borderWidth: 1,
+              borderColor: cardBorder,
+              gap: 10,
+            }}
           >
-            {EXPENSE_CATEGORIES.map((cat) => {
-              const active = category === cat.name;
-              return (
-                <TouchableOpacity
-                  key={cat.name}
-                  delayPressIn={0}
-                  activeOpacity={0.8}
-                  onPress={() => setCategory(cat.name)}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                    borderRadius: 999,
-                    backgroundColor: active ? pillBg : cardBg,
-                    borderWidth: 1,
-                    borderColor: active ? pillBorder : cardBorder,
-                  }}
-                >
-                  <AppIcon
-                    name={cat.icon}
-                    size={13.5}
-                    color={active ? pillTint : textMuted}
-                  />
-                  <Text
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: textMuted }}>Category</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+              {EXPENSE_CATEGORIES.map((cat) => {
+                const active = category === cat.name;
+                return (
+                  <TouchableOpacity
+                    key={cat.name}
+                    delayPressIn={0}
+                    activeOpacity={0.8}
+                    onPress={() => setCategory(cat.name)}
                     style={{
-                      fontSize: 12,
-                      fontWeight: active ? '700' : '600',
-                      color: active ? pillTint : textPrimary,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: 6,
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: active
+                        ? pillBg
+                        : isDark
+                        ? '#1E1E22'
+                        : '#F4F6FA',
+                      borderWidth: 1,
+                      borderColor: active
+                        ? pillBorder
+                        : isDark
+                        ? 'rgba(255,255,255,0.16)'
+                        : '#E2E8F0',
                     }}
                   >
-                    {cat.name}
+                    <AppIcon
+                      name={cat.icon}
+                      size={13}
+                      color={active ? pillTint : textMuted}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: active ? '700' : '600',
+                        color: active
+                          ? pillTint
+                          : isDark
+                          ? '#E4E4E7'
+                          : '#334155',
+                      }}
+                    >
+                      {cat.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* 4b. Paid From & Payment Method (separate card) */}
+          <View
+            style={{
+              borderRadius: 20,
+              padding: 14,
+              backgroundColor: cardBg,
+              borderWidth: 1,
+              borderColor: cardBorder,
+              gap: 10,
+            }}
+          >
+            {ledgerAccounts.length > 0 ? (
+              <>
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: textMuted }}>
+                  Paid From
+                </Text>
+                <MyPaymentAccountChips
+                  accounts={ledgerAccounts}
+                  selectedAccountId={myPaymentAccountId}
+                  onSelect={(account) => {
+                    setMyPaymentAccountId(account.id);
+                    setMyPaymentMethod(
+                      account.paymentMethods?.default ||
+                        (account.type === AccountType.CASH
+                          ? 'CASH'
+                          : account.type === AccountType.WALLET
+                          ? 'WALLET'
+                          : 'UPI'),
+                    );
+                  }}
+                />
+              </>
+            ) : null}
+
+            {/* Payment Method */}
+            {(() => {
+              const selectedAcc = ledgerAccounts.find((a) => a.id === myPaymentAccountId);
+              if (selectedAcc?.type === AccountType.CASH) return null;
+              const allowed =
+                selectedAcc?.paymentMethods?.allowed ??
+                (selectedAcc?.type === AccountType.WALLET
+                  ? ['WALLET', 'UPI']
+                  : selectedAcc?.type === AccountType.CREDIT_CARD
+                  ? ['CREDIT_CARD', 'UPI', 'OTHER']
+                  : ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER', 'OTHER']);
+              if (allowed.length <= 1) return null;
+              const formatLabel = (m: string) =>
+                m
+                  .toLowerCase()
+                  .split('_')
+                  .map((w) => (w === 'upi' ? 'UPI' : w.charAt(0).toUpperCase() + w.slice(1)))
+                  .join(' ');
+              return (
+                <>
+                  {ledgerAccounts.length > 0 ? (
+                    <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: hairline, marginVertical: 4 }} />
+                  ) : null}
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: textMuted }}>
+                    Payment Method
                   </Text>
-                </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+                    {allowed.map((method: string) => {
+                      const active = myPaymentMethod === method;
+                      return (
+                        <TouchableOpacity
+                          key={method}
+                          delayPressIn={0}
+                          activeOpacity={0.8}
+                          onPress={() => setMyPaymentMethod(method)}
+                          style={{
+                            alignSelf: 'flex-start',
+                            paddingHorizontal: 11,
+                            paddingVertical: 7,
+                            borderRadius: 999,
+                            backgroundColor: active
+                              ? pillBg
+                              : isDark
+                              ? '#1E1E22'
+                              : '#F4F6FA',
+                            borderWidth: 1,
+                            borderColor: active
+                              ? pillBorder
+                              : isDark
+                              ? 'rgba(255,255,255,0.16)'
+                              : '#E2E8F0',
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: active ? '700' : '600',
+                              color: active
+                                ? pillTint
+                                : isDark
+                                ? '#E4E4E7'
+                                : '#334155',
+                            }}
+                          >
+                            {formatLabel(method)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
               );
-            })}
-          </ScrollView>
+            })()}
+          </View>
 
           {showMemberSkeleton ? (
             <View
@@ -1912,6 +1967,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   {/* Split Between Row (hairline divided inside the same card) */}
                   <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }}>
                     <TouchableOpacity
+                      testID="split-between-toggle"
                       delayPressIn={0}
                       activeOpacity={0.8}
                       onPress={() => {
@@ -2020,6 +2076,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                           return (
                             <TouchableOpacity
                               key={m.memberId}
+                              testID={`split-participant-${m.memberId}`}
                               delayPressIn={0}
                               onPress={() => toggleParticipant(m.memberId)}
                               style={{
@@ -2079,7 +2136,94 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                 </View>
               ) : null}
 
-              {/* 7. Split Method & Live Preview Card */}
+              {/* 7. Split Method & Live Preview Card (or, when only they owe, a loan) */}
+              {oneWay ? (
+                <View
+                  testID="split-one-way"
+                  style={{
+                    backgroundColor: cardBg,
+                    borderRadius: 22,
+                    borderWidth: 1,
+                    borderColor: oneWay.iPaid ? (isDark ? 'rgba(74,222,128,0.35)' : '#BBF7D0') : (isDark ? 'rgba(251,113,133,0.35)' : '#FECDD3'),
+                    padding: 16,
+                    gap: 12,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 12,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: oneWay.iPaid ? greenBg : roseBg,
+                      }}
+                    >
+                      <AppIcon name={oneWay.iPaid ? 'ArrowUpRight' : 'ArrowDownLeft'} size={18} color={oneWay.iPaid ? green : rose} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: textPrimary }}>
+                        {oneWay.iPaid
+                          ? entryKind === 'MONEY_GIVEN'
+                            ? `You lent ${oneWay.friendShort} money`
+                            : `You paid ${oneWay.friendShort}`
+                          : `${oneWay.friendShort} paid for you`}
+                      </Text>
+                      <Text style={{ fontSize: 12.5, color: textMuted, marginTop: 2 }}>
+                        {oneWay.iPaid
+                          ? entryKind === 'MONEY_GIVEN'
+                            ? `Not a split. ${oneWay.friendShort} pays you back the full amount.`
+                            : `Just your expense. ${oneWay.friendShort} doesn't owe you anything.`
+                          : `Not a split. You owe ${oneWay.friendShort} the full amount.`}
+                      </Text>
+                    </View>
+                  </View>
+                  {oneWay.iPaid ? (
+                    <View style={{ flexDirection: 'row', padding: 4, borderRadius: 999, backgroundColor: isDark ? '#0D0D10' : '#F1F5FA', gap: 4 }}>
+                      {(
+                        [
+                          { kind: 'LENT', label: 'Lent money' },
+                          { kind: 'PAYMENT', label: `Paid to ${oneWay.friendShort}` },
+                        ] as const
+                      ).map((opt) => {
+                        const active = oneWayKind === opt.kind;
+                        return (
+                          <TouchableOpacity
+                            key={opt.kind}
+                            testID={`split-one-way-${opt.kind}`}
+                            delayPressIn={0}
+                            activeOpacity={0.82}
+                            onPress={() => setOneWayKind(opt.kind)}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 9,
+                              borderRadius: 999,
+                              alignItems: 'center',
+                              backgroundColor: active ? pillBg : 'transparent',
+                              borderWidth: 1,
+                              borderColor: active ? pillBorder : 'transparent',
+                            }}
+                          >
+                            <Text style={{ fontSize: 13, fontWeight: '700', color: active ? pillTint : textMuted }} numberOfLines={1}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                  <Text style={{ fontSize: 12, color: textMuted, lineHeight: 17 }}>
+                    {oneWay.iPaid
+                      ? entryKind === 'MONEY_GIVEN'
+                        ? `Money you gave ${oneWay.friendShort}, or something you paid for them, that they will return.`
+                        : `You paid ${oneWay.friendShort} for something, and that is it. It goes into your expenses with ${oneWay.friendShort} as the payee.`
+                      : 'Add yourself to "Split between" if you shared it.'}
+                  </Text>
+                </View>
+              ) : (
               <View
                 style={{
                   backgroundColor: cardBg,
@@ -2512,8 +2656,43 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   </View>
                 ) : null}
               </View>
+              )}
             </>
           )}
+
+          {/* Note (Optional) — at the end of the form, matching + Transaction */}
+          <View
+            style={{
+              borderRadius: 20,
+              padding: 14,
+              backgroundColor: cardBg,
+              borderWidth: 1,
+              borderColor: cardBorder,
+              gap: 8,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: textMuted }}>
+              Note (Optional)
+            </Text>
+            <TextInput
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Optional note (table number, split details...)"
+              placeholderTextColor={textMuted}
+              multiline
+              style={{
+                borderRadius: 12,
+                backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                borderWidth: 1,
+                borderColor: cardBorder,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 16,
+                color: textPrimary,
+                minHeight: 46,
+              }}
+            />
+          </View>
         </ScrollView>
 
         {/* Pinned Bottom Summary & Save CTA */}
@@ -2570,7 +2749,13 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                 ? 'Saving...'
                 : editingExpense && !isDuplicate
                   ? 'Save Changes'
-                  : 'Save Split'}
+                  : entryKind === 'MONEY_GIVEN'
+                    ? 'Save Loan'
+                    : entryKind === 'PAYMENT'
+                      ? 'Save Expense'
+                      : entryKind === 'PAID_FOR'
+                      ? 'Save'
+                      : 'Save Split'}
             </Text>
           </TouchableOpacity>
         </View>

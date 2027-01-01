@@ -1,13 +1,15 @@
 import React, { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Dimensions,
+  Easing,
   FlatList,
   Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
-  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
@@ -21,11 +23,11 @@ import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
 import { Avatar } from '../groups/GroupsSharedUI';
 import { useTheme } from '../../context/ThemeContext';
-import { useConnections, useGroupDetail } from '../../hooks/useGroupsQueries';
-import { useChatEngine, useChatInbox, useChatThread } from '../../hooks/useChat';
+import { useGroupDetail } from '../../hooks/useGroupsQueries';
+import { useChatEngine, useChatThread } from '../../hooks/useChat';
 import { ChatItem, MAX_TEXT_LENGTH } from '../../services/chat/chatEngine';
 import { fromBase64, safetyNumber, toBase64 } from '../../services/chat/chatCrypto';
-import { ConversationView } from '../../api/chat';
+import { chatApi } from '../../api/chat';
 
 type ChatTarget = { type: 'group' | 'direct'; id: string };
 
@@ -49,31 +51,9 @@ function copyText(text: string): void {
   }
 }
 
-function initials(title: string): string {
-  return title
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0] ?? '')
-    .join('')
-    .toUpperCase();
-}
-
 function sizeLabel(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
-}
-
-function timeLabel(value: string | null): string {
-  if (!value) return '';
-  const date = new Date(value);
-  const now = new Date();
-  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const diff = Math.floor((today - day) / 86400000);
-  if (diff === 0) return date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-  if (diff < 7) return date.toLocaleDateString('en-IN', { weekday: 'short' });
-  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
 function dayLabel(value: string): string {
@@ -84,18 +64,6 @@ function dayLabel(value: string): string {
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
   return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-}
-
-function AvatarCircle({ conversation, size = 50 }: { conversation: ConversationView; size?: number }) {
-  const { colors: c } = useTheme();
-  if (conversation.avatarUrl) {
-    return <Image source={{ uri: conversation.avatarUrl }} style={{ width: size, height: size, borderRadius: size / 2 }} />;
-  }
-  return (
-    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.surfacePaleBlue, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: c.textPrimary, fontWeight: '800', fontSize: size * 0.32 }}>{initials(conversation.title) || '?'}</Text>
-    </View>
-  );
 }
 
 /** Soft cool and warm glow behind the chat, like the reference design. */
@@ -124,258 +92,132 @@ function ChatBackdrop() {
   );
 }
 
-/** Header button that opens the Chats list, with the unread count. */
-export const ChatInboxButton: React.FC<{ onPress: () => void }> = ({ onPress }) => {
-  const { colors: c, isDark } = useTheme();
-  const { unread } = useChatInbox();
+type MenuAnchor = { top: number; right: number };
+
+const HeaderCircleButton = React.forwardRef<View, {
+  icon: 'ArrowLeft' | 'MoreVertical';
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}>(({ icon, label, onPress, testID }, ref) => {
+  const { isDark } = useTheme();
   return (
     <TouchableOpacity
-      testID="chat-inbox-button"
+      ref={ref as any}
+      testID={testID}
       onPress={onPress}
-      activeOpacity={0.78}
       accessibilityRole="button"
-      accessibilityLabel={unread ? `Chats, ${unread} unread` : 'Chats'}
+      accessibilityLabel={label}
+      activeOpacity={0.75}
+      hitSlop={6}
       style={{
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 42,
+        height: 42,
+        borderRadius: 21,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: isDark ? '#000000' : '#EDF3FA',
+        backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
         borderWidth: 1,
-        borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+        borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#DCE3F0',
       }}
-      delayPressIn={0}
     >
-      <AppIcon name="MessageSquare" size={16} color={isDark ? '#F9AB55' : c.navyPrimary} strokeWidth={2.3} />
-      {unread > 0 ? (
-        <View
-          testID="chat-inbox-badge"
-          style={{
-            position: 'absolute',
-            top: -5,
-            right: -5,
-            minWidth: 18,
-            height: 18,
-            borderRadius: 9,
-            paddingHorizontal: 4,
-            backgroundColor: c.negative,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '800' }}>{unread > 99 ? '99+' : unread}</Text>
-        </View>
-      ) : null}
+      <AppIcon name={icon} size={20} color={isDark ? '#FFFFFF' : '#031D44'} strokeWidth={2.3} />
     </TouchableOpacity>
   );
-};
+});
 
 function ChatHeader({
   title,
   subtitle,
+  avatarUrl,
+  muted,
+  showAvatar = true,
   onBack,
   onMenu,
 }: {
   title: string;
   subtitle?: string | null;
+  avatarUrl?: string | null;
+  muted?: boolean;
+  showAvatar?: boolean;
   onBack: () => void;
-  onMenu?: () => void;
+  onMenu?: (anchor: MenuAnchor) => void;
 }) {
-  const { colors: c, isDark } = useTheme();
-  return (
-    <View
-      style={{
-        paddingTop: Platform.OS === 'ios' ? 10 : 8,
-        paddingBottom: 12,
-        paddingHorizontal: 16,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(3,29,68,0.08)',
-        backgroundColor: isDark ? '#0B0B0D' : '#F7F5FB',
-      }}
-    >
-      <View
-        style={{
-          alignSelf: 'center',
-          width: 36,
-          height: 4,
-          borderRadius: 2,
-          backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(3,29,68,0.16)',
-          marginBottom: 12,
-        }}
-      />
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
+  const { isDark } = useTheme();
+  const menuButtonRef = useRef<View>(null);
+  // Open the menu right under the three-dot button, wherever the chat sits on screen.
+  const openMenu = () => {
+    if (!onMenu) return;
+    const fallback: MenuAnchor = { top: 72, right: 12 };
+    const node = menuButtonRef.current as any;
+    if (!node?.measureInWindow) return onMenu(fallback);
+    let opened = false;
+    const open = (anchor: MenuAnchor) => {
+      if (opened) return;
+      opened = true;
+      onMenu(anchor);
+    };
+    // If measuring never answers, still open the menu near the top right.
+    setTimeout(() => open(fallback), 150);
+    node.measureInWindow((x: number, y: number, width: number, height: number) => {
+      if (!width && !height) return open(fallback);
+      const screenWidth = Dimensions.get('window').width;
+      open({ top: y + height + 6, right: Math.max(8, screenWidth - (x + width)) });
+    });
+  };
+  const identity = (
+    <>
+      {showAvatar ? <Avatar name={title} avatarUrl={avatarUrl ?? null} size={40} /> : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text
-            style={{
-              color: isDark ? '#FFFFFF' : '#031D44',
-              fontSize: 20,
-              fontWeight: '800',
-              letterSpacing: -0.4,
-            }}
+            style={{ flexShrink: 1, color: isDark ? '#FFFFFF' : '#031D44', fontSize: 17, fontWeight: '800', letterSpacing: -0.3 }}
             numberOfLines={1}
           >
             {title}
           </Text>
-          {subtitle ? (
-            <Text
-              style={{
-                color: isDark ? 'rgba(255,255,255,0.52)' : '#64748B',
-                fontSize: 12.5,
-                fontWeight: '500',
-                marginTop: 1,
-              }}
-              numberOfLines={1}
-            >
-              {subtitle}
-            </Text>
-          ) : null}
+          {muted ? <AppIcon name="BellOff" size={14} color={isDark ? 'rgba(255,255,255,0.5)' : '#94A3B8'} /> : null}
         </View>
-
-        {/* Grouped pill capsule: Menu/Info + High-contrast circular Close */}
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 4,
-            padding: 4,
-            borderRadius: 999,
-            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-            borderWidth: 1,
-            borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#DCE3F0',
-          }}
-        >
-          {onMenu ? (
-            <TouchableOpacity
-              onPress={onMenu}
-              accessibilityRole="button"
-              accessibilityLabel="Chat menu"
-              activeOpacity={0.75}
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <AppIcon
-                name="MoreVertical"
-                size={18}
-                color={isDark ? 'rgba(255,255,255,0.86)' : '#031D44'}
-              />
-            </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity
-            onPress={onBack}
-            accessibilityRole="button"
-            accessibilityLabel="Close chat"
-            activeOpacity={0.82}
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              backgroundColor: isDark ? '#FFFFFF' : '#031D44',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <AppIcon
-              name="X"
-              size={18}
-              color={isDark ? '#000000' : '#FFFFFF'}
-              strokeWidth={2.4}
-            />
-          </TouchableOpacity>
-        </View>
+        {subtitle ? (
+          <Text style={{ color: isDark ? 'rgba(255,255,255,0.56)' : '#64748B', fontSize: 12.5, fontWeight: '500', marginTop: 1 }} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        ) : null}
       </View>
+    </>
+  );
+  return (
+    <View style={{ paddingTop: 22, paddingBottom: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <HeaderCircleButton testID="chat-back" icon="ArrowLeft" label="Back" onPress={onBack} />
+      {onMenu ? (
+        <TouchableOpacity
+          onPress={openMenu}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={`${title}, chat info`}
+          style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+        >
+          {identity}
+        </TouchableOpacity>
+      ) : (
+        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>{identity}</View>
+      )}
+      {onMenu ? <HeaderCircleButton ref={menuButtonRef} testID="chat-menu-button" icon="MoreVertical" label="Chat options" onPress={openMenu} /> : null}
     </View>
   );
 }
-
-export const ChatInbox: React.FC<{ onClose: () => void; onOpenThread: (id: string) => void }> = memo(({ onClose, onOpenThread }) => {
-  const { colors: c, isDark } = useTheme();
-  const { engine, conversations, unread, refresh } = useChatInbox();
-  const [refreshing, setRefreshing] = useState(false);
-  const [newChatOpen, setNewChatOpen] = useState(false);
-  const [friends, setFriends] = useState<Array<{ userId: string; displayName: string; username?: string | null; avatarUrl?: string | null }>>([]);
-  const [loadingFriends, setLoadingFriends] = useState(false);
-
-  const sorted = useMemo(() => {
-    const compare = (a: ConversationView, b: ConversationView) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '');
-    return { active: conversations.filter((item) => !item.isArchived).sort(compare), archived: conversations.filter((item) => item.isArchived).sort(compare) };
-  }, [conversations]);
-
-  const openNewChat = async () => {
-    setNewChatOpen(true);
-    if (friends.length || loadingFriends) return;
-    setLoadingFriends(true);
-    try {
-      const { socialApi } = await import('../../api/social');
-      const result = await socialApi.listConnections();
-      setFriends(result.items ?? []);
-    } catch {
-      setFriends([]);
-    } finally {
-      setLoadingFriends(false);
-    }
-  };
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try { await refresh(); } finally { setRefreshing(false); }
-  };
-
-  const renderConversation = ({ item }: { item: ConversationView }) => (
-    <TouchableOpacity testID={`chat-conversation-${item.id}`} onPress={() => onOpenThread(item.id)} activeOpacity={0.75} style={{ minHeight: 78, paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
-      <AvatarCircle conversation={item} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-          <Text style={{ color: c.textPrimary, fontSize: 17, fontWeight: item.unreadCount ? '800' : '700', flex: 1 }} numberOfLines={1}>{item.title}</Text>
-          <Text style={{ color: item.unreadCount ? c.accent : c.textMuted, fontSize: 13, fontWeight: item.unreadCount ? '700' : '500' }}>{timeLabel(item.lastMessageAt)}</Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 5, gap: 7 }}>
-          <Text style={{ color: c.textSecondary, fontSize: 15, flex: 1 }} numberOfLines={1}>{item.subtitle ?? 'End-to-end encrypted'}</Text>
-          {item.mutedUntil ? <AppIcon name="Bell" size={15} color={c.textMuted} /> : null}
-          {item.unreadCount > 0 ? <View testID={`chat-unread-badge-${item.id}`} style={{ minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 7, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: isDark ? '#000' : '#FFF', fontSize: 12, fontWeight: '800' }}>{item.unreadCount > 99 ? '99+' : item.unreadCount}</Text></View> : null}
-        </View>
-      </View>
-    </TouchableOpacity>
-  );
-
-  return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
-      <ChatHeader title="Chats" subtitle={unread ? `${unread > 99 ? '99+' : unread} unread` : 'End-to-end encrypted'} onBack={onClose} />
-      <FlatList
-        data={sorted.active}
-        keyExtractor={(item) => item.id}
-        renderItem={renderConversation}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.accent} />}
-        ListHeaderComponent={<TouchableOpacity testID="chat-new-button" onPress={openNewChat} style={{ margin: 16, minHeight: 50, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 }}><AppIcon name="MessageSquare" size={18} color={isDark ? '#000' : '#FFF'} /><Text style={{ color: isDark ? '#000' : '#FFF', fontSize: 16, fontWeight: '800' }}>New chat</Text></TouchableOpacity>}
-        ListEmptyComponent={<View style={{ padding: 32, alignItems: 'center' }}><AppIcon name="MessageSquare" size={30} color={c.textMuted} /><Text style={{ color: c.textSecondary, fontSize: 16, textAlign: 'center', marginTop: 12 }}>Chats with your groups and friends appear here.</Text></View>}
-        ListFooterComponent={sorted.archived.length ? <View><Text style={{ color: c.textMuted, fontSize: 14, fontWeight: '800', paddingHorizontal: 18, paddingTop: 22, paddingBottom: 8 }}>Archived</Text>{sorted.archived.map((item) => <View key={item.id}>{renderConversation({ item })}</View>)}</View> : undefined}
-      />
-      <Modal visible={newChatOpen} transparent animationType="slide" onRequestClose={() => setNewChatOpen(false)}>
-        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }}>
-          <View style={{ maxHeight: '80%', minHeight: 260, backgroundColor: c.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingBottom: 20 }}>
-            <View style={{ padding: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={{ color: c.textPrimary, fontSize: 20, fontWeight: '800' }}>New chat</Text><TouchableOpacity onPress={() => setNewChatOpen(false)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><AppIcon name="X" size={21} color={c.textPrimary} /></TouchableOpacity></View>
-            {loadingFriends ? <ActivityIndicator color={c.accent} /> : friends.length ? friends.map((friend) => <TouchableOpacity key={friend.userId} onPress={() => { setNewChatOpen(false); if (engine) void engine.openDirect(friend.userId).then(onOpenThread); }} style={{ minHeight: 62, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Avatar name={friend.displayName} avatarUrl={friend.avatarUrl ?? null} size={42} /><View><Text style={{ color: c.textPrimary, fontSize: 16, fontWeight: '700' }}>{friend.displayName}</Text>{friend.username ? <Text style={{ color: c.textMuted, fontSize: 14 }}>@{friend.username}</Text> : null}</View></TouchableOpacity>) : <Text style={{ color: c.textSecondary, fontSize: 16, padding: 24, textAlign: 'center' }}>No connected friends yet.</Text>}
-          </View>
-        </View>
-      </Modal>
-    </View>
-  );
-});
 
 interface MessageRowProps {
   item: ChatItem;
   older: ChatItem | undefined;
   newer?: ChatItem | undefined;
   senderName?: string;
+  showSenderName?: boolean;
   senderAvatarUrl?: string | null;
   progress?: number;
   mediaUri?: string;
   quotedText?: string;
+  quotedName?: string;
   onRetry: (item: ChatItem) => void;
   onLongPress: (item: ChatItem) => void;
   onLoadMedia: (item: ChatItem) => void;
@@ -387,10 +229,12 @@ const MessageRow = memo(
     older,
     newer,
     senderName,
+    showSenderName = true,
     senderAvatarUrl,
     progress,
     mediaUri,
     quotedText,
+    quotedName,
     onRetry,
     onLongPress,
     onLoadMedia,
@@ -427,7 +271,7 @@ const MessageRow = memo(
         : 'transparent'
       : isDark
       ? 'rgba(255, 255, 255, 0.12)'
-      : '#DCE3F0';
+      : 'transparent';
     const textColor = item.mine
       ? '#FFFFFF'
       : isDark
@@ -436,34 +280,46 @@ const MessageRow = memo(
 
     const showMeta = isLastInRun || item.status === 'failed';
 
+    // Only messages that just arrived or were just sent glide in; history stays still.
+    const fresh = useRef(Date.now() - new Date(item.createdAt).getTime() < 5000).current;
+    const enter = useRef(new Animated.Value(fresh ? 0 : 1)).current;
+    useEffect(() => {
+      if (!fresh) return;
+      Animated.timing(enter, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    }, [enter, fresh]);
+    const RowView: any = fresh ? Animated.View : View;
+
     return (
       <View>
         {showDate ? (
-          <View style={{ alignItems: 'center', paddingTop: 14, paddingBottom: 10 }}>
-            <View
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 28, paddingTop: 16, paddingBottom: 8 }}>
+            <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : '#D5DEEA' }} />
+            <Text
               style={{
-                paddingHorizontal: 12,
-                paddingVertical: 5,
-                borderRadius: 999,
-                backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#EAE6F2',
+                color: isDark ? 'rgba(255,255,255,0.5)' : '#64748B',
+                fontSize: 11,
+                fontWeight: '700',
+                letterSpacing: 1,
+                textTransform: 'uppercase',
               }}
             >
-              <Text
-                style={{
-                  color: isDark ? 'rgba(255,255,255,0.62)' : '#475569',
-                  fontSize: 12,
-                  fontWeight: '700',
-                  letterSpacing: 0.2,
-                }}
-              >
-                {dayLabel(item.createdAt)}
-              </Text>
-            </View>
+              {dayLabel(item.createdAt)}
+            </Text>
+            <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : '#D5DEEA' }} />
           </View>
         ) : null}
 
-        <View
+        <RowView
           style={{
+            ...(fresh
+              ? {
+                  opacity: enter,
+                  transform: [
+                    { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
+                    { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) },
+                  ],
+                }
+              : null),
             flexDirection: item.mine ? 'row-reverse' : 'row',
             alignItems: 'flex-start',
             paddingHorizontal: 14,
@@ -491,7 +347,7 @@ const MessageRow = memo(
               alignItems: item.mine ? 'flex-end' : 'flex-start',
             }}
           >
-            {senderName && !item.mine && isFirstInRun ? (
+            {showSenderName && senderName && !item.mine && isFirstInRun ? (
               <Text
                 style={{
                   color: isDark ? 'rgba(255,255,255,0.72)' : '#475569',
@@ -510,7 +366,7 @@ const MessageRow = memo(
               delayLongPress={420}
               activeOpacity={0.88}
               style={{
-                maxWidth: '84%',
+                maxWidth: '80%',
                 minWidth: item.deleted || item.unreadable ? 210 : undefined,
                 backgroundColor: bubbleBg,
                 borderRadius: 18,
@@ -522,6 +378,9 @@ const MessageRow = memo(
                 paddingVertical: 10,
                 borderWidth: bubbleBorder === 'transparent' ? 0 : 1,
                 borderColor: bubbleBorder,
+                ...(!item.mine && !isDark
+                  ? { shadowColor: '#031D44', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 1 }
+                  : null),
               }}
             >
               {item.deleted ? (
@@ -554,10 +413,32 @@ const MessageRow = memo(
                       style={{
                         borderLeftWidth: 3,
                         borderLeftColor: item.mine ? (isDark ? '#F9AB55' : 'rgba(255,255,255,0.8)') : c.accent,
-                        paddingLeft: 8,
-                        marginBottom: 6,
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        marginBottom: 8,
+                        backgroundColor: item.mine
+                          ? isDark
+                            ? 'rgba(0,0,0,0.22)'
+                            : 'rgba(255,255,255,0.14)'
+                          : isDark
+                          ? 'rgba(255,255,255,0.06)'
+                          : '#EEF3FA',
                       }}
                     >
+                      {quotedName ? (
+                        <Text
+                          style={{
+                            color: item.mine ? (isDark ? '#F9AB55' : '#FFFFFF') : isDark ? '#F9AB55' : '#084887',
+                            fontSize: 12.5,
+                            fontWeight: '800',
+                            marginBottom: 2,
+                          }}
+                          numberOfLines={1}
+                        >
+                          {quotedName}
+                        </Text>
+                      ) : null}
                       <Text
                         style={{
                           color: item.mine
@@ -648,11 +529,43 @@ const MessageRow = memo(
               </View>
             ) : null}
           </View>
-        </View>
+        </RowView>
       </View>
     );
   },
 );
+
+function OlderSpinner() {
+  const { colors: c } = useTheme();
+  return <ActivityIndicator color={c.accent} style={{ padding: 14 }} />;
+}
+
+/** Shown at the very start of a chat. */
+function ChatStartNote() {
+  const { isDark } = useTheme();
+  return (
+            <View testID="chat-e2e-note" style={{ alignItems: 'center', paddingHorizontal: 36, paddingTop: 10, paddingBottom: 6 }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: 14,
+                  paddingVertical: 9,
+                  borderRadius: 14,
+                  backgroundColor: isDark ? 'rgba(249,171,85,0.08)' : '#FFF7EC',
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(249,171,85,0.22)' : '#F8E2C4',
+                }}
+              >
+                <AppIcon name="Lock" size={13} color={isDark ? '#F9AB55' : '#B45309'} />
+                <Text style={{ flexShrink: 1, color: isDark ? 'rgba(255,255,255,0.7)' : '#7C5A2E', fontSize: 12.5, lineHeight: 17, textAlign: 'center' }}>
+                  Messages are end-to-end encrypted. Only people in this chat can read them.
+                </Text>
+              </View>
+            </View>
+  );
+}
 
 function MediaBubble({ item, progress, mediaUri, onLoad }: { item: ChatItem; progress?: number; mediaUri?: string; onLoad: () => void }) {
   const { colors: c } = useTheme();
@@ -693,10 +606,81 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
   const [confirmBox, setConfirmBox] = useState<{ title: string; message: string; label: string; run: () => void } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [menuView, setMenuView] = useState<'main' | 'mute'>('main');
+  const [typingUserIds, setTypingUserIds] = useState<string[]>([]);
+  const lastTypingSentRef = useRef<number>(0);
+  const amTypingRef = useRef<boolean>(false);
+
+  // Instant long-poll loop for zero-lag typing indicators (WhatsApp-style).
+  useEffect(() => {
+    if (typeof jest !== 'undefined') return;
+    let active = true;
+    let since: number | undefined;
+    let backoff = 1000;
+
+    const loop = async () => {
+      while (active) {
+        try {
+          const res = await chatApi.getTyping(conversationId, {
+            since,
+            waitMs: since === undefined ? 0 : 12_000,
+          });
+          if (!active) return;
+          since = res.version;
+          backoff = 1000;
+          setTypingUserIds((prev) => {
+            const next = res.typingUserIds ?? [];
+            if (prev.length === next.length && prev.every((id, i) => id === next[i])) {
+              return prev;
+            }
+            return next;
+          });
+        } catch {
+          if (!active) return;
+          await new Promise((r) => setTimeout(r, backoff));
+          backoff = Math.min(backoff * 2, 10_000);
+        }
+      }
+    };
+
+    void loop();
+    return () => {
+      active = false;
+      if (amTypingRef.current) {
+        amTypingRef.current = false;
+        void chatApi.sendTyping(conversationId, false).catch(() => {});
+      }
+    };
+  }, [conversationId]);
+
+  const stopTypingNow = useCallback(() => {
+    if (!amTypingRef.current || typeof jest !== 'undefined') return;
+    amTypingRef.current = false;
+    lastTypingSentRef.current = 0;
+    void chatApi.sendTyping(conversationId, false).catch(() => {});
+  }, [conversationId]);
+
+  const notifyTyping = useCallback(
+    (text: string) => {
+      if (readOnly || typeof jest !== 'undefined') return;
+      if (!text.trim()) {
+        stopTypingNow();
+        return;
+      }
+      const now = Date.now();
+      if (amTypingRef.current && now - lastTypingSentRef.current < 2500) return;
+      amTypingRef.current = true;
+      lastTypingSentRef.current = now;
+      void chatApi.sendTyping(conversationId, true).catch(() => {});
+    },
+    [conversationId, readOnly, stopTypingNow],
+  );
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>({ top: 72, right: 12 });
 
   useEffect(() => setReadOnly(Boolean(conversation?.isArchived)), [conversation?.isArchived]);
   const title = conversation?.title ?? 'Chat';
-  const subtitle = conversation?.kind === 'GROUP' ? (group?.memberCount ? `${group.memberCount} members` : 'Group chat') : (conversation?.subtitle ?? 'Direct chat');
+  const mutedUntil = conversation?.mutedUntil ? new Date(conversation.mutedUntil) : null;
+  const isMuted = Boolean(mutedUntil && mutedUntil.getTime() > Date.now());
+  const subtitle = conversation?.kind === 'GROUP' ? (group?.memberCount ? `${group.memberCount} members` : 'Group chat') : null;
   const getSenderMeta = useCallback(
     (item: ChatItem) => {
       if (conversation?.kind === 'GROUP') {
@@ -719,6 +703,7 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
     if (!engine || !text || readOnly) return;
     setComposer('');
     setReplyTo(null);
+    stopTypingNow();
     await engine.sendText(conversationId, text, replyTo?.id ?? null);
     const failed = engine.getMessages(conversationId).some((item) => item.mine && item.status === 'failed');
     if (failed && conversation?.isArchived) setReadOnly(true);
@@ -775,11 +760,13 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
         item={item}
         older={ordered[index + 1]}
         newer={ordered[index - 1]}
-        senderName={conversation?.kind === 'GROUP' ? senderMeta.name : undefined}
+        senderName={senderMeta.name}
+        showSenderName={conversation?.kind === 'GROUP'}
         senderAvatarUrl={senderMeta.avatarUrl}
         progress={mediaProgress[item.clientMessageId]}
         mediaUri={mediaUris[item.clientMessageId]}
         quotedText={item.replyToId ? (quoted?.payload?.t === 'text' ? quoted.payload.body : 'Original message') : undefined}
+        quotedName={item.replyToId && quoted ? (quoted.mine ? 'You' : getSenderMeta(quoted).name) : undefined}
         onRetry={(candidate) => void engine?.retry(candidate)}
         onLongPress={setMessageMenu}
         onLoadMedia={(candidate) => void downloadMedia(candidate)}
@@ -800,7 +787,14 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ChatBackdrop />
-      <ChatHeader title={title} subtitle={subtitle} onBack={onBack} onMenu={() => setMenuOpen(true)} />
+      <ChatHeader
+        title={title}
+        subtitle={subtitle}
+        avatarUrl={conversation?.avatarUrl ?? group?.imageUrl ?? null}
+        muted={isMuted}
+        onBack={onBack}
+        onMenu={(anchor) => { setMenuAnchor(anchor); setMenuOpen(true); }}
+      />
       <FlatList
         inverted
         data={ordered}
@@ -810,9 +804,28 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
         viewabilityConfig={{ itemVisiblePercentThreshold: 40 }}
         onEndReached={loadOlder}
         onEndReachedThreshold={0.2}
-        ListFooterComponent={loadingOlder ? <ActivityIndicator color={c.accent} style={{ padding: 14 }} /> : undefined}
+        ListFooterComponent={loadingOlder ? OlderSpinner : !hasOlder ? ChatStartNote : undefined}
         contentContainerStyle={{ paddingVertical: 14 }}
       />
+      {(() => {
+        const firstId = typingUserIds[0];
+        const member = firstId ? group?.members.find((m) => m.userId === firstId) : undefined;
+        const typingName =
+          conversation?.kind === 'GROUP'
+            ? member?.displayName ?? 'Someone'
+            : conversation?.title ?? 'Friend';
+        const typingAvatar =
+          conversation?.kind === 'GROUP'
+            ? member?.avatarUrl ?? null
+            : conversation?.avatarUrl ?? null;
+        return (
+          <TypingIndicator
+            visible={typingUserIds.length > 0}
+            name={typingName}
+            avatarUrl={typingAvatar}
+          />
+        );
+      })()}
       {replyTo ? (
         <View
           style={{
@@ -923,7 +936,11 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
             <TextInput
               testID="chat-composer"
               value={composer}
-              onChangeText={(value) => setComposer(value.slice(0, MAX_TEXT_LENGTH))}
+              onChangeText={(value) => {
+                const next = value.slice(0, MAX_TEXT_LENGTH);
+                setComposer(next);
+                notifyTyping(next);
+              }}
               placeholder="Message..."
               placeholderTextColor={isDark ? 'rgba(255,255,255,0.42)' : '#94A3B8'}
               multiline
@@ -987,7 +1004,18 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
         </View>
       )}
 
-      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => { setMenuOpen(false); setMenuView('main'); }}><Pressable onPress={() => { setMenuOpen(false); setMenuView('main'); }} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' }}><View style={{ position: 'absolute', top: 72, right: 14, width: 230, backgroundColor: c.surface, borderRadius: 16, paddingVertical: 6, elevation: 8 }}>{menuView === 'mute' ? <>{[{ label: 'Mute for 8 hours', until: () => new Date(Date.now() + 8 * 3600000) }, { label: 'Mute for 1 week', until: () => new Date(Date.now() + 7 * 86400000) }, { label: 'Mute always', until: () => new Date('2099-01-01') }, { label: 'Unmute', until: () => null }].map((opt) => <MenuRow key={opt.label} label={opt.label} icon="Bell" onPress={() => { setMenuOpen(false); setMenuView('main'); void engine?.mute(conversationId, opt.until()); }} />)}</> : <><MenuRow label="Mute" icon="Bell" onPress={() => setMenuView('mute')} /><MenuRow label="Clear chat" icon="Trash2" onPress={() => { setMenuOpen(false); setConfirmBox({ title: 'Clear chat?', message: 'This clears the chat for you only.', label: 'Clear', run: () => void engine?.clearChat(conversationId) }); }} /><MenuRow label="Verify security" icon="Shield" onPress={() => { setMenuOpen(false); void openSecurity(); }} /></>}</View></Pressable></Modal>
+      <ChatOptionsMenu
+        visible={menuOpen}
+        anchor={menuAnchor}
+        view={menuView}
+        isDirect={conversation?.kind === 'DIRECT'}
+        mutedUntil={isMuted ? mutedUntil : null}
+        onView={setMenuView}
+        onClose={() => { setMenuOpen(false); setMenuView('main'); }}
+        onMute={(until) => { setMenuOpen(false); setMenuView('main'); void engine?.mute(conversationId, until).catch(() => setNotice('Could not change notifications. Try again.')); }}
+        onVerify={() => { setMenuOpen(false); setMenuView('main'); void openSecurity(); }}
+        onClear={() => { setMenuOpen(false); setMenuView('main'); setConfirmBox({ title: 'Clear this chat?', message: 'Messages are removed from this device for you only. Others still see them.', label: 'Clear chat', run: () => void engine?.clearChat(conversationId) }); }}
+      />
       <Modal visible={Boolean(messageMenu)} transparent animationType="fade" onRequestClose={() => setMessageMenu(null)}><Pressable onPress={() => setMessageMenu(null)} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' }}><View style={{ backgroundColor: c.surface, padding: 14, borderTopLeftRadius: 22, borderTopRightRadius: 22, gap: 5 }}><MenuRow label="Reply" icon="ArrowRight" onPress={() => { if (messageMenu) setReplyTo(messageMenu); setMessageMenu(null); }} />{messageMenu?.payload?.t === 'text' ? <MenuRow label="Copy" icon="Copy" onPress={() => { copyText(messageMenu.payload?.t === 'text' ? messageMenu.payload.body : ''); setMessageMenu(null); }} /> : null}{messageMenu?.mine && !messageMenu.id.startsWith('local:') && !messageMenu.deleted ? <MenuRow label="Delete for everyone" icon="Trash2" onPress={() => { const item = messageMenu; setMessageMenu(null); setConfirmBox({ title: 'Delete this message?', message: 'Everyone in this chat will lose it.', label: 'Delete', run: () => void engine?.deleteForEveryone(item) }); }} /> : null}{messageMenu && !messageMenu.mine ? <MenuRow label="Report" icon="Flag" onPress={() => { setReportItem(messageMenu); setReportOpen(true); setMessageMenu(null); }} /> : null}{messageMenu?.status === 'failed' ? <MenuRow label="Delete" icon="Trash2" onPress={() => { if (messageMenu) engine?.discard(messageMenu); setMessageMenu(null); }} /> : null}</View></Pressable></Modal>
       <Modal visible={reportOpen} transparent animationType="slide" onRequestClose={() => setReportOpen(false)}><View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }}><View style={{ backgroundColor: c.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 12 }}><Text style={{ color: c.textPrimary, fontSize: 20, fontWeight: '800' }}>Report message</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{(['SPAM', 'ABUSE', 'FRAUD', 'OTHER'] as const).map((reason) => <TouchableOpacity key={reason} onPress={() => setReportReason(reason)} style={{ paddingHorizontal: 14, minHeight: 42, justifyContent: 'center', borderRadius: 20, backgroundColor: reportReason === reason ? c.accent : c.backgroundSecondary }}><Text style={{ color: reportReason === reason ? (isDark ? '#000' : '#FFF') : c.textPrimary, fontWeight: '800' }}>{reason}</Text></TouchableOpacity>)}</View><TouchableOpacity onPress={() => setIncludeText((value) => !value)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}><AppIcon name={includeText ? 'CheckCircle2' : 'CircleAlert'} size={20} color={includeText ? c.accent : c.textMuted} /><Text style={{ color: c.textSecondary, fontSize: 16, flex: 1 }}>Include this message so Artha can review it</Text></TouchableOpacity><TouchableOpacity onPress={() => { if (reportItem) void engine?.report(reportItem, reportReason, includeText); setReportOpen(false); setReportItem(null); }} style={{ minHeight: 48, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: isDark ? '#000' : '#FFF', fontSize: 16, fontWeight: '800' }}>Submit report</Text></TouchableOpacity></View></View></Modal>
       <Modal visible={securityOpen} transparent animationType="slide" onRequestClose={() => setSecurityOpen(false)}><View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }}><View style={{ maxHeight: '78%', backgroundColor: c.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18 }}><Text style={{ color: c.textPrimary, fontSize: 21, fontWeight: '800' }}>Verify security</Text><Text style={{ color: c.textSecondary, fontSize: 16, lineHeight: 23, marginTop: 10 }}>Compare these numbers with your friend in person. If they match, no one can read your messages.</Text>{conversation?.kind !== 'DIRECT' ? <Text style={{ color: c.textMuted, fontSize: 16, marginTop: 20 }}>Security numbers are available for direct chats.</Text> : devices.length ? devices.map((device, index) => <View key={device.deviceId} style={{ marginTop: 18, padding: 14, borderRadius: 14, backgroundColor: c.backgroundSecondary }}><Text style={{ color: c.textSecondary, fontSize: 14, fontWeight: '700' }}>Friend's device {index + 1}</Text><Text style={{ color: c.textPrimary, fontSize: 22, fontWeight: '800', letterSpacing: 1, marginTop: 8 }}>{securityNumbers[index]}</Text></View>) : <ActivityIndicator color={c.accent} style={{ marginTop: 24 }} />}<TouchableOpacity onPress={() => setSecurityOpen(false)} style={{ marginTop: 20, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.accent, fontSize: 16, fontWeight: '800' }}>Done</Text></TouchableOpacity></View></View></Modal>
@@ -997,6 +1025,132 @@ export const ChatThread: React.FC<{ conversationId: string; onBack: () => void }
     </KeyboardAvoidingView>
   );
 });
+
+function mutedLabel(until: Date): string {
+  if (until.getFullYear() >= 2090) return 'Muted';
+  const sameDay = until.toDateString() === new Date().toDateString();
+  return `Muted until ${sameDay ? until.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : until.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`;
+}
+
+function DropdownRow({
+  testID,
+  icon,
+  label,
+  detail,
+  onPress,
+  danger,
+  trailing,
+}: {
+  testID?: string;
+  icon?: any;
+  label: string;
+  detail?: string;
+  onPress: () => void;
+  danger?: boolean;
+  trailing?: 'chevron';
+}) {
+  const { colors: c, isDark } = useTheme();
+  const tint = danger ? c.negative : isDark ? '#FFFFFF' : '#031D44';
+  return (
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      accessibilityRole="menuitem"
+      accessibilityLabel={detail ? `${label}, ${detail}` : label}
+      style={({ pressed }) => ({
+        minHeight: 52,
+        paddingHorizontal: 18,
+        paddingVertical: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 16,
+        backgroundColor: pressed ? (isDark ? 'rgba(255,255,255,0.07)' : '#F1F5F9') : 'transparent',
+      })}
+    >
+      {icon ? <AppIcon name={icon} size={21} color={danger ? c.negative : isDark ? 'rgba(255,255,255,0.78)' : '#475569'} /> : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: tint, fontSize: 16, fontWeight: '500' }} numberOfLines={1}>{label}</Text>
+        {detail ? <Text style={{ color: c.textMuted, fontSize: 12.5, marginTop: 1 }} numberOfLines={1}>{detail}</Text> : null}
+      </View>
+      {trailing === 'chevron' ? <AppIcon name="ChevronRight" size={17} color={c.textMuted} /> : null}
+    </Pressable>
+  );
+}
+
+/** Three-dot menu: a card that drops from the button, like a phone's overflow menu. */
+function ChatOptionsMenu({
+  visible,
+  anchor,
+  view,
+  isDirect,
+  mutedUntil,
+  onView,
+  onClose,
+  onMute,
+  onVerify,
+  onClear,
+}: {
+  visible: boolean;
+  anchor: MenuAnchor;
+  view: 'main' | 'mute';
+  isDirect: boolean;
+  mutedUntil: Date | null;
+  onView: (view: 'main' | 'mute') => void;
+  onClose: () => void;
+  onMute: (until: Date | null) => void;
+  onVerify: () => void;
+  onClear: () => void;
+}) {
+  const { isDark } = useTheme();
+  const divider = <View style={{ height: StyleSheet.hairlineWidth, marginVertical: 4, backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : '#E2E8F0' }} />;
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable testID="chat-options-backdrop" onPress={onClose} style={{ flex: 1, backgroundColor: isDark ? 'rgba(0,0,0,0.25)' : 'rgba(15,23,42,0.08)' }}>
+        <Pressable
+          testID="chat-options-menu"
+          onPress={() => undefined}
+          style={{
+            position: 'absolute',
+            top: anchor.top,
+            right: anchor.right,
+            width: 264,
+            paddingVertical: 6,
+            borderRadius: 18,
+            backgroundColor: isDark ? '#1C1C21' : '#FFFFFF',
+            borderWidth: isDark ? 1 : 0,
+            borderColor: 'rgba(255,255,255,0.10)',
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 10 },
+            shadowOpacity: isDark ? 0.5 : 0.16,
+            shadowRadius: 24,
+            elevation: 12,
+          }}
+        >
+          {view === 'mute' ? (
+            <>
+              <DropdownRow testID="chat-mute-back" icon="ChevronLeft" label="Mute notifications" onPress={() => onView('main')} />
+              {divider}
+              <DropdownRow testID="chat-mute-8h" label="For 8 hours" onPress={() => onMute(new Date(Date.now() + 8 * 3600000))} />
+              <DropdownRow testID="chat-mute-1w" label="For 1 week" onPress={() => onMute(new Date(Date.now() + 7 * 86400000))} />
+              <DropdownRow testID="chat-mute-always" label="Always" onPress={() => onMute(new Date('2099-01-01'))} />
+            </>
+          ) : (
+            <>
+              {mutedUntil ? (
+                <DropdownRow testID="chat-unmute" icon="Bell" label="Unmute notifications" detail={mutedLabel(mutedUntil)} onPress={() => onMute(null)} />
+              ) : (
+                <DropdownRow testID="chat-option-mute" icon="BellOff" label="Mute notifications" trailing="chevron" onPress={() => onView('mute')} />
+              )}
+              {isDirect ? <DropdownRow testID="chat-option-verify" icon="Shield" label="Verify security" onPress={onVerify} /> : null}
+              {divider}
+              <DropdownRow testID="chat-option-clear" icon="Trash2" label="Clear chat" danger onPress={onClear} />
+            </>
+          )}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
 
 function MenuRow({ label, icon, onPress }: { label: string; icon: any; onPress: () => void }) {
   const { colors: c } = useTheme();
@@ -1039,19 +1193,18 @@ export const ChatModal: React.FC<{ visible: boolean; onClose: () => void; target
     openConversation();
   }, [visible, openConversation]);
 
-  if (!visible) return null;
+  // Chats open only from a group or a friend; there is no chat list.
+  if (!visible || !target) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, paddingTop: insets?.top ?? 0, backgroundColor: isDark ? '#0B0B0D' : '#F7F5FB' }}>
+    <BottomSheetModal visible={visible} onClose={onClose} height="88%" maxHeight="92%" flush>
+      <View style={{ flex: 1, overflow: 'hidden' }}>
         {conversationId ? (
-          // From the Chats list, closing a chat goes back to the list.
-          <ChatThread conversationId={conversationId} onBack={target ? onClose : () => setConversationId(null)} />
-        ) : !target ? (
-          <ChatInbox onClose={onClose} onOpenThread={setConversationId} />
+          <ChatThread conversationId={conversationId} onBack={onClose} />
         ) : openFailed ? (
-          <View style={{ flex: 1, backgroundColor: c.background }}>
-            <ChatHeader title="Chat" onBack={onClose} />
+          <View style={{ flex: 1 }}>
+            <ChatBackdrop />
+            <ChatHeader title="Chat" showAvatar={false} onBack={onClose} />
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
               <AppIcon name="CircleAlert" size={32} color={c.textMuted} />
               <Text style={{ color: c.textPrimary, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
@@ -1079,16 +1232,137 @@ export const ChatModal: React.FC<{ visible: boolean; onClose: () => void; target
             </View>
           </View>
         ) : (
-          <View style={{ flex: 1, backgroundColor: c.background }}>
-            <ChatHeader title="Chat" onBack={onClose} />
+          <View style={{ flex: 1 }}>
+            <ChatBackdrop />
+            <ChatHeader title="Chat" showAvatar={false} onBack={onClose} />
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <ActivityIndicator color={c.accent} />
             </View>
           </View>
         )}
       </View>
-    </Modal>
+    </BottomSheetModal>
   );
 };
+
+/** WhatsApp-smooth typing bubble driven by a single 60fps phase clock + spring mount. */
+export const TypingIndicator: React.FC<{
+  visible: boolean;
+  name?: string;
+  avatarUrl?: string | null;
+}> = memo(({ visible, name, avatarUrl }) => {
+  const { isDark } = useTheme();
+  const [mounted, setMounted] = useState(visible);
+  const enterAnim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const phase = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      Animated.spring(enterAnim, {
+        toValue: 1,
+        damping: 20,
+        stiffness: 260,
+        mass: 0.7,
+        useNativeDriver: true,
+      }).start();
+      const loop = Animated.loop(
+        Animated.timing(phase, {
+          toValue: 1,
+          duration: 1100,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      );
+      loop.start();
+      return () => {
+        loop.stop();
+        phase.setValue(0);
+      };
+    } else {
+      Animated.timing(enterAnim, {
+        toValue: 0,
+        duration: 150,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setMounted(false);
+      });
+    }
+  }, [visible, enterAnim, phase]);
+
+  if (!mounted) return null;
+
+  const dotColor = isDark ? '#F9AB55' : '#084887';
+  const dotWave = (center: number) => ({
+    opacity: phase.interpolate({
+      inputRange: [0, Math.max(0, center - 0.22), center, Math.min(1, center + 0.22), 1],
+      outputRange: [0.32, 0.32, 1, 0.32, 0.32],
+    }),
+    transform: [
+      {
+        translateY: phase.interpolate({
+          inputRange: [0, Math.max(0, center - 0.22), center, Math.min(1, center + 0.22), 1],
+          outputRange: [0, 0, -4, 0, 0],
+        }),
+      },
+      {
+        scale: phase.interpolate({
+          inputRange: [0, Math.max(0, center - 0.22), center, Math.min(1, center + 0.22), 1],
+          outputRange: [0.86, 0.86, 1.18, 0.86, 0.86],
+        }),
+      },
+    ],
+  });
+
+  return (
+    <Animated.View
+      accessibilityLabel={name ? `${name} is typing` : 'Typing'}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 5,
+        gap: 8,
+        opacity: enterAnim,
+        transform: [
+          { translateY: enterAnim.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
+          { scale: enterAnim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
+        ],
+      }}
+    >
+      {name ? <Avatar name={name} avatarUrl={avatarUrl ?? null} size={28} /> : null}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 5,
+          paddingHorizontal: 14,
+          paddingVertical: 11,
+          borderRadius: 18,
+          borderBottomLeftRadius: 6,
+          backgroundColor: isDark ? '#1B1B20' : '#FFFFFF',
+          borderWidth: 1,
+          borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#DCE3F0',
+        }}
+      >
+        {[0.24, 0.44, 0.64].map((center, i) => (
+          <Animated.View
+            key={i}
+            style={[
+              {
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: dotColor,
+              },
+              dotWave(center),
+            ]}
+          />
+        ))}
+      </View>
+    </Animated.View>
+  );
+});
 
 export type { ChatTarget };

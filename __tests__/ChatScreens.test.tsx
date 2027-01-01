@@ -1,10 +1,9 @@
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Text } from 'react-native';
-import { ChatInbox, ChatInboxButton, ChatModal, ChatThread } from '../src/components/chat/ChatScreens';
+import { ChatModal, ChatThread } from '../src/components/chat/ChatScreens';
 
 jest.mock('../src/hooks/useChat', () => ({
-  useChatInbox: jest.fn(),
   useChatThread: jest.fn(),
   useChatEngine: jest.fn(),
 }));
@@ -35,7 +34,6 @@ jest.mock('../src/context/ThemeContext', () => ({
 
 jest.mock('@react-native-clipboard/clipboard', () => ({ setString: jest.fn() }));
 
-const mockUseChatInbox = jest.requireMock('../src/hooks/useChat').useChatInbox as jest.Mock;
 const mockUseChatThread = jest.requireMock('../src/hooks/useChat').useChatThread as jest.Mock;
 const mockUseChatEngine = jest.requireMock('../src/hooks/useChat').useChatEngine as jest.Mock;
 
@@ -45,6 +43,7 @@ const engine = {
   getMessages: jest.fn(() => []),
   loadOlder: jest.fn(async () => undefined),
   setActiveConversation: jest.fn(async () => undefined),
+  mute: jest.fn(async () => undefined),
 };
 
 const conversation = (overrides: Record<string, unknown> = {}) => ({
@@ -95,27 +94,6 @@ describe('chat screens', () => {
     }
   });
 
-  it('renders the unread badge and orders the inbox by latest activity', async () => {
-    mockUseChatInbox.mockReturnValue({
-      engine,
-      unread: 120,
-      refresh: jest.fn(async () => undefined),
-      conversations: [
-        conversation({ id: 'older', title: 'Older chat', lastMessageAt: '2026-12-30T10:00:00.000Z', unreadCount: 1 }),
-        conversation({ id: 'newer', title: 'Newer chat', lastMessageAt: '2027-01-01T12:00:00.000Z', unreadCount: 101 }),
-      ],
-    });
-
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => { renderer = ReactTestRenderer.create(<ChatInbox onClose={jest.fn()} onOpenThread={jest.fn()} />); });
-    renderers.push(renderer);
-
-    expect(renderer.root.findByProps({ testID: 'chat-unread-badge-newer' })).toBeDefined();
-    const visibleText = renderer.root.findAllByType(Text).map((node) => String(node.props.children ?? '')).join(' ');
-    expect(visibleText.indexOf('Newer chat')).toBeLessThan(visibleText.indexOf('Older chat'));
-    expect(visibleText).toContain('99+');
-  });
-
   it('renders mine, theirs, deleted and failed messages, and retries failed messages', async () => {
     const failed = item({ clientMessageId: 'failed-1', mine: true, senderId: 'me', status: 'failed', payload: { v: 1 as const, t: 'text' as const, body: 'Please retry' } });
     mockUseChatThread.mockReturnValue({
@@ -154,6 +132,26 @@ describe('chat screens', () => {
     expect(engine.sendText).toHaveBeenCalledWith('chat-1', 'hello Artha', null);
   });
 
+  it('header shows a back arrow and name only, and the three-dot menu mutes', async () => {
+    mockUseChatThread.mockReturnValue({ engine, conversation: conversation({ subtitle: '@vimal_mehta' }), hasOlder: false, messages: [] });
+    const onBack = jest.fn();
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = ReactTestRenderer.create(<ChatThread conversationId="chat-1" onBack={onBack} />); });
+    renderers.push(renderer);
+    const json = () => JSON.stringify(renderer.toJSON());
+    expect(json()).not.toContain('@vimal_mehta');
+    expect(json()).toContain('end-to-end encrypted');
+    await act(async () => { renderer.root.findAll((n) => n.props.testID === 'chat-back' && typeof n.props.onPress === 'function')[0].props.onPress(); });
+    expect(onBack).toHaveBeenCalled();
+
+    await act(async () => { renderer.root.findAll((n) => n.props.testID === 'chat-menu-button' && typeof n.props.onPress === 'function')[0].props.onPress(); await new Promise((r) => setTimeout(r, 200)); });
+    const tap = async (id: string) => act(async () => { renderer.root.findAll((n) => n.props.testID === id && typeof n.props.onPress === 'function')[0].props.onPress(); });
+    expect(renderer.root.findAll((n) => n.props.testID === 'chat-option-clear').length).toBeGreaterThan(0);
+    await tap('chat-option-mute');
+    await tap('chat-mute-8h');
+    expect(engine.mute).toHaveBeenCalledWith('chat-1', expect.any(Date));
+  });
+
   it('shows the read-only bar for archived chats', async () => {
     mockUseChatThread.mockReturnValue({ engine, conversation: conversation({ isArchived: true }), hasOlder: false, messages: [] });
     let renderer!: ReactTestRenderer.ReactTestRenderer;
@@ -163,36 +161,27 @@ describe('chat screens', () => {
     expect(JSON.stringify(renderer.toJSON())).toContain("You can read this chat but can't send messages.");
   });
 
-  it('shows the unread count on the Chats button', async () => {
-    mockUseChatInbox.mockReturnValue({ engine, unread: 3, refresh: jest.fn(async () => undefined), conversations: [] });
+  it('shows nothing without a group or friend: there is no chat list', async () => {
+    mockUseChatEngine.mockReturnValue(engine);
     let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => { renderer = ReactTestRenderer.create(<ChatInboxButton onPress={jest.fn()} />); });
+    await act(async () => { renderer = ReactTestRenderer.create(<ChatModal visible onClose={jest.fn()} target={null} />); });
     renderers.push(renderer);
-    expect(renderer.root.findByProps({ testID: 'chat-inbox-badge' })).toBeDefined();
-    expect(renderer.root.findByProps({ testID: 'chat-inbox-button' }).props.accessibilityLabel).toBe('Chats, 3 unread');
+    expect(renderer.toJSON()).toBeNull();
   });
 
-  it('opens the Chats list when there is no target, and closing a chat returns to it', async () => {
-    mockUseChatEngine.mockReturnValue(engine);
-    mockUseChatInbox.mockReturnValue({
-      engine,
-      unread: 0,
-      refresh: jest.fn(async () => undefined),
-      conversations: [conversation({ id: 'chat-1', title: 'Goa Trip' })],
-    });
+  it('opens a group chat straight into the conversation, and back closes it', async () => {
+    const openGroup = jest.fn(async () => 'chat-1');
+    mockUseChatEngine.mockReturnValue({ ...engine, openGroup });
     mockUseChatThread.mockReturnValue({ engine, conversation: conversation(), hasOlder: false, messages: [] });
     const onClose = jest.fn();
     let renderer!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => { renderer = ReactTestRenderer.create(<ChatModal visible onClose={onClose} target={null} />); });
+    await act(async () => { renderer = ReactTestRenderer.create(<ChatModal visible onClose={onClose} target={{ type: 'group', id: 'g1' }} />); });
     renderers.push(renderer);
-    expect(renderer.root.findAllByProps({ testID: 'chat-new-button' }).length).toBeGreaterThan(0);
-
-    await act(async () => { renderer.root.findByProps({ testID: 'chat-conversation-chat-1' }).props.onPress(); });
+    expect(openGroup).toHaveBeenCalledWith('g1');
     expect(renderer.root.findAllByProps({ testID: 'chat-composer' }).length).toBeGreaterThan(0);
 
-    const close = renderer.root.findAll((n) => n.props.accessibilityLabel === 'Close chat' && typeof n.props.onPress === 'function')[0];
-    await act(async () => { close.props.onPress(); });
-    expect(onClose).not.toHaveBeenCalled();
-    expect(renderer.root.findAllByProps({ testID: 'chat-new-button' }).length).toBeGreaterThan(0);
+    const back = renderer.root.findAll((n) => n.props.accessibilityLabel === 'Back' && typeof n.props.onPress === 'function')[0];
+    await act(async () => { back.props.onPress(); });
+    expect(onClose).toHaveBeenCalled();
   });
 });

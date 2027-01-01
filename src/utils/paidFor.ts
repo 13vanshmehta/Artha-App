@@ -1,35 +1,10 @@
 import { SharedExpenseKind, SharedExpenseView } from '../api/groupsTypes';
 
 /**
- * Plain-language labels for shared entries that are not splits:
- * "paid for someone" (PAID_FOR) and "gave money" (MONEY_GIVEN).
- * In both, one person paid and the others owe the whole amount back.
+ * Plain-language labels for older shared entries that are not splits:
+ * "paid for someone" (PAID_FOR) and "gave money" (MONEY_GIVEN). The app no
+ * longer creates these, but entries saved before still read sensibly.
  */
-
-export type PaidForMode = 'I_PAID_FOR' | 'THEY_PAID_FOR' | 'I_GAVE' | 'THEY_GAVE';
-
-export const PAID_FOR_MODES: { mode: PaidForMode; label: string; hint: string }[] = [
-  { mode: 'I_PAID_FOR', label: 'I paid for them', hint: 'You paid for something that was theirs.' },
-  { mode: 'THEY_PAID_FOR', label: 'They paid for me', hint: 'They paid for something that was yours.' },
-  { mode: 'I_GAVE', label: 'I gave money', hint: 'You lent or handed them cash.' },
-  { mode: 'THEY_GAVE', label: 'They gave me money', hint: 'They lent or handed you cash.' },
-];
-
-export function kindForMode(mode: PaidForMode): SharedExpenseKind {
-  return mode === 'I_GAVE' || mode === 'THEY_GAVE' ? 'MONEY_GIVEN' : 'PAID_FOR';
-}
-
-/** True when the current user is the one who paid or gave. */
-export function iAmPayer(mode: PaidForMode): boolean {
-  return mode === 'I_PAID_FOR' || mode === 'I_GAVE';
-}
-
-/** Whether to show the "which account" picker, and what to call it. */
-export function accountLabelForMode(mode: PaidForMode): string | null {
-  if (iAmPayer(mode)) return 'Paid from';
-  if (mode === 'THEY_GAVE') return 'Received into';
-  return null; // They paid for me: no money moved in my accounts yet.
-}
 
 export function isPaidForKind(kind: SharedExpenseKind | undefined | null): boolean {
   return kind === 'PAID_FOR' || kind === 'MONEY_GIVEN';

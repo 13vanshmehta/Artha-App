@@ -38,6 +38,26 @@ function serviceWorkerPlugin(apiBaseUrl: string): Plugin {
   };
 }
 
+/**
+ * index.html adds assets/app.js itself (after the phone check), so Vite never
+ * links the CSS that app.js imports. Link it here, or the app has no styles.
+ */
+function linkAppCssPlugin(): Plugin {
+  return {
+    name: 'artha-link-app-css',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const html = bundle['index.html'];
+      if (!html || html.type !== 'asset') return;
+      const css = Object.keys(bundle).filter((file) => file.endsWith('.css'));
+      if (!css.length) return;
+      const links = css.map((file) => `<link rel="stylesheet" href="/${file}" />`).join('\n    ');
+      const source = typeof html.source === 'string' ? html.source : Buffer.from(html.source).toString('utf8');
+      html.source = source.replace('</head>', `    ${links}\n  </head>`);
+    },
+  };
+}
+
 function sourceShimPlugin(): Plugin {
   return {
     name: 'artha-source-web-shims',
@@ -67,7 +87,7 @@ export default defineConfig(({ mode }) => {
     root,
     publicDir: path.resolve(root, 'public'),
     base: '/',
-    plugins: [sourceShimPlugin(), react(), serviceWorkerPlugin(env.ARTHA_API_BASE_URL ?? '')],
+    plugins: [sourceShimPlugin(), react(), serviceWorkerPlugin(env.ARTHA_API_BASE_URL ?? ''), linkAppCssPlugin()],
     resolve: {
       extensions: ['.web.tsx', '.web.ts', '.web.js', '.tsx', '.ts', '.jsx', '.js'],
       alias: [

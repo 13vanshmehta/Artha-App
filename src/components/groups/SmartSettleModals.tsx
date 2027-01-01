@@ -47,7 +47,7 @@ export const SmartSettlePaymentModal: React.FC<{
   const [accountId, setAccountId] = useState('');
   const [instrumentId, setInstrumentId] = useState<string | undefined>();
   const [method, setMethod] = useState('');
-  const [record, setRecord] = useState(true);
+  const record = true; // always copied into your tracker
   const [saving, setSaving] = useState(false);
   const isPaying = Boolean(currentUserId && edge?.fromUserId === currentUserId);
   const isReceiving = Boolean(currentUserId && edge?.toUserId === currentUserId);
@@ -66,7 +66,6 @@ export const SmartSettlePaymentModal: React.FC<{
         setMethod(defaultMethod(preferred));
       }
     }).catch(() => {});
-    setRecord(true);
     setSaving(false);
   }, [visible]);
 
@@ -107,8 +106,6 @@ export const SmartSettlePaymentModal: React.FC<{
             onPaymentMethodChange={setMethod}
             paymentInstrumentId={instrumentId}
             onPaymentInstrumentChange={setInstrumentId}
-            record={record}
-            onRecordChange={setRecord}
             directionLabel={directionLabel}
           />
         </View>

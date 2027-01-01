@@ -86,7 +86,7 @@ export const PayPersonSheet: React.FC<{
   const [myPaymentAccountId, setMyPaymentAccountId] = useState('');
   const [myPaymentInstrumentId, setMyPaymentInstrumentId] = useState<string | undefined>();
   const [myPaymentMethod, setMyPaymentMethod] = useState('');
-  const [recordMyPayment, setRecordMyPayment] = useState(true);
+  const recordMyPayment = true; // always copied into your tracker
   const scrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   useKeepFocusedInputVisible(scrollRef);
 
@@ -320,8 +320,6 @@ export const PayPersonSheet: React.FC<{
               onPaymentMethodChange={setMyPaymentMethod}
               paymentInstrumentId={myPaymentInstrumentId}
               onPaymentInstrumentChange={setMyPaymentInstrumentId}
-              record={recordMyPayment}
-              onRecordChange={setRecordMyPayment}
               directionLabel={youPay ? 'Paid from' : 'Received into'}
             />
 

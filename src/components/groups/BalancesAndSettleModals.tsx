@@ -401,7 +401,7 @@ export const SettleUpModal: React.FC<{
   const [myPaymentAccountId, setMyPaymentAccountId] = useState('');
   const [myPaymentInstrumentId, setMyPaymentInstrumentId] = useState<string | undefined>();
   const [myPaymentMethod, setMyPaymentMethod] = useState('');
-  const [recordMyPayment, setRecordMyPayment] = useState(true);
+  const recordMyPayment = true; // always copied into your tracker
   const [submitting, setSubmitting] = useState(false);
 
   const defaultLedgerMethod = (account: Account) =>
@@ -445,7 +445,6 @@ export const SettleUpModal: React.FC<{
     setSettledAt(new Date());
     setNotes('');
     setProofUrl('');
-    setRecordMyPayment(true);
   }, [visible, prefill, user?.id]);
 
   const connections = connectionsData?.items ?? [];
@@ -757,8 +756,6 @@ export const SettleUpModal: React.FC<{
               onPaymentMethodChange={setMyPaymentMethod}
               paymentInstrumentId={myPaymentInstrumentId}
               onPaymentInstrumentChange={setMyPaymentInstrumentId}
-              record={recordMyPayment}
-              onRecordChange={setRecordMyPayment}
               directionLabel={direction === 'YOU_PAY' ? 'Paid from' : 'Received into'}
             />
 

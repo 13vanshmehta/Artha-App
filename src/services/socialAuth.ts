@@ -210,6 +210,17 @@ async function executeGoogleSignIn(): Promise<SocialTokenResult> {
   }
 }
 
+/**
+ * PWA only: Google sign-in on the web leaves the page and comes back with the
+ * ID token. True on that return visit, so the auth screen can finish signing in.
+ * Always false in the native app.
+ */
+export function hasPendingGoogleRedirect(): boolean {
+  if (Platform.OS !== 'web') return false;
+  const webGoogle = GoogleSignin as unknown as { hasPendingRedirect?: () => boolean };
+  return typeof webGoogle.hasPendingRedirect === 'function' && webGoogle.hasPendingRedirect();
+}
+
 export async function signOutGoogleSilently(): Promise<void> {
   try {
     await GoogleSignin.signOut();

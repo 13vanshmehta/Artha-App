@@ -118,7 +118,7 @@ import { groupsApi } from '../api/groups';
 import { toast } from '../context/ToastContext';
 import { alert } from '../context/AlertContext';
 import { describeApiError } from '../utils/apiErrors';
-import { ChatInboxButton, ChatModal, ChatTarget } from '../components/chat/ChatScreens';
+import { ChatModal, ChatTarget } from '../components/chat/ChatScreens';
 
 export interface GroupsDeepLinkRequest {
   key: number;
@@ -276,7 +276,43 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   // Navigation / Modal stack state
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [chatVisible, setChatVisible] = useState(false);
+  const [chatPending, setChatPending] = useState(false);
   const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
+  const chatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (chatTimerRef.current) clearTimeout(chatTimerRef.current);
+    };
+  }, []);
+
+  const openChatForTarget = useCallback((target: ChatTarget) => {
+    if (chatTimerRef.current) clearTimeout(chatTimerRef.current);
+    setChatPending(true);
+    setChatTarget(target);
+    const delay = Platform.OS === 'ios' ? 300 : 0;
+    if (delay === 0) {
+      setChatVisible(true);
+      return;
+    }
+    chatTimerRef.current = setTimeout(() => {
+      setChatVisible(true);
+    }, delay);
+  }, []);
+
+  const closeChat = useCallback(() => {
+    if (chatTimerRef.current) clearTimeout(chatTimerRef.current);
+    setChatVisible(false);
+    setChatTarget(null);
+    const delay = Platform.OS === 'ios' ? 300 : 0;
+    if (delay === 0) {
+      setChatPending(false);
+      return;
+    }
+    chatTimerRef.current = setTimeout(() => {
+      setChatPending(false);
+    }, delay);
+  }, []);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [groupMenuMounted, setGroupMenuMounted] = useState(false);
@@ -742,7 +778,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             <Text style={styles.headerTitle}>Groups</Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <ChatInboxButton onPress={() => { setChatTarget(null); setChatVisible(true); }} />
           <TouchableOpacity
             ref={newGroupBtnRef}
             style={[
@@ -1060,7 +1095,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             },
             {
               key: 'split',
-              label: 'Split',
+              label: '+ Split',
               icon: 'Plus' as const,
               iconBg: isDark ? 'rgba(255,157,67,0.16)' : 'rgba(8,72,135,0.10)',
               iconColor: isDark ? '#FF9D43' : '#084887',
@@ -1217,7 +1252,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           !addMembersGroupId &&
           !balancesGroup &&
           !insightsGroup &&
-          !settleModalOpen
+          !settleModalOpen &&
+          !chatPending &&
+          !chatVisible
         }
         groupId={selectedGroupId}
         onClose={handleCloseGroupDetail}
@@ -1228,7 +1265,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
         onOpenMembers={(grp) => setMembersGroup(grp)}
         onOpenSettings={(grp) => setSettingsGroup(grp)}
         onOpenInsights={(grp) => setInsightsGroup(grp)}
-        onOpenChat={(gid) => { setChatTarget({ type: 'group', id: gid }); setChatVisible(true); }}
+        onOpenChat={(gid) => openChatForTarget({ type: 'group', id: gid })}
       />
 
       <Modal
@@ -1638,7 +1675,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             !settleModalOpen &&
             !detailExpenseId &&
             !detailSettlement &&
-            !selectedGroupId
+            !selectedGroupId &&
+            !chatPending &&
+            !chatVisible
           }
           userId={friendDetailUserId}
           onClose={() => setFriendDetailUserId(null)}
@@ -1648,11 +1687,11 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onOpenGroup={(gid) => setSelectedGroupId(gid)}
           onOpenSettlement={(st) => setDetailSettlement(st)}
           onOpenProfile={() => {}}
-          onOpenChat={(uid) => { setChatTarget({ type: 'direct', id: uid }); setChatVisible(true); }}
+          onOpenChat={(uid) => openChatForTarget({ type: 'direct', id: uid })}
         />
       ) : null}
 
-      <ChatModal visible={chatVisible} onClose={() => { setChatVisible(false); setChatTarget(null); }} target={chatTarget} />
+      <ChatModal visible={chatVisible} onClose={closeChat} target={chatTarget} />
 
       {expenseModalOpen ? (
         <SharedExpenseModal

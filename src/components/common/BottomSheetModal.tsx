@@ -29,6 +29,12 @@ interface BottomSheetModalProps {
   backdropMaxOpacity?: number;
   /** Allow backdrop tap, swipe-down, and back button to dismiss (default true). */
   dismissible?: boolean;
+  /**
+   * Content fills the sheet edge to edge: the grab handle floats over it and
+   * there is no bottom padding, so a full-bleed background (like chat) shows
+   * no strip at the top or bottom.
+   */
+  flush?: boolean;
 }
 
 const DISMISS_DRAG_THRESHOLD = 95;
@@ -58,6 +64,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   backdropColor = '#000000',
   backdropMaxOpacity = 0.55,
   dismissible = true,
+  flush = false,
 }) => {
   const { colors: c, isDark } = useTheme();
   const { height: screenHeight } = useWindowDimensions();
@@ -249,11 +256,12 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
             borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : c.border,
             maxHeight,
             ...(height !== undefined ? { height } : null),
+            ...(flush ? { paddingBottom: 0 } : null),
             transform: [{ translateY: sheetTranslateY }],
           },
         ]}
       >
-        {dismissible ? (
+        {flush ? null : dismissible ? (
           <View {...grabberPanResponder.panHandlers} style={styles.grabberHitArea}>
             <View
               style={[
@@ -266,6 +274,16 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           <View style={{ height: 14 }} />
         )}
         {children}
+        {flush && dismissible ? (
+          <View {...grabberPanResponder.panHandlers} style={[styles.grabberHitArea, styles.grabberFloating]}>
+            <View
+              style={[
+                styles.handleBar,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(3,29,68,0.18)' },
+              ]}
+            />
+          </View>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -321,6 +339,13 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  grabberFloating: {
+    position: 'absolute',
+    top: 0,
+    left: 96,
+    right: 96,
+    zIndex: 10,
   },
   handleBar: {
     width: 36,

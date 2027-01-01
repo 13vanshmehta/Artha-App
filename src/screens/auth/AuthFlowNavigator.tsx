@@ -24,6 +24,7 @@ import { useThemedStyles } from '../../theme/useThemedStyles';
 import { Palette } from '../../theme/colors';
 import { toast } from '../../context/ToastContext';
 import { ApiError } from '../../services/apiClient';
+import { hasPendingGoogleRedirect } from '../../services/socialAuth';
 import { borderRadius, spacing } from '../../theme/spacing';
 import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
 import type { ScrollViewInstance } from 'react-native';
@@ -583,6 +584,14 @@ export const AuthFlowNavigator: React.FC<AuthFlowNavigatorProps> = ({
       setIsGoogleSubmitting(false);
     }
   };
+
+  // PWA: Google sign-in leaves the page and returns with the token; finish it.
+  useEffect(() => {
+    if (hasPendingGoogleRedirect()) {
+      void handleGoogleAuth();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleAppleSignInComingSoon = () => {
     toast.warning(

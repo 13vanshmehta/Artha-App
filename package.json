@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
@@ -10,6 +10,7 @@
     "web:dev": "vite --config web/vite.config.ts",
     "web:build": "vite build --config web/vite.config.ts",
     "web:preview": "vite preview --config web/vite.config.ts",
+    "web:local": "node web/scripts/local-preview.mjs",
     "test": "jest --runInBand --forceExit",
     "postinstall": "node -e \"try { const p = require('./node_modules/react-native/package.json'); if (!p.exports['./src/private/featureflags/*']) { p.exports['./src/private/featureflags/*'] = './src/private/featureflags/*.js'; require('fs').writeFileSync('./node_modules/react-native/package.json', JSON.stringify(p, null, 2)); } } catch (e) {}\""
   },

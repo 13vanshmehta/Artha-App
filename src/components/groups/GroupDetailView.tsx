@@ -16,7 +16,6 @@ import { LoadMoreSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
 import { getCategoryIconConfig } from '../icons/categoryIcons';
 import {useRequests} from './RequestSheet';
-import { PaidForContext, PaidForSheet } from './PaidForSheet';
 import { paidForLabel } from '../../utils/paidFor';
 import { useTheme } from '../../context/ThemeContext';
 import { formatPaise, toPaiseBigInt } from '../../utils/money';
@@ -89,7 +88,6 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
   onOpenChat,
 }) => {
   const requests=useRequests();
-  const [paidForCtx, setPaidForCtx] = useState<PaidForContext | null>(null);
   const { colors: c, isDark } = useTheme();
   const { user } = useAuth();
   const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
@@ -2233,53 +2231,11 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
               )}
             </ScrollView>
 
-            {/* Bottom-right floating pills: Paid for / Lent, and Add expense */}
+            {/* Bottom-right floating pill: Add expense */}
             <View
               pointerEvents="box-none"
               style={{ position: 'absolute', right: 18, bottom: 22, flexDirection: 'row', alignItems: 'center', gap: 10 }}
             >
-            <TouchableOpacity
-              testID="group-paid-for"
-              onPress={() =>
-                setPaidForCtx({
-                  groupId: group.id,
-                  label: group.name,
-                  currency: group.currency,
-                  people: group.members
-                    .filter((m) => m.userId !== user?.id)
-                    .map((m) => ({
-                      memberId: m.userId ?? m.id,
-                      userId: m.userId,
-                      displayName: m.displayName,
-                      avatarUrl: m.avatarUrl,
-                      isGuest: m.isGuest,
-                    })),
-                })
-              }
-              activeOpacity={0.9}
-              accessibilityRole="button"
-              accessibilityLabel="Paid for someone or lent money"
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-                paddingHorizontal: 14,
-                paddingVertical: 13,
-                borderRadius: 999,
-                backgroundColor: isDark ? '#000000' : c.surface,
-                borderWidth: 1,
-                borderColor: c.border,
-                shadowColor: '#000000',
-                shadowOffset: { width: 0, height: 6 },
-                shadowOpacity: isDark ? 0 : 0.08,
-                shadowRadius: 12,
-                elevation: isDark ? 0 : 3,
-              }}
-              delayPressIn={0}
-            >
-              <AppIcon name="ArrowUpRight" size={16} color={c.textPrimary} />
-              <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>Paid for / Lent</Text>
-            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => onAddExpense(group)}
               activeOpacity={0.9}
@@ -2324,16 +2280,6 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
             throw new Error(message);
           }
         }}
-      />
-      <PaidForSheet
-        visible={Boolean(paidForCtx)}
-        context={paidForCtx}
-        onClose={() => setPaidForCtx(null)}
-        onAskToPay={(person) =>
-          person.userId && group
-            ? requests.open({ debtorId: person.userId, groupId: group.id, currency: paidForCtx?.currency ?? group.currency })
-            : undefined
-        }
       />
       {requests.sheet}
     </BottomSheetModal>
