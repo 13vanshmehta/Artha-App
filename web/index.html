@@ -16,14 +16,22 @@
       html { background: #f7f5fb; }
       body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
       #root { min-height: 100dvh; }
-      .preboot-block { min-height: 100dvh; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 28px; background: radial-gradient(circle at 20% 0%, #fff3e5, #f7f5fb 52%); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #031d44; }
-      .preboot-card { width: min(100%, 420px); box-sizing: border-box; border: 1px solid rgba(8,72,135,.14); border-radius: 28px; padding: 30px 24px; background: rgba(255,255,255,.92); box-shadow: 0 24px 70px rgba(3,29,68,.16); text-align: center; }
-      .preboot-mark { width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 17px; background: #031d44 url('/icons/icon-192.png') center / 48px no-repeat; }
-      .preboot-card h1 { margin: 0 0 8px; font-size: 25px; letter-spacing: -.03em; }
-      .preboot-card p { margin: 0 auto 18px; max-width: 320px; line-height: 1.5; color: #687387; }
-      .preboot-qr { width: 156px; height: 156px; margin: 0 auto 18px; border-radius: 14px; background: #fff; object-fit: contain; }
-      .preboot-url { font-weight: 600; color: #031d44 !important; word-break: break-all; }
-      .preboot-card small { color: #8e94a5; line-height: 1.45; }
+      .preboot-block { position: fixed; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; padding: 28px 36px; overflow: auto; background: #0A0A0E; color: #FFFFFF; font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif; }
+      .preboot-top, .preboot-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+      .preboot-brand { display: flex; align-items: center; gap: 18px; }
+      .preboot-status { color: rgba(255,255,255,0.55); display: inline-flex; align-items: center; gap: 6px; }
+      .preboot-dot { width: 6px; height: 6px; border-radius: 999px; background: #F58A07; display: inline-block; }
+      .preboot-btn { background: #F58A07; color: #0A0A0E; border: none; border-radius: 4px; padding: 10px 18px; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+      .preboot-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 0; gap: 20px; }
+      .preboot-digits { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: clamp(96px, 16vw, 188px); font-weight: 800; line-height: 0.9; letter-spacing: -0.04em; user-select: none; }
+      .preboot-eye { width: 0.72em; height: 0.94em; display: block; }
+      .preboot-center h1 { margin: 0; font-size: clamp(28px, 4vw, 48px); font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; text-transform: uppercase; }
+      .preboot-center h1 span { display: block; color: #F58A07; }
+      .preboot-center p { margin: 0; max-width: 440px; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,0.58); }
+      .preboot-foot { font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.42); }
+      .preboot-foot strong { color: rgba(255,255,255,0.72); }
+      .preboot-foot em { font-style: normal; color: #F58A07; }
+      @media (max-width: 600px) { .preboot-block { padding: 20px; } .preboot-status { display: none; } .preboot-foot { flex-direction: column; gap: 6px; } }
     </style>
     <script>
       (function () {
@@ -37,7 +45,33 @@
         var isTouchPhoneOrTablet = isIPad || isAndroid || /iPhone|iPod|Mobile/i.test(ua) || (!desktopOs && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) <= 1366);
         if (!forced && !isTouchPhoneOrTablet) {
           document.documentElement.dataset.arthaDesktop = 'true';
-          document.write('<div class="preboot-block" role="alert"><div class="preboot-card"><div class="preboot-mark"></div><h1>Artha is made for your phone</h1><p>Open this link on an iPhone, iPad, or Android phone to use the Artha app.</p><p class="preboot-url">' + window.location.host + '</p><small>Open this address in Safari on your iPhone or iPad, then tap Share → Add to Home Screen.</small></div></div>');
+          var eye = '<svg class="preboot-eye" viewBox="0 0 120 156" aria-hidden="true"><ellipse cx="60" cy="78" rx="48" ry="66" fill="none" stroke="#F58A07" stroke-width="16"/><path d="M28 78 Q60 44 92 78 Q60 112 28 78 Z" fill="#F58A07"/><circle cx="60" cy="78" r="11" fill="#0A0A0E"/></svg>';
+          document.write(
+            '<main class="preboot-block" role="alert">' +
+              '<header class="preboot-top">' +
+                '<div class="preboot-brand"><span>ARTHA</span><span class="preboot-status"><span class="preboot-dot"></span>MOBILE APP ONLY</span></div>' +
+                '<button class="preboot-btn" type="button" id="artha-copy-btn">COPY LINK</button>' +
+              '</header>' +
+              '<section class="preboot-center">' +
+                '<div class="preboot-digits" aria-hidden="true"><span>4</span>' + eye + '<span>4</span></div>' +
+                '<h1>SORRY, OPEN ON<span>A MOBILE DEVICE</span></h1>' +
+                '<p>Artha is built exclusively for iPhone, iPad, and Android browsers. Open <strong style="color:#fff">' + window.location.host + '</strong> on your phone to continue.</p>' +
+                '<button class="preboot-btn" type="button" id="artha-copy-btn-2">COPY PHONE LINK</button>' +
+              '</section>' +
+              '<footer class="preboot-foot">' +
+                '<span>KNOW. SPEND. GROW.</span>' +
+                '<span><strong>ARTHA</strong> &copy; ' + new Date().getFullYear() + '</span>' +
+                '<span>BEST ON <em>iOS &amp; ANDROID</em></span>' +
+              '</footer>' +
+            '</main>'
+          );
+          document.addEventListener('click', function (e) {
+            if (e.target && (e.target.id === 'artha-copy-btn' || e.target.id === 'artha-copy-btn-2')) {
+              if (navigator.clipboard) navigator.clipboard.writeText(window.location.href);
+              e.target.textContent = 'COPIED';
+              setTimeout(function () { e.target.textContent = e.target.id === 'artha-copy-btn' ? 'COPY LINK' : 'COPY PHONE LINK'; }, 2000);
+            }
+          });
           window.__ARTHA_DESKTOP_BLOCKED__ = true;
         }
         if (!window.__ARTHA_DESKTOP_BLOCKED__) {
