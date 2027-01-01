@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   AppState,
   Linking,
+  Platform,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -97,6 +98,21 @@ export function MobileVerification() {
   useEffect(() => {
     if (foreground) void reload();
   }, [foreground, reload]);
+  // PWA: also re-check when the window regains focus (closing the Telegram tab).
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const g = globalThis as {
+      addEventListener?: (type: string, fn: () => void) => void;
+      removeEventListener?: (type: string, fn: () => void) => void;
+    };
+    const onFocus = () => void reload();
+    g.addEventListener?.('focus', onFocus);
+    g.addEventListener?.('pageshow', onFocus);
+    return () => {
+      g.removeEventListener?.('focus', onFocus);
+      g.removeEventListener?.('pageshow', onFocus);
+    };
+  }, [reload]);
 
   const setSession = useCallback((next: PhoneSession | null) => {
     setProfile(old => (old ? { ...old, session: next } : old));
@@ -113,8 +129,11 @@ export function MobileVerification() {
     let count = 0,
       stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    // PWA: keep checking until expiry; returning from the Telegram tab is not
+    // always reported as coming back to the foreground (iOS shows it over the app).
+    const maxPolls = Platform.OS === 'web' ? Number.POSITIVE_INFINITY : 20;
     const poll = async () => {
-      if (stopped || ++count > 20) return;
+      if (stopped || ++count > maxPolls) return;
       const seq = version.current;
       if (!lock.current) {
         try {
@@ -133,7 +152,7 @@ export function MobileVerification() {
             );
         }
       }
-      if (!stopped && count < 20) timer = setTimeout(poll, 4000);
+      if (!stopped && count < maxPolls) timer = setTimeout(poll, 4000);
     };
     if (waiting) timer = setTimeout(poll, 4000);
     return () => {

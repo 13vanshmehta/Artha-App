@@ -6,6 +6,7 @@ import {
   Easing,
   Linking,
   Modal,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -643,6 +644,22 @@ export function MobileVerificationGate() {
     return () => sub.remove();
   }, [user, fetchProfile]);
 
+  // PWA: also re-check when the window regains focus (closing the Telegram tab).
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !user) return;
+    const g = globalThis as {
+      addEventListener?: (type: string, fn: () => void) => void;
+      removeEventListener?: (type: string, fn: () => void) => void;
+    };
+    const onFocus = () => void fetchProfile();
+    g.addEventListener?.('focus', onFocus);
+    g.addEventListener?.('pageshow', onFocus);
+    return () => {
+      g.removeEventListener?.('focus', onFocus);
+      g.removeEventListener?.('pageshow', onFocus);
+    };
+  }, [user, fetchProfile]);
+
   // Poll Telegram verification status while waiting and active in foreground.
   useEffect(() => {
     if (!session || !foreground || !waiting) return;
@@ -655,8 +672,12 @@ export function MobileVerificationGate() {
     let stopped = false;
     let count = 0;
     let timer: ReturnType<typeof setTimeout>;
+    // PWA: coming back from the Telegram tab is not always reported as a return
+    // to the foreground (iOS shows it over the app), so keep checking until the
+    // session expires instead of giving up after ~90 seconds.
+    const maxPolls = Platform.OS === 'web' ? Number.POSITIVE_INFINITY : 25;
     const poll = async () => {
-      if (stopped || ++count > 25) return;
+      if (stopped || ++count > maxPolls) return;
       const seq = versionRef.current;
       if (!lockRef.current) {
         try {
@@ -671,7 +692,7 @@ export function MobileVerificationGate() {
           // Keep polling quietly on transient errors.
         }
       }
-      if (!stopped && count < 25) timer = setTimeout(poll, 3500);
+      if (!stopped && count < maxPolls) timer = setTimeout(poll, 3500);
     };
     timer = setTimeout(poll, 3000);
     return () => {
