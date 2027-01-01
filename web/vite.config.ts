@@ -7,6 +7,12 @@ import react from '@vitejs/plugin-react';
 const root = path.resolve(__dirname);
 const projectRoot = path.resolve(root, '..');
 const shim = (name: string) => path.resolve(root, 'shims', name);
+/** App source files replaced by a web implementation (absolute path -> shim). */
+const sourceShims: Record<string, string> = {
+  [path.resolve(projectRoot, 'src/services/secureStorage.ts')]: shim('secureStorage.web.ts'),
+  [path.resolve(projectRoot, 'src/navigation/deepLinks.ts')]: shim('deepLinks.web.ts'),
+  [path.resolve(projectRoot, 'src/services/chat/chatKeyStore.ts')]: shim('chatKeyStore.web.ts'),
+};
 
 function serviceWorkerPlugin(apiBaseUrl: string): Plugin {
   return {
@@ -62,11 +68,16 @@ function sourceShimPlugin(): Plugin {
   return {
     name: 'artha-source-web-shims',
     enforce: 'pre',
-    resolveId(source) {
-      if (source.endsWith('/src/services/secureStorage')) return shim('secureStorage.web.ts');
-      if (source.endsWith('/src/navigation/deepLinks')) return shim('deepLinks.web.ts');
-      if (source.endsWith('/chat/chatKeyStore') || source.endsWith('/chat/chatKeyStore.ts')) return shim('chatKeyStore.web.ts');
-      return undefined;
+    // Match on the resolved file, not the import text: `../services/secureStorage`
+    // and `./chatKeyStore` must be swapped too. (Matching the text missed them, so
+    // sessions went to the in-memory keychain stub and a reload logged users out.)
+    async resolveId(source, importer, options) {
+      if (!importer || !/(secureStorage|deepLinks|chatKeyStore)(\.tsx?)?$/.test(source)) return undefined;
+      // A shim may wrap the original (deepLinks.web.ts re-exports the native parser).
+      if (importer.startsWith(path.resolve(root, 'shims') + path.sep)) return undefined;
+      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      const file = resolved?.id.split('?')[0];
+      return file ? sourceShims[file] : undefined;
     },
   };
 }

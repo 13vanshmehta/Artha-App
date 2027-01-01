@@ -37,6 +37,11 @@
       @media (max-width: 600px) { .preboot-block { padding: 20px; } .preboot-status { display: none; } .preboot-foot { flex-direction: column; gap: 6px; } }
     </style>
     <script>
+      // React Native code (e.g. react-native-web's Animated) calls
+      // `global.cancelAnimationFrame`; browsers have no `global`. Without this,
+      // closing a screen mid-animation (the welcome screen at sign-in) throws
+      // and React blanks the page.
+      if (typeof window.global === 'undefined') window.global = window;
       (function () {
         var mode = '%MODE%';
         var params = new URLSearchParams(window.location.search);

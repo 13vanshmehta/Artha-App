@@ -24,6 +24,7 @@ import { invalidateAllSocialViews } from '../../hooks/useGroupsQueries';
 import { normalizePhoneE164 } from '../../services/whatsapp';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { PhoneNumberInput } from '../common/PhoneNumberInput';
+import { openBlankWebWindow, openInWebWindow } from '../../utils/webWindow';
 
 const FAILURE_DETAILS: Record<string, { title: string; message: string }> = {
   PHONE_MISMATCH: {
@@ -700,22 +701,35 @@ export function MobileVerificationGate() {
     }
   };
 
-  const handleStart = () =>
+  const handleStart = () => {
+    if (lockRef.current) return; // runTask would skip it and leave a blank tab
+    // PWA: open the tab during the tap, or the browser blocks it (see webWindow.ts).
+    const webWindow = openBlankWebWindow();
     runTask(async () => {
-      if (!normalized) return;
-      const { authorizationUrl, ...pending } = await api.start(normalized);
-      setSession(pending);
       try {
-        if (!authorizationUrl.startsWith('https://oauth.telegram.org/auth?')) {
-          throw new Error('Invalid Telegram authorization URL.');
+        if (!normalized) {
+          webWindow?.close();
+          return;
         }
-        await Linking.openURL(authorizationUrl);
-      } catch {
-        await api.cancel(pending.sessionId).catch(() => {});
-        setSession(null);
-        throw new Error('Unable to open Telegram. Please try again.');
+        const { authorizationUrl, ...pending } = await api.start(normalized);
+        setSession(pending);
+        try {
+          if (!authorizationUrl.startsWith('https://oauth.telegram.org/auth?')) {
+            throw new Error('Invalid Telegram authorization URL.');
+          }
+          if (!openInWebWindow(webWindow, authorizationUrl))
+            await Linking.openURL(authorizationUrl);
+        } catch {
+          await api.cancel(pending.sessionId).catch(() => {});
+          setSession(null);
+          throw new Error('Unable to open Telegram. Please try again.');
+        }
+      } catch (err) {
+        webWindow?.close();
+        throw err;
       }
     });
+  };
 
   const handleConfirm = useCallback(
     async (targetSession: PhoneSession) => {

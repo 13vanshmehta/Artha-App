@@ -22,6 +22,7 @@ import { BottomSheetModal } from '../common/BottomSheetModal';
 import { PhoneNumberInput } from '../common/PhoneNumberInput';
 import { AppIcon } from '../icons/AppIcon';
 import { makeSharedGroupStyles } from './GroupsSharedUI';
+import { openBlankWebWindow, openInWebWindow } from '../../utils/webWindow';
 
 const messages: Record<string, string> = {
   PHONE_MISMATCH:
@@ -161,22 +162,37 @@ export function MobileVerification() {
       await finish('Mobile number verified.');
     });
   }, [foreground, ready, session, run, finish]);
-  const start = () =>
+  const start = () => {
+    // PWA: browsers (iOS Safari above all) only allow a new window during the
+    // tap itself, not after the await below, so open it now and point it at
+    // Telegram once the server has made the session. Native apps use Linking.
+    if (lock.current) return; // run() would skip it and leave a blank tab
+    const webWindow = openBlankWebWindow();
     run('Opening Telegram…', async () => {
-      if (!normalized) return;
-      setNotice('');
-      const { authorizationUrl, ...pending } = await api.start(normalized);
-      setSession(pending);
       try {
-        if (!authorizationUrl.startsWith('https://oauth.telegram.org/auth?'))
-          throw new Error();
-        await Linking.openURL(authorizationUrl);
-      } catch {
-        await api.cancel(pending.sessionId);
-        setSession(null);
-        throw new Error('Unable to open Telegram in your browser. Try again.');
+        if (!normalized) {
+          webWindow?.close();
+          return;
+        }
+        setNotice('');
+        const { authorizationUrl, ...pending } = await api.start(normalized);
+        setSession(pending);
+        try {
+          if (!authorizationUrl.startsWith('https://oauth.telegram.org/auth?'))
+            throw new Error();
+          if (!openInWebWindow(webWindow, authorizationUrl))
+            await Linking.openURL(authorizationUrl);
+        } catch {
+          await api.cancel(pending.sessionId);
+          setSession(null);
+          throw new Error('Unable to open Telegram in your browser. Try again.');
+        }
+      } catch (err) {
+        webWindow?.close();
+        throw err;
       }
     });
+  };
   const button = (
     label: string,
     action: () => void,
