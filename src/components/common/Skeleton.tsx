@@ -221,16 +221,6 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
         heroBorder,
       ]}
     >
-      {/* Top row: period picker title + compact range chip + < > steppers */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-        <SkeletonBox width={92} height={18} borderRadius={7} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <SkeletonBox width={82} height={34} borderRadius={11} />
-          <SkeletonBox width={34} height={34} borderRadius={17} />
-          <SkeletonBox width={34} height={34} borderRadius={17} />
-        </View>
-      </View>
-
       {/* Net spent + compare tag */}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 10 }}>
         <View style={{ gap: 6, flex: 1 }}>

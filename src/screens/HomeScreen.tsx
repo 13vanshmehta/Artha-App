@@ -17,6 +17,8 @@ import { colors } from '../theme/colors';
 import { AuthContext } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { HeaderButton, ScreenHeader } from '../components/common/ScreenHeader';
+import { CalendarPickerModal } from '../components/common/CalendarPickerModal';
+import { DateNavBar } from '../components/common/DateNavBar';
 import { OverviewSkeleton } from '../components/common/OverviewSkeleton';
 import { InsightsSkeleton, StillSkeletons } from '../components/common/Skeleton';
 import { AccountsModal } from '../components/finance/AccountsModal';
@@ -84,6 +86,7 @@ interface HomeScreenProps {
 
 type HomeViewMode = 'overview' | 'insights';
 type TimeRange = 'week' | 'month' | 'year';
+const INSIGHTS_MODES: TimeRange[] = ['week', 'month', 'year'];
 
 const SWITCHER_WIDTH = 224;
 const SWITCHER_PADDING = 3.5;
@@ -159,6 +162,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   const [historyAccountId, setHistoryAccountId] = useState<string | undefined>(undefined);
   const [historySearch, setHistorySearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [insightsCalendarOpen, setInsightsCalendarOpen] = useState(false);
   const openAccountHistory = useCallback((account: { id: string }) => {
     setHistoryAccountId(account.id);
     setHistorySearch('');
@@ -1101,6 +1105,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 }
               }}
             >
+              <DateNavBar
+                isDark={isDark}
+                label={insightsPeriodInfo.label}
+                unit={timeRange}
+                canGoPrev={insightsPeriodInfo.canGoPrev}
+                canGoNext={insightsPeriodInfo.canGoNext}
+                onPrev={handlePrevPeriod}
+                onNext={handleNextPeriod}
+                onOpenCalendar={() => setInsightsCalendarOpen(true)}
+                style={styles.insightsNav}
+              />
               {!hasOpenedInsights && viewMode !== 'insights' ? (
                 <StillSkeletons.Provider value>
                   <InsightsSkeleton period={timeRange} />
@@ -1110,7 +1125,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               {/* ======================================================== */}
               {/* VIEW 2: INSIGHTS (REFERENCE HTML + ARTHA LIGHT/DARK UI)  */}
               {/* ======================================================== */}
-              {/* Straight into Hero Card — Period picker, Month/Week/Year chip & steppers live in the Hero header */}
               {((isLoadingInsights && !activeInsightsData) ||
                 (!activeInsightsData && !insightsError) ||
                 refreshing) ? (
@@ -1128,72 +1142,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   onGoNextPeriod={handleNextPeriod}
                   canGoPrevPeriod={insightsPeriodInfo.canGoPrev}
                   canGoNextPeriod={insightsPeriodInfo.canGoNext}
-                  periodLabel={insightsPeriodInfo.label}
-                  timeRange={timeRange}
-                  onChangeTimeRange={setTimeRange}
-                  periodOptions={(() => {
-                    const opts: Array<{
-                      key: string;
-                      label: string;
-                      anchorDate: Date;
-                      isCurrent: boolean;
-                    }> = [];
-                    const currentStart =
-                      timeRange === 'week'
-                        ? new Date(
-                            todayDate.getFullYear(),
-                            todayDate.getMonth(),
-                            todayDate.getDate() - ((todayDate.getDay() + 6) % 7),
-                          )
-                        : timeRange === 'month'
-                          ? new Date(todayDate.getFullYear(), todayDate.getMonth(), 1)
-                          : new Date(todayDate.getFullYear(), 0, 1);
-                    const anchorStart =
-                      timeRange === 'week'
-                        ? new Date(
-                            insightsAnchorDate.getFullYear(),
-                            insightsAnchorDate.getMonth(),
-                            insightsAnchorDate.getDate() - ((insightsAnchorDate.getDay() + 6) % 7),
-                          )
-                        : timeRange === 'month'
-                          ? new Date(insightsAnchorDate.getFullYear(), insightsAnchorDate.getMonth(), 1)
-                          : new Date(insightsAnchorDate.getFullYear(), 0, 1);
-                    let cursor = currentStart;
-                    while (opts.length < 20) {
-                      const lbl =
-                        timeRange === 'year'
-                          ? String(cursor.getFullYear())
-                          : timeRange === 'month'
-                            ? cursor.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-                            : (() => {
-                                const end = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 6);
-                                return `${cursor.getDate()} ${cursor.toLocaleDateString('en-IN', { month: 'short' })} – ${end.getDate()} ${end.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`;
-                              })();
-                      opts.push({
-                        key: toLocalDateKey(cursor),
-                        label: lbl,
-                        anchorDate: new Date(cursor.getTime()),
-                        isCurrent: toLocalDateKey(cursor) === toLocalDateKey(anchorStart),
-                      });
-                      const next =
-                        timeRange === 'week'
-                          ? new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 7)
-                          : timeRange === 'month'
-                            ? new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1)
-                            : new Date(cursor.getFullYear() - 1, 0, 1);
-                      const curEnd =
-                        timeRange === 'week'
-                          ? new Date(next.getFullYear(), next.getMonth(), next.getDate() + 6)
-                          : timeRange === 'month'
-                            ? new Date(next.getFullYear(), next.getMonth() + 1, 0)
-                            : new Date(next.getFullYear(), 11, 31);
-                      if (curEnd.getTime() < minJoinDate.getTime()) break;
-                      cursor = next;
-                    }
-                    return opts;
-                  })()}
-                  onSelectPeriodOption={(date) => setInsightsAnchorDate(date)}
-                  onJumpToToday={() => setInsightsAnchorDate(startOfLocalDay())}
                   onScrubLockChange={onHorizontalScrollLock}
                 />
               )}
@@ -1255,6 +1203,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
           }}
         />
       </BottomSheetModal>
+
+      {insightsCalendarOpen ? (
+        <CalendarPickerModal
+          visible
+          selectedDate={insightsAnchorDate}
+          minDate={minJoinDate}
+          maxDate={todayDate}
+          modes={INSIGHTS_MODES}
+          rangeMode={timeRange}
+          onRangeModeChange={(mode) => setTimeRange(mode as TimeRange)}
+          onSelectDate={(date) => setInsightsAnchorDate(startOfLocalDay(date))}
+          onClose={() => setInsightsCalendarOpen(false)}
+        />
+      ) : null}
 
       {searchOpen ? (
         <SearchPanel
@@ -1371,6 +1333,7 @@ const createStyles = (isDark: boolean) => {
 
     // Overview | Insights
     topSwitcherWrapper: { alignItems: 'center', marginBottom: 14, paddingHorizontal: 16 },
+    insightsNav: { marginBottom: 14 },
     topSwitcherPill: {
       flexDirection: 'row',
       alignItems: 'center',

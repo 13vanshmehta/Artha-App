@@ -31,6 +31,7 @@ import {
   startOfLocalDay,
   toLocalDateKey,
 } from '../utils/date';
+import { DateNavBar } from '../components/common/DateNavBar';
 import { CalendarPickerModal } from '../components/common/CalendarPickerModal';
 import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
 import { HistoryScreen } from './HistoryScreen';
@@ -589,69 +590,16 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
         {/* ======================================================== */}
         {/* 4. INLINE DATE NAVIGATION BAR (IN PLACE OF 2 BOXES)      */}
         {/* ======================================================== */}
-        <View style={styles.dateNavBar}>
-          <TouchableOpacity
-            style={[styles.dateNavArrow, !canGoPrevDay && styles.dateNavArrowDisabled]}
-            onPress={handlePrevDay}
-            disabled={!canGoPrevDay}
-            activeOpacity={0.7}
-            delayPressIn={0}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityLabel="Previous day"
-          >
-            <AppIcon
-              name="ChevronLeft"
-              size={18}
-              color={
-                canGoPrevDay
-                  ? surfaces.ink
-                  : surfaces.muted
-              }
-            />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.dateNavCenter}
-            onPress={() => setCalendarVisible(true)}
-            activeOpacity={0.75}
-            delayPressIn={0}
-            accessibilityLabel="Choose date from calendar"
-          >
-            <AppIcon
-              name="Calendar"
-              size={15}
-              color={surfaces.ink}
-            />
-            <Text style={styles.dateNavText} numberOfLines={1}>
-              {selectedDateHeader}
-            </Text>
-            <AppIcon
-              name="ChevronDown"
-              size={14}
-              color={surfaces.muted}
-            />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.dateNavArrow, !canGoNextDay && styles.dateNavArrowDisabled]}
-            onPress={handleNextDay}
-            disabled={!canGoNextDay}
-            activeOpacity={0.7}
-            delayPressIn={0}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityLabel="Next day"
-          >
-            <AppIcon
-              name="ChevronRight"
-              size={18}
-              color={
-                canGoNextDay
-                  ? surfaces.ink
-                  : surfaces.muted
-              }
-            />
-          </TouchableOpacity>
-        </View>
+        <DateNavBar
+          isDark={isDark}
+          label={selectedDateHeader}
+          unit="day"
+          canGoPrev={canGoPrevDay}
+          canGoNext={canGoNextDay}
+          onPrev={handlePrevDay}
+          onNext={handleNextDay}
+          onOpenCalendar={() => setCalendarVisible(true)}
+        />
 
         {/* ======================================================== */}
         {/* 4. SELECTED DAY TRANSACTIONS LIST (MAX 6)                */}
@@ -856,38 +804,6 @@ const createStyles = (isDark: boolean) => {
       backgroundColor: t.solid,
     },
     addBtnText: { fontSize: 15, fontWeight: '600', color: t.onSolid },
-    dateNavBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      alignSelf: 'center',
-      maxWidth: '100%',
-      gap: 4,
-      height: 48,
-      borderRadius: 24,
-      paddingHorizontal: 5,
-      marginBottom: 16,
-      backgroundColor: t.control,
-    },
-    dateNavArrow: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: t.panel,
-    },
-    dateNavArrowDisabled: { opacity: 0.4 },
-    dateNavCenter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexShrink: 1,
-      gap: 7,
-      height: 42,
-      paddingHorizontal: 8,
-    },
-    dateNavText: { fontSize: 15, fontWeight: '600', color: t.ink },
-
     // Day list
     transactionsContainer: { marginTop: 2 },
     daySection: { marginBottom: 16 },

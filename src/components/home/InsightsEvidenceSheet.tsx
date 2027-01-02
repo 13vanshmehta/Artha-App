@@ -14,7 +14,6 @@ import {
   insightsApi,
   InsightsEvidenceEntry,
   InsightsEvidenceResponse,
-  InsightsPeriod,
   InsightsResponse,
   parseMinorBigInt,
 } from '../../api/insights';
@@ -29,7 +28,6 @@ export type InsightsSheetRequest =
   | { kind: 'FORECAST' }
   | { kind: 'METHOD_INFO' }
   | { kind: 'SPEND_DAYS' }
-  | { kind: 'PERIOD_PICKER' }
   | {
       kind: 'EVIDENCE';
       title: string;
@@ -39,12 +37,6 @@ export type InsightsSheetRequest =
       categoryKey?: string;
     };
 
-export interface PeriodPickerOption {
-  key: string;
-  label: string;
-  anchorDate: Date;
-  isCurrent: boolean;
-}
 
 interface InsightsEvidenceSheetProps {
   request: InsightsSheetRequest | null;
@@ -53,10 +45,6 @@ interface InsightsEvidenceSheetProps {
   onClose: () => void;
   onRefreshInsights?: () => void;
   onOpenAllTransactions?: () => void;
-  periodOptions?: PeriodPickerOption[];
-  periodLabel?: InsightsPeriod;
-  onSelectPeriodOption?: (anchorDate: Date) => void;
-  onJumpToToday?: () => void;
 }
 
 const getPalette = (isDark: boolean) => ({
@@ -96,10 +84,6 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
   onClose,
   onRefreshInsights,
   onOpenAllTransactions,
-  periodOptions = [],
-  periodLabel = 'MONTH',
-  onSelectPeriodOption,
-  onJumpToToday,
 }) => {
   const palette = useMemo(() => getPalette(isDark), [isDark]);
   const styles = useMemo(() => createStyles(palette, isDark), [palette, isDark]);
@@ -177,11 +161,8 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
     if (active.kind === 'FORECAST') return 'Month estimate';
     if (active.kind === 'METHOD_INFO') return 'How Smart Analysis works';
     if (active.kind === 'SPEND_DAYS') return 'Days with purchases';
-    if (active.kind === 'PERIOD_PICKER') {
-      return `Choose a ${periodLabel.toLowerCase()}`;
-    }
     return active.title;
-  }, [active, periodLabel]);
+  }, [active]);
 
   const renderEquation = (
     purchasesMinor: string,
@@ -648,60 +629,6 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
     );
   };
 
-  const renderPeriodPicker = () => (
-    <View style={styles.stack}>
-      <Text style={styles.subtitle}>
-        Available history in your ledger
-      </Text>
-      <View style={styles.box}>
-        {periodOptions.length === 0 ? (
-          <Text style={styles.bodyCopy}>No earlier periods available yet.</Text>
-        ) : (
-          periodOptions.map((opt, idx) => (
-            <TouchableOpacity
-              key={opt.key}
-              style={[styles.listRow, idx > 0 && styles.rowBorder]}
-              delayPressIn={0}
-              activeOpacity={0.78}
-              onPress={() => {
-                onSelectPeriodOption?.(opt.anchorDate);
-                onClose();
-              }}
-            >
-              <Text
-                style={[
-                  styles.rowText,
-                  opt.isCurrent && { color: palette.accentText, fontWeight: '700' },
-                ]}
-              >
-                {opt.label}
-              </Text>
-              {opt.isCurrent ? (
-                <AppIcon name="Check" size={18} color={palette.accent} />
-              ) : (
-                <AppIcon name="ChevronRight" size={15} color={palette.quiet} />
-              )}
-            </TouchableOpacity>
-          ))
-        )}
-      </View>
-      {onJumpToToday ? (
-        <TouchableOpacity
-          style={styles.ctaPrimary}
-          delayPressIn={0}
-          activeOpacity={0.85}
-          onPress={() => {
-            onJumpToToday();
-            onClose();
-          }}
-        >
-          <Text style={styles.ctaPrimaryText}>Today</Text>
-          <AppIcon name="ChevronRight" size={16} color={palette.accentOnBg} />
-        </TouchableOpacity>
-      ) : null}
-    </View>
-  );
-
   const renderEvidence = () => {
     if (!active || active.kind !== 'EVIDENCE') return null;
     const catCmp = active.categoryKey
@@ -965,7 +892,6 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
           {active?.kind === 'FORECAST' && renderForecast()}
           {active?.kind === 'METHOD_INFO' && renderMethodInfo()}
           {active?.kind === 'SPEND_DAYS' && renderSpendDays()}
-          {active?.kind === 'PERIOD_PICKER' && renderPeriodPicker()}
           {active?.kind === 'EVIDENCE' && renderEvidence()}
         </ScrollView>
       </View>

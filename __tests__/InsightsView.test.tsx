@@ -659,7 +659,7 @@ describe('InsightsView', () => {
     jest.spyOn(insightsApi, 'getInsights').mockImplementation(() => {
       callCount += 1;
       if (callCount === 1) {
-        // Initial Month load succeeds fast so Hero header & Month ▾ menu mount
+        // Initial Month load succeeds fast so the cards mount
         return Promise.resolve({
           ...novData,
           summary: { ...novData.summary, netSpendMinor: '100000' },
@@ -690,37 +690,27 @@ describe('InsightsView', () => {
     });
     expect(callCount).toBe(1);
 
-    // Open Hero range chip (Month ▾) and switch to Week (starts slow request)
-    const openRangeChip = () =>
+    // The calendar bar stays above the cards; Week starts the slow request.
+    await act(async () => {
       renderer.root
         .findAllByType(TouchableOpacity)
-        .find((b) => String(b.props.accessibilityLabel || '').startsWith('Time range,'));
-
-    await act(async () => {
-      openRangeChip()!.props.onPress();
+        .find((b) => String(b.props.accessibilityLabel || '').startsWith('Choose month from calendar'))!
+        .props.onPress();
     });
+    expect(findTouchableByText(renderer, 'Day')).toBeFalsy();
     await act(async () => {
       findTouchableByText(renderer, 'Week')!.props.onPress();
     });
     expect(callCount).toBe(2);
 
-    // While slow Week request is in flight, tap Hero range chip again → Year (fast response)
-    // Wait: during uncached Week load, Skeleton is shown; seed Week cache or switch directly when Hero mounts!
-    // Actually re-verify with Prev month race: instead, let slow request trigger on Week AFTER Week mounted once?
-    // Even cleaner: verify the fast Year switch via a second mounted period (Prev) when we trigger call 2 from cached Week!
-    await act(async () => {
-      resolveSlowWeek(decData);
-    });
-    expect(allText(renderer)).toContain('₹3,917.35');
-
-    // Now Week is cached/mounted → switch to Year via dropdown (call 3 returns novData fast)
-    await act(async () => {
-      openRangeChip()!.props.onPress();
-    });
+    // Year is chosen before Week answers, and Week's late answer must not replace it.
     await act(async () => {
       findTouchableByText(renderer, 'Year')!.props.onPress();
     });
     expect(callCount).toBe(3);
+    await act(async () => {
+      resolveSlowWeek(decData);
+    });
     expect(allText(renderer)).toContain('₹6,200');
     expect(allText(renderer)).not.toContain('₹3,917.35');
   });
@@ -778,13 +768,12 @@ describe('InsightsView', () => {
           isDark={true}
           onRetry={jest.fn()}
           onRefreshInsights={jest.fn()}
-          periodLabel="December 2026"
         />,
       );
     });
 
     const darkText = allText(renderer);
-    expect(darkText).toContain('December 2026');
+    expect(darkText).toContain('Net spent · 1–20 Dec');
     expect(darkText).toContain('Top category');
     expect(darkText).toContain('Bar shows purchases before refunds');
     expect(darkText).toContain('Less');
@@ -849,11 +838,10 @@ describe('InsightsView', () => {
           isDark={false}
           onRetry={jest.fn()}
           onRefreshInsights={jest.fn()}
-          periodLabel="December 2026"
         />,
       );
     });
-    expect(allText(renderer)).toContain('December 2026');
+    expect(allText(renderer)).toContain('Net spent · 1–20 Dec');
     expect(allText(renderer)).toContain('Smart Analysis');
   });
 });

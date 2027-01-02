@@ -34,7 +34,6 @@ import { useSkeletonTransition } from '../../hooks/useSkeletonTransition';
 import {
   InsightsEvidenceSheet,
   InsightsSheetRequest,
-  PeriodPickerOption,
 } from './InsightsEvidenceSheet';
 
 export interface InsightsViewProps {
@@ -49,12 +48,6 @@ export interface InsightsViewProps {
   onGoNextPeriod?: () => void;
   canGoPrevPeriod?: boolean;
   canGoNextPeriod?: boolean;
-  periodLabel?: string;
-  timeRange?: 'week' | 'month' | 'year';
-  onChangeTimeRange?: (next: 'week' | 'month' | 'year') => void;
-  periodOptions?: PeriodPickerOption[];
-  onSelectPeriodOption?: (anchorDate: Date) => void;
-  onJumpToToday?: () => void;
   onScrubLockChange?: (locked: boolean) => void;
 }
 
@@ -256,22 +249,6 @@ function stripYear(label: string): string {
   return label.replace(/\s+\b20\d{2}\b/g, '').trim();
 }
 
-function compactHeroTitle(label: string): string {
-  return label
-    .replace(/\bJanuary\b/g, 'Jan')
-    .replace(/\bFebruary\b/g, 'Feb')
-    .replace(/\bMarch\b/g, 'Mar')
-    .replace(/\bApril\b/g, 'Apr')
-    .replace(/\bJune\b/g, 'Jun')
-    .replace(/\bJuly\b/g, 'Jul')
-    .replace(/\bAugust\b/g, 'Aug')
-    .replace(/\bSeptember\b/g, 'Sep')
-    .replace(/\bOctober\b/g, 'Oct')
-    .replace(/\bNovember\b/g, 'Nov')
-    .replace(/\bDecember\b/g, 'Dec')
-    .replace(/\s+–\s+/g, '–');
-}
-
 function accountKindIcon(kind: string): AppIconName {
   if (kind === 'CASH') return 'Banknote';
   if (kind === 'SHARED_NO_ACCOUNT') return 'Users';
@@ -298,12 +275,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onGoNextPeriod,
   canGoPrevPeriod = false,
   canGoNextPeriod = false,
-  periodLabel,
-  timeRange,
-  onChangeTimeRange,
-  periodOptions = [],
-  onSelectPeriodOption,
-  onJumpToToday,
   onScrubLockChange,
 }) => {
   const t = useMemo(() => getThemeTokens(isDark), [isDark]);
@@ -319,7 +290,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const [categoryBasis, setCategoryBasis] = useState<CategoryBasis>('NET');
   const [expandOtherCats, setExpandOtherCats] = useState(false);
   const [showAllStories, setShowAllStories] = useState(false);
-  const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
   const [sheet, setSheet] = useState<InsightsSheetRequest | null>(null);
   const trendTransition = useSkeletonTransition(170);
   const categoryTransition = useSkeletonTransition(170);
@@ -333,7 +303,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     setCursorIdx(null);
     setExpandOtherCats(false);
     setShowAllStories(false);
-    setRangeMenuOpen(false);
     setCategoryBasis('NET');
     setAccountChip('ALL');
     setSheet(null);
@@ -433,132 +402,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const isNetRefund = netBig < 0n;
   const hasSpending = summary.purchaseCount > 0 || summary.refundCount > 0;
   const isEmptyPeriod = !hasSpending && incomeBig <= 0n && summary.transferCount === 0;
-  const heroTitle = periodLabel || meta.selected.label;
-  const displayHeroTitle = onChangeTimeRange ? compactHeroTitle(heroTitle) : heroTitle;
-  const activeTimeRange: 'week' | 'month' | 'year' =
-    timeRange ?? (meta.period.toLowerCase() as 'week' | 'month' | 'year');
-  const activeRangeLabel =
-    activeTimeRange.charAt(0).toUpperCase() + activeTimeRange.slice(1);
-
-  const renderHeroHeader = () => (
-    <View style={styles.heroHeaderRow}>
-      <TouchableOpacity
-        style={styles.periodTitleBtn}
-        delayPressIn={0}
-        activeOpacity={0.75}
-        disabled={periodOptions.length === 0}
-        onPress={() => {
-          setRangeMenuOpen(false);
-          setSheet({ kind: 'PERIOD_PICKER' });
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={`Choose period, ${heroTitle}`}
-      >
-        <Text style={styles.periodTitleText} numberOfLines={1}>
-          {displayHeroTitle}
-        </Text>
-        {periodOptions.length > 0 ? (
-          <AppIcon name="ChevronDown" size={15} color={t.muted} />
-        ) : null}
-      </TouchableOpacity>
-
-      <View style={styles.heroHeaderRight}>
-        {onChangeTimeRange ? (
-          <View style={styles.rangeAnchor}>
-            <TouchableOpacity
-              style={styles.rangeChipBtn}
-              delayPressIn={0}
-              activeOpacity={0.78}
-              onPress={() => setRangeMenuOpen((v) => !v)}
-              accessibilityRole="button"
-              accessibilityLabel={`Time range, ${activeRangeLabel}`}
-              accessibilityState={{ expanded: rangeMenuOpen }}
-            >
-              <AppIcon name="Calendar" size={13} color={t.muted} />
-              <Text style={styles.rangeChipText}>{activeRangeLabel}</Text>
-              <AppIcon
-                name={rangeMenuOpen ? 'ChevronUp' : 'ChevronDown'}
-                size={13}
-                color={t.muted}
-              />
-            </TouchableOpacity>
-            {rangeMenuOpen ? (
-              <View style={styles.rangeMenu}>
-                {(['week', 'month', 'year'] as const).map((opt) => {
-                  const selected = activeTimeRange === opt;
-                  const lbl = opt.charAt(0).toUpperCase() + opt.slice(1);
-                  return (
-                    <TouchableOpacity
-                      key={opt}
-                      delayPressIn={0}
-                      activeOpacity={0.78}
-                      style={[
-                        styles.rangeMenuItem,
-                        selected && styles.rangeMenuItemActive,
-                      ]}
-                      onPress={() => {
-                        setRangeMenuOpen(false);
-                        if (opt !== activeTimeRange) onChangeTimeRange(opt);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.rangeMenuItemText,
-                          selected && styles.rangeMenuItemTextActive,
-                        ]}
-                      >
-                        {lbl}
-                      </Text>
-                      {selected ? (
-                        <AppIcon name="Check" size={15} color={t.accentText} />
-                      ) : null}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
-        {(onGoPrevPeriod || onGoNextPeriod) ? (
-          <View style={styles.stepperRow}>
-            <TouchableOpacity
-              style={[styles.stepperBtn, !canGoPrevPeriod && styles.btnDisabled]}
-              disabled={!canGoPrevPeriod}
-              delayPressIn={0}
-              activeOpacity={0.75}
-              onPress={() => {
-                setRangeMenuOpen(false);
-                onGoPrevPeriod?.();
-              }}
-              accessibilityLabel="Previous period"
-            >
-              <AppIcon name="ChevronLeft" size={17} color={t.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.stepperBtn, !canGoNextPeriod && styles.btnDisabled]}
-              disabled={!canGoNextPeriod}
-              delayPressIn={0}
-              activeOpacity={0.75}
-              onPress={() => {
-                setRangeMenuOpen(false);
-                onGoNextPeriod?.();
-              }}
-              accessibilityLabel="Next period"
-            >
-              <AppIcon name="ChevronRight" size={17} color={t.text} />
-            </TouchableOpacity>
-          </View>
-        ) : null}
-      </View>
-    </View>
-  );
 
   // Empty period card
   if (isEmptyPeriod) {
     return (
       <View style={[styles.stateCard, styles.stateCardFront]}>
-        {renderHeroHeader()}
         <AppIcon name="BarChart3" size={34} color={t.quiet} />
         <Text style={styles.stateTitle}>No spending recorded for this period</Text>
         <Text style={styles.stateSub}>
@@ -585,10 +433,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           onClose={() => setSheet(null)}
           onRefreshInsights={onRefreshInsights}
           onOpenAllTransactions={onOpenAllTransactions}
-          periodOptions={periodOptions}
-          periodLabel={meta.period}
-          onSelectPeriodOption={onSelectPeriodOption}
-          onJumpToToday={onJumpToToday}
         />
       </View>
     );
@@ -1231,9 +1075,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
   const renderHeroCard = () => (
     <View style={styles.heroCard}>
-      {/* Top Row: Compact Period Picker + Range Chip + Steppers */}
-      {renderHeroHeader()}
-
       {/* Hero Line: Net Amount + Comparison Tag */}
       <View style={styles.heroLine}>
         <TouchableOpacity
@@ -2219,10 +2060,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         onClose={() => setSheet(null)}
         onRefreshInsights={onRefreshInsights}
         onOpenAllTransactions={onOpenAllTransactions}
-        periodOptions={periodOptions}
-        periodLabel={meta.period}
-        onSelectPeriodOption={onSelectPeriodOption}
-        onJumpToToday={onJumpToToday}
       />
     </View>
   );
@@ -2267,107 +2104,6 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
     },
     stateCardFront: {
       zIndex: 20,
-    },
-    heroHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      width: '100%',
-      gap: 8,
-      zIndex: 30,
-    },
-    heroHeaderRight: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      flexShrink: 0,
-    },
-    rangeAnchor: {
-      position: 'relative',
-      zIndex: 40,
-    },
-    rangeChipBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      height: 34,
-      paddingHorizontal: 10,
-      borderRadius: 17,
-      backgroundColor: isDark ? '#1D1D20' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? '#1D1D20' : '#FFFFFF',
-    },
-    rangeChipText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: t.text,
-    },
-    rangeMenu: {
-      position: 'absolute',
-      top: 40,
-      right: 0,
-      width: 148,
-      padding: 6,
-      borderRadius: 16,
-      backgroundColor: isDark ? '#202023' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? '#3E3E43' : '#E9E9EE',
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0.5 : 0.14,
-      shadowRadius: 18,
-      elevation: 14,
-      zIndex: 50,
-      gap: 2,
-    },
-    rangeMenuItem: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      borderRadius: 10,
-    },
-    rangeMenuItemActive: {
-      backgroundColor: isDark ? '#3A2421' : '#FBE9E6',
-    },
-    rangeMenuItemText: {
-      fontSize: 14,
-      fontWeight: '500',
-      color: t.text,
-    },
-    rangeMenuItemTextActive: {
-      fontWeight: '700',
-      color: t.accentText,
-    },
-    periodTitleBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      minHeight: 36,
-      flexShrink: 1,
-      minWidth: 0,
-    },
-    periodTitleText: {
-      fontSize: 15.5,
-      fontWeight: '700',
-      color: t.text,
-      letterSpacing: -0.3,
-    },
-    stepperRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-    },
-    stepperBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      backgroundColor: t.stepperBg,
-      borderWidth: 1,
-      borderColor: t.stepperBorder,
-      alignItems: 'center',
-      justifyContent: 'center',
     },
     btnDisabled: {
       opacity: 0.32,
