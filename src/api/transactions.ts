@@ -117,7 +117,9 @@ export function normalizeTransaction(raw: any): Transaction {
 
   // Category mappings
   // Transfers and adjustments have no category; name them by what they are.
+  // Cashback belongs to the payment that earned it, so it has none either.
   const categoryName =
+    (raw.type === TransactionType.CASHBACK && 'Cashback') ||
     (typeof raw.category === 'object' && raw.category ? raw.category.name : raw.category) ||
     (raw.type === TransactionType.TRANSFER
       ? 'Transfer'

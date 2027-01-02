@@ -116,6 +116,7 @@ const DEFAULT_INCOME_CATEGORIES = [
   'Salary',
   'Freelance',
   'Investments',
+  'Credit Interest',
   'Gift',
 ];
 
@@ -260,6 +261,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     [accounts, accountId],
   );
   const isMoneyBackType = MONEY_BACK_TYPES.includes(type);
+  const isCashback = type === TransactionType.CASHBACK;
+  const typeName = transactionTypeLabel(type);
   const splitAssignedMinor = useMemo(
     () => splitPayments.reduce((sum, p) => sum + toPaiseBigInt(p.amountMinor || '0'), 0n),
     [splitPayments],
@@ -427,11 +430,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setAmount('');
       setMerchant('');
 
-      const isIncome = defaultType === TransactionType.INCOME || defaultType === TransactionType.CASHBACK;
+      const isIncome = defaultType === TransactionType.INCOME;
       const initialCatName = isIncome
         ? 'Salary'
         : defaultType === TransactionType.REFUND || defaultType === TransactionType.REIMBURSEMENT
           ? 'Refund'
+          : defaultType === TransactionType.CASHBACK
+          ? 'Cashback'
           : 'Food & Dining';
       setCategory(initialCatName);
       const catMatch = categories.find(
@@ -474,13 +479,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       if (MONEY_BACK_TYPES.includes(selected) && !refundTarget) {
         setRefundBrowseDate(txDate);
       }
-      const isIncome = selected === TransactionType.INCOME || selected === TransactionType.CASHBACK;
+      const isIncome = selected === TransactionType.INCOME;
       const catName = isIncome
         ? 'Salary'
         : selected === TransactionType.REFUND
           ? 'Refund'
           : selected === TransactionType.REIMBURSEMENT
             ? 'Other'
+          : selected === TransactionType.CASHBACK
+            ? 'Cashback'
           : selected === TransactionType.TRANSFER
             ? 'Transfer'
             : selected === TransactionType.ADJUSTMENT
@@ -497,7 +504,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   const availableCategories = useMemo(() => {
-    const isIncomeType = type === TransactionType.INCOME || type === TransactionType.CASHBACK;
+    const isIncomeType = type === TransactionType.INCOME;
     const backendMatching = categories.filter((c) =>
       isIncomeType
         ? c.type === 'INCOME' || c.type === 'ALL'
@@ -717,11 +724,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
     } else if (isMoneyBackType) {
       if (!refundTarget || !originalTransactionId) {
-        toast.error('Choose the expense this refund/cashback is for.', 'Expense Required');
+        toast.error(`Choose the expense this ${typeName.toLowerCase()} is for.`, 'Expense Required');
         return;
       }
       if (refundExpenseDay && txDate.getTime() < refundExpenseDay.getTime()) {
-        toast.error('A refund/cashback cannot be dated before its expense.', 'Check the Date');
+        toast.error(`A ${typeName.toLowerCase()} cannot be dated before its expense.`, 'Check the Date');
         return;
       }
     } else if (type === TransactionType.ADJUSTMENT) {
@@ -741,7 +748,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       const toAcc = accounts.find((a) => a.id === destinationAccountId)?.name || 'Account';
       defaultTitle = `Transfer: ${fromAcc} → ${toAcc}`;
     } else if (isMoneyBackType) {
-      defaultTitle = merchant.trim() || refundTarget?.payee || 'Refund/Cashback';
+      defaultTitle = merchant.trim() || refundTarget?.payee || typeName;
     } else if (type === TransactionType.ADJUSTMENT) {
       defaultTitle = `Balance Adjustment (${
         adjustmentDirection === AdjustmentDirection.INCREASE ? '+' : '-'
@@ -917,7 +924,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     if (expense.category) setCategory(expense.category);
     setCategoryId(expense.categoryId || undefined);
     if (accounts.some((a) => a.id === expense.accountId)) setAccountId(expense.accountId);
-    if (!amount.trim()) {
+    // A refund is usually the whole amount; cashback is a small part of it.
+    if (!amount.trim() && !isCashback) {
       const suggested = toPaiseBigInt(refundable) > 0n ? refundable : expense.amountMinor ?? '0';
       setAmount(String(paiseMinorToDecimal(suggested)));
     }
@@ -1537,24 +1545,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 ₹
               </Text>
               <View style={styles.amountInputWrap}>
-                {!amount ? (
-                  <Text
-                    pointerEvents="none"
-                    style={[
-                      styles.amountPlaceholder,
-                      { color: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1' },
-                    ]}
-                  >
-                    0.00
-                  </Text>
-                ) : null}
+                {/* Sets the width, so ₹ and the digits stay centred together */}
+                <Text
+                  pointerEvents="none"
+                  numberOfLines={1}
+                  accessible={!amount}
+                  style={[
+                    styles.amountSizer,
+                    { color: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1' },
+                    amount ? styles.amountSizerHidden : null,
+                  ]}
+                >
+                  {amount || '0.00'}
+                </Text>
                 <TextInput
                   ref={amountInputRef}
-                  style={[
-                    styles.amountInput,
-                    // Sized to the digits so the amount stays centred
-                    { width: Math.min(260, Math.max(108, amount.length * 27 + 8)) },
-                  ]}
+                  style={styles.amountInput}
                   keyboardType="numeric"
                   value={amount}
                   onChangeText={setAmount}
@@ -1583,7 +1589,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         ? 'Paid to (e.g. Starbucks, Swiggy, Rent)'
                         : type === TransactionType.INCOME
                           ? 'Received from (e.g. Employer, Client Name)'
-                          : 'Who paid you?'}
+                          : isCashback ? 'Cashback from (e.g. Paytm, Amazon)' : 'Who paid you?'}
                     </Text>
                   ) : null}
                   <TextInput
@@ -1655,7 +1661,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               {isMoneyBackType ? (
                 <View style={[styles.typeHintBox, { borderColor: typeMeta.border, backgroundColor: typeMeta.bg }]}>
                   <Text style={[styles.typeHintText, { color: typeMeta.color }]}>
-                    Money back for a past purchase. Credits your account and lowers net spending.
+                    {isCashback
+                      ? 'Cashback on a past payment. Adds to your account and lowers net spending.'
+                      : 'Money back for a past purchase. Credits your account and lowers net spending.'}
                   </Text>
                 </View>
               ) : null}
@@ -1761,7 +1769,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               ) : null}
 
               {/* ============ INCOME ============ */}
-              {(type === TransactionType.INCOME || type === TransactionType.CASHBACK) ? (
+              {type === TransactionType.INCOME ? (
                 <View style={[styles.groupCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
                   <View style={styles.sectionBlock}>
                     <View style={styles.labelRow}>
@@ -1840,17 +1848,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     <Text style={styles.sectionLabel}>Received Into</Text>
                     {renderAccountPills(
                       accountId,
-                      type === TransactionType.INCOME ? handleToggleMultiSourceAccount : setAccountId,
+                      handleToggleMultiSourceAccount,
                       'source',
                       undefined,
-                      type === TransactionType.INCOME,
+                      true,
                     )}
                     {renderSplitPaymentEditor()}
                   </View>
 
-                  {type === TransactionType.INCOME ? null : null}
-
-                  {!(splitMode && type === TransactionType.INCOME) &&
+                  {!splitMode &&
                   selectedAccount?.type !== AccountType.CASH &&
                   selectedAccount?.type !== AccountType.WALLET ? (
                     <>
@@ -1900,7 +1906,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   <View style={[styles.cardDivider, { backgroundColor: hairline }]} />
 
                   <View style={styles.sectionBlock}>
-                    <Text style={styles.sectionLabel}>Refund/Cashback For *</Text>
+                    <Text style={styles.sectionLabel}>{typeName} For *</Text>
                     {refundTarget ? (
                       <View
                         style={[
@@ -1916,7 +1922,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           <Text style={[styles.refundTargetMeta, { color: textMuted }]}>
                             {formatPaise(refundTarget.amountMinor)} spent{' '}
                             {describeTransactionDay(refundTarget.occurredAt)}
-                            {refundTarget.refundableMinor !== null &&
+                            {!isCashback &&
+                            refundTarget.refundableMinor !== null &&
                             refundTarget.refundableMinor !== refundTarget.amountMinor
                               ? ` · ${formatPaise(refundTarget.refundableMinor)} not yet refunded`
                               : ''}
@@ -2002,8 +2009,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         ) : (
                           refundDayExpenses.map((exp, idx) => {
                             const refundable = exp.refundableMinor ?? exp.amountMinor ?? '0';
-                            const fullyRefunded = toPaiseBigInt(refundable) <= 0n;
-                            const partly = !fullyRefunded && refundable !== exp.amountMinor;
+                            const fullyRefunded = !isCashback && toPaiseBigInt(refundable) <= 0n;
+                            const partly = !isCashback && !fullyRefunded && refundable !== exp.amountMinor;
                             return (
                               <TouchableOpacity
                                 key={exp.id}
@@ -2451,24 +2458,26 @@ const createStyles = (isDark: boolean) => {
     amountInputWrap: {
       position: 'relative',
       justifyContent: 'center',
-      minWidth: 108,
       maxWidth: 260,
     },
-    amountPlaceholder: {
-      position: 'absolute',
-      left: 0,
+    amountSizer: {
       fontSize: 42,
       fontWeight: '700',
       letterSpacing: -1.4,
       includeFontPadding: false,
       fontVariant: ['tabular-nums'],
     },
+    amountSizerHidden: { opacity: 0 },
     amountInput: {
+      position: 'absolute',
+      left: 0,
+      // Room for the cursor, so the digits never scroll
+      right: -12,
+      top: 0,
+      bottom: 0,
       fontSize: 42,
       fontWeight: '700',
       color: t.ink,
-      minWidth: 108,
-      maxWidth: 260,
       textAlign: 'left',
       paddingVertical: 0,
       paddingHorizontal: 0,

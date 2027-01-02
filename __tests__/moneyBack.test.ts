@@ -35,11 +35,11 @@ describe('money back', () => {
     expect(daySpendTotals([tx({ amountMinor: '5000', refundedMinor: '2000' })]).spentTotal).toBe(30);
   });
 
-  it('leaves cashback out and subtracts money back with no expense', () => {
+  it('subtracts money back with no expense, cashback included', () => {
     const cashback = tx({ type: TransactionType.CASHBACK, amountMinor: '1000' });
     const loose = tx({ type: TransactionType.REIMBURSEMENT, amountMinor: '2000' });
     expect(daySpendTotals([tx({ amountMinor: '5000' }), cashback, loose])).toEqual({
-      spentTotal: 30,
+      spentTotal: 20,
       incomeTotal: 0,
     });
   });
@@ -48,6 +48,12 @@ describe('money back', () => {
     expect(refundContextLine(shoes)).toBe('Fully paid back (₹1,500)');
     expect(refundContextLine(back)).toMatch(/^Reimbursement for Asian Shoes /);
     expect(refundContextLine(tx({ amountMinor: '5000', refundedMinor: '2000', reimbursedMinor: '0' }))).toBe('₹20 refunded');
+  });
+
+  it('names cashback, alone or mixed with a refund', () => {
+    const bought = { amountMinor: '100000', reimbursedMinor: '0', cashbackMinor: '5000' };
+    expect(refundContextLine(tx({ ...bought, refundedMinor: '5000' }))).toBe('₹50 cashback');
+    expect(refundContextLine(tx({ ...bought, refundedMinor: '25000' }))).toBe('₹250 came back');
   });
 
   it('adds up money back across the parts of one purchase', () => {

@@ -13,7 +13,7 @@ const MONEY_BACK_TYPES: TransactionType[] = [
  * One short phrase tying money back to its expense, for transaction lists:
  * - the money: "Reimbursement for Amazon Now on Mon, 1 Dec", or, when the row
  *   already shows that payee as its title, "Reimbursement · purchase on Mon, 1 Dec"
- * - the expense: "₹50 refunded", "₹50 paid back", "₹50 came back" (both kinds),
+ * - the expense: "₹50 refunded", "₹50 paid back", "₹50 cashback", "₹50 came back" (mixed),
  *   or "Fully refunded" / "Fully paid back" once it cost nothing
  * Returns null when there is nothing to say.
  */
@@ -33,11 +33,18 @@ export function refundContextLine(tx: Transaction, rowTitle?: string | null): st
     const refunded = toPaiseBigInt(tx.refundedMinor);
     if (refunded <= 0n) return null;
     const reimbursed = toPaiseBigInt(tx.reimbursedMinor);
+    const cashback = toPaiseBigInt(tx.cashbackMinor);
     const how =
-      reimbursed <= 0n ? 'refunded' : reimbursed >= refunded ? 'paid back' : 'came back';
+      cashback >= refunded
+        ? 'cashback'
+        : reimbursed >= refunded
+          ? 'paid back'
+          : reimbursed + cashback <= 0n
+            ? 'refunded'
+            : 'came back';
     const paid = toPaiseBigInt(tx.amountMinor);
     if (refunded < paid) return `${formatPaise(tx.refundedMinor)} ${how}`;
-    const fully = how === 'came back' ? 'Fully recovered' : `Fully ${how}`;
+    const fully = how === 'came back' || how === 'cashback' ? 'Fully recovered' : `Fully ${how}`;
     // More than was paid: say how much actually came back.
     return refunded === paid ? fully : `${fully} (${formatPaise(tx.refundedMinor)})`;
   }
@@ -83,8 +90,9 @@ export function transactionQuietBadges(tx: Transaction): string[] {
   if (tx.pendingReimbursementMinor && toPaiseBigInt(tx.pendingReimbursementMinor) > 0n) {
     badges.push(`${formatPaise(tx.pendingReimbursementMinor)} still to come back`);
   }
-  if (tx.cashbackMinor && toPaiseBigInt(tx.cashbackMinor) > 0n) {
-    badges.push(`Cashback ${formatPaise(tx.cashbackMinor)}`);
+  // Cashback on its own is already said by refundContextLine.
+  if (toPaiseBigInt(tx.cashbackMinor) > 0n && tx.cashbackMinor !== tx.refundedMinor) {
+    badges.push(`Cashback ${formatPaise(tx.cashbackMinor ?? '0')}`);
   }
   return badges;
 }

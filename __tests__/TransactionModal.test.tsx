@@ -261,7 +261,7 @@ describe('TransactionModal Component', () => {
     const textNodes = renderer.root.findAllByType(Text);
     const allText = textNodes.map((n) => n.props.children).flat().join(' ');
     expect(allText).toContain('Received Into');
-    expect(allText).toContain('Refund/Cashback For');
+    expect(allText).toContain('Refund  For *');
     expect(allText).not.toContain('Payment Method');
 
     const inputs = renderer.root.findAllByType(TextInput);
@@ -280,7 +280,7 @@ describe('TransactionModal Component', () => {
     });
 
     expect(errorToastSpy).toHaveBeenCalledWith(
-      'Choose the expense this refund/cashback is for.',
+      'Choose the expense this refund is for.',
       'Expense Required',
     );
     expect(mockOnSave).not.toHaveBeenCalled();
@@ -344,6 +344,15 @@ describe('TransactionModal Component', () => {
       expect(payload).not.toHaveProperty('amount');
       expect(payload).not.toHaveProperty('amountMinor');
       expect(payload.payments).toBeUndefined();
+    });
+
+    it('shows no category for cashback, only the payment it is for', async () => {
+      const renderer = await renderModal({ defaultType: TransactionType.CASHBACK });
+      const all = renderer.root.findAllByType(Text).map((n) => [n.props.children].flat().join(''));
+      expect(all).toContain('Cashback For *');
+      expect(all).not.toContain('Category');
+      expect(all.filter((line) => line === 'Received Into')).toHaveLength(1);
+      await act(async () => renderer.unmount());
     });
 
     it('sends cashback without the purchase category', async () => {
