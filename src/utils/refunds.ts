@@ -1,34 +1,45 @@
 import { Transaction, TransactionType } from '../api/types';
 import { describeTransactionDay, formatTransactionTime } from './date';
 import { formatPaise, toPaiseBigInt } from './money';
-import { paymentMethodLabel } from './transactionLabels';
+import { paymentMethodLabel, transactionTypeLabel } from './transactionLabels';
+
+const MONEY_BACK_TYPES: TransactionType[] = [
+  TransactionType.REFUND,
+  TransactionType.REIMBURSEMENT,
+  TransactionType.CASHBACK,
+];
 
 /**
- * One short phrase tying refunds to their expense, for transaction lists:
- * - a refund: "Refund/Cashback for Amazon Now on Mon, 1 Dec", or, when the row
- *   already shows that payee as its title, "Refund/Cashback · purchase on Mon, 1 Dec"
- * - a refunded expense: "₹50 refunded", or "Fully refunded" when exactly what was paid
+ * One short phrase tying money back to its expense, for transaction lists:
+ * - the money: "Reimbursement for Amazon Now on Mon, 1 Dec", or, when the row
+ *   already shows that payee as its title, "Reimbursement · purchase on Mon, 1 Dec"
+ * - the expense: "₹50 refunded", "₹50 paid back", "₹50 came back" (both kinds),
+ *   or "Fully refunded" / "Fully paid back" once it cost nothing
  * Returns null when there is nothing to say.
  */
 export function refundContextLine(tx: Transaction, rowTitle?: string | null): string | null {
-  if (tx.type === TransactionType.REFUND) {
+  if (MONEY_BACK_TYPES.includes(tx.type)) {
+    const label = transactionTypeLabel(tx.type);
     if (!tx.refundOf) return null;
     const when = describeTransactionDay(tx.refundOf.occurredAt);
     const deleted = tx.refundOf.isDeleted ? ' (deleted)' : '';
     const payee = tx.refundOf.payee?.trim();
     if (!payee || (rowTitle && payee.toLowerCase() === rowTitle.trim().toLowerCase())) {
-      return `Refund/Cashback · purchase ${when}${deleted}`;
+      return `${label} · purchase ${when}${deleted}`;
     }
-    return `Refund/Cashback for ${payee} ${when}${deleted}`;
+    return `${label} for ${payee} ${when}${deleted}`;
   }
   if (tx.type === TransactionType.EXPENSE && tx.refundedMinor) {
     const refunded = toPaiseBigInt(tx.refundedMinor);
     if (refunded <= 0n) return null;
-    // Exactly the amount paid → "Fully refunded"; otherwise the real total,
-    // which may be less or (compensation) more than was paid.
-    return refunded === toPaiseBigInt(tx.amountMinor)
-      ? 'Fully refunded'
-      : `${formatPaise(tx.refundedMinor)} refunded`;
+    const reimbursed = toPaiseBigInt(tx.reimbursedMinor);
+    const how =
+      reimbursed <= 0n ? 'refunded' : reimbursed >= refunded ? 'paid back' : 'came back';
+    const paid = toPaiseBigInt(tx.amountMinor);
+    if (refunded < paid) return `${formatPaise(tx.refundedMinor)} ${how}`;
+    const fully = how === 'came back' ? 'Fully recovered' : `Fully ${how}`;
+    // More than was paid: say how much actually came back.
+    return refunded === paid ? fully : `${fully} (${formatPaise(tx.refundedMinor)})`;
   }
   return null;
 }
@@ -36,7 +47,7 @@ export function refundContextLine(tx: Transaction, rowTitle?: string | null): st
 /**
  * The grey second line of a transaction row, e.g.
  * "6:09 pm · State Bank of India · UPI · ₹50 refunded" or
- * "Refund/Cashback · purchase yesterday · 6:10 pm".
+ * "Refund · purchase yesterday · 6:10 pm".
  */
 export function transactionMetaLine(
   tx: Transaction,
@@ -51,15 +62,16 @@ export function transactionMetaLine(
     if (paymentParts) parts.push(paymentParts);
   }
   const refundLine = refundContextLine(tx, title);
-  if (tx.type === TransactionType.REFUND && refundLine) parts.push(refundLine);
+  const isMoneyBack = MONEY_BACK_TYPES.includes(tx.type);
+  if (isMoneyBack && refundLine) parts.push(refundLine);
   if (showTime) {
     const time = formatTransactionTime(tx.incurredAt);
     if (time) parts.push(time);
   }
   if (showAccount && tx.accountName) parts.push(tx.accountName);
   const method = paymentMethodLabel(tx.paymentMethod);
-  if (method && tx.type !== TransactionType.REFUND) parts.push(method);
-  if (tx.type !== TransactionType.REFUND && refundLine) parts.push(refundLine);
+  if (method && !isMoneyBack) parts.push(method);
+  if (!isMoneyBack && refundLine) parts.push(refundLine);
   if (showNotes && tx.notes) parts.push(`"${tx.notes}"`);
   return parts.join(' · ');
 }

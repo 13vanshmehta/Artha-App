@@ -1,7 +1,7 @@
-import React, { useContext, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect } from 'react';
 import { Animated, Easing, StyleProp, StyleSheet, useWindowDimensions, View, ViewStyle } from 'react-native';
-import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
 import { queryClient } from '../../state/queryClient';
 
 // Shared native-driver pulse value across ALL skeleton boxes so mounting a
@@ -50,6 +50,12 @@ function retainSkeletonPulse(): () => void {
   };
 }
 
+/**
+ * True for placeholders nobody can see (tabs not opened yet). They must not
+ * pulse: a running animation redraws the whole window every frame.
+ */
+export const StillSkeletons = createContext(false);
+
 interface SkeletonBoxProps {
   width?: number | `${number}%`;
   height: number;
@@ -68,11 +74,9 @@ export const SkeletonBox: React.FC<SkeletonBoxProps> = React.memo(({
   testID,
 }) => {
   const { isDark } = useTheme();
-  const opacityRef = useRef(sharedPulse);
+  const still = useContext(StillSkeletons);
 
-  useEffect(() => {
-    return retainSkeletonPulse();
-  }, []);
+  useEffect(() => (still ? undefined : retainSkeletonPulse()), [still]);
 
   const baseColor =
     tone === 'onDark'
@@ -82,8 +86,8 @@ export const SkeletonBox: React.FC<SkeletonBoxProps> = React.memo(({
         ? '#111114'
         : '#FFFFFF'
       : isDark
-      ? '#202026'
-      : '#DDE5F0';
+      ? '#26262B'
+      : '#E4E4EA';
 
   return (
     <Animated.View
@@ -94,7 +98,7 @@ export const SkeletonBox: React.FC<SkeletonBoxProps> = React.memo(({
           height,
           borderRadius,
           backgroundColor: baseColor,
-          opacity: isTestEnv() ? 1 : opacityRef.current,
+          opacity: isTestEnv() ? 1 : still ? 0.7 : sharedPulse,
         },
         style,
       ]}
@@ -102,51 +106,60 @@ export const SkeletonBox: React.FC<SkeletonBoxProps> = React.memo(({
   );
 });
 
-export const TrackerSkeleton: React.FC<{ count?: number }> = ({
-  count = 5,
-}) => {
+/** Same size and shape as the real transaction bars. */
+export const TrackerSkeleton: React.FC<{ count?: number }> = ({ count = 5 }) => {
   const { isDark } = useTheme();
-  const cardBg = isDark ? '#0D0D0D' : '#FFFFFF';
-  const cardBorder = isDark ? { borderWidth: 1, borderColor: '#1C1C1C' } : {};
+  const surfaces = getSurfaces(isDark);
   const rows = Array.from({ length: Math.min(Math.max(count, 1), 5) }, (_, i) => i);
   return (
-    <View style={styles.section}>
+    <View style={{ gap: 10 }}>
       {rows.map((i) => (
-        <View key={i} style={[styles.txCard, { backgroundColor: cardBg }, cardBorder]}>
-          <SkeletonBox width={40} height={40} borderRadius={20} />
+        <View
+          key={i}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 14,
+            borderRadius: 34,
+            borderWidth: 1,
+            borderColor: surfaces.cardBorder,
+            backgroundColor: surfaces.card,
+            paddingLeft: 14,
+            paddingRight: 18,
+            paddingVertical: 13,
+          }}
+        >
+          <SkeletonBox width={46} height={46} borderRadius={23} />
           <View style={styles.txMiddle}>
-            <SkeletonBox width="58%" height={14} borderRadius={7} />
-            <SkeletonBox width="36%" height={11} borderRadius={6} />
+            <SkeletonBox width="58%" height={15} borderRadius={7} />
+            <SkeletonBox width="42%" height={12} borderRadius={6} />
           </View>
-          <SkeletonBox width={68} height={16} borderRadius={8} />
+          <SkeletonBox width={62} height={16} borderRadius={8} />
         </View>
       ))}
     </View>
   );
 };
 
-export const HistorySkeleton: React.FC<{ count?: number }> = ({
-  count = 5,
-}) => {
-  const { isDark } = useTheme();
-  const cardBg = isDark ? '#0D0D0D' : '#FFFFFF';
-  const cardBorder = isDark ? { borderWidth: 1, borderColor: '#1C1C1C' } : {};
-  const rows = Array.from({ length: Math.min(Math.max(count, 1), 6) }, (_, i) => i);
-  return (
-    <View style={styles.section}>
-      {rows.map((i) => (
-        <View key={i} style={[styles.txCard, { backgroundColor: cardBg }, cardBorder]}>
-          <SkeletonBox width={38} height={38} borderRadius={19} />
-          <View style={styles.txMiddle}>
-            <SkeletonBox width="62%" height={13} borderRadius={7} />
-            <SkeletonBox width="40%" height={10} borderRadius={5} />
-          </View>
-          <SkeletonBox width={64} height={15} borderRadius={7} />
-        </View>
-      ))}
+/** Matches ScreenHeader. */
+const ScreenHeaderSkeleton: React.FC<{ buttonWidth?: number; buttonHeight?: number }> = ({
+  buttonWidth = 48,
+  buttonHeight = 48,
+}) => (
+  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50 }}>
+    <View style={{ flex: 1, gap: 7 }}>
+      <SkeletonBox width={104} height={12} borderRadius={6} />
+      <SkeletonBox width={136} height={20} borderRadius={8} />
     </View>
-  );
-};
+    <SkeletonBox width={buttonWidth} height={buttonHeight} borderRadius={buttonHeight / 2} />
+  </View>
+);
+
+export const HistorySkeleton: React.FC<{ count?: number }> = ({ count = 5 }) => (
+  <View style={styles.listInset}>
+    <TrackerSkeleton count={count} />
+  </View>
+);
 
 export const AccountsListSkeleton: React.FC<{ count?: number }> = ({
   count = 2,
@@ -175,19 +188,20 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
   period = 'month',
 }) => {
   const { isDark } = useTheme();
+  const surfaces = getSurfaces(isDark);
   const { width: windowWidth } = useWindowDimensions();
   const isWide = windowWidth >= 768;
 
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const heroBg = isDark ? '#1A1716' : '#FFFFFF';
+  const cardBg = surfaces.card;
+  const heroBg = surfaces.card;
   const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
   const cardBorder = {
     borderWidth: 1,
-    borderColor: isDark ? '#29292C' : '#DCE3F0',
+    borderColor: surfaces.cardBorder,
   };
   const heroBorder = {
     borderWidth: 1,
-    borderColor: isDark ? '#36302D' : '#DCE3F0',
+    borderColor: surfaces.cardBorder,
   };
   const boneTone = isDark ? '#26262E' : '#E2E8F0';
   const softBone = isDark ? '#1F1F25' : '#EEF2F7';
@@ -198,7 +212,7 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
         styles.blockCard,
         {
           backgroundColor: heroBg,
-          borderRadius: 24,
+          borderRadius: 28,
           paddingHorizontal: 19,
           paddingTop: 14,
           paddingBottom: 16,
@@ -364,7 +378,7 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
       <View
         style={[
           styles.blockCard,
-          { backgroundColor: cardBg, borderRadius: 24, padding: 19, gap: 12 },
+          { backgroundColor: cardBg, borderRadius: 28, padding: 19, gap: 12 },
           cardBorder,
         ]}
       >
@@ -477,7 +491,7 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
     <View
       style={[
         styles.blockCard,
-        { backgroundColor: cardBg, borderRadius: 24, padding: 19, gap: 12 },
+        { backgroundColor: cardBg, borderRadius: 28, padding: 19, gap: 12 },
         cardBorder,
       ]}
     >
@@ -544,7 +558,7 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
     <View
       style={[
         styles.blockCard,
-        { backgroundColor: cardBg, borderRadius: 24, padding: 19, gap: 12 },
+        { backgroundColor: cardBg, borderRadius: 28, padding: 19, gap: 12 },
         cardBorder,
       ]}
     >
@@ -624,68 +638,35 @@ export const InsightsSkeleton: React.FC<{ period?: 'week' | 'month' | 'year' }> 
 };
 
 export const TrackerTabSkeleton: React.FC = () => {
-  const { colors: c, isDark } = useTheme();
-  const insets = useSafeAreaInsets();
-  const cardBg = isDark ? '#000000' : '#F3F6FC';
-  const cardBorder = { borderWidth: 1, borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0' };
+  const { isDark } = useTheme();
+  const surfaces = getSurfaces(isDark);
 
   return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: isDark ? '#000000' : c.background,
-        paddingTop: Math.max(insets.top, 14) + 12,
-        paddingHorizontal: 16,
-        gap: 16,
-      }}
-    >
-      {/* Header */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <View style={{ gap: 6 }}>
-          <SkeletonBox width={90} height={11} borderRadius={5} />
-          <SkeletonBox width={150} height={24} borderRadius={8} />
-        </View>
-        <SkeletonBox width={40} height={40} borderRadius={20} />
+    <View style={{ flex: 1, backgroundColor: surfaces.page, paddingTop: 12, paddingHorizontal: 16 }}>
+      <View style={{ marginBottom: 16 }}>
+        <ScreenHeaderSkeleton buttonWidth={98} buttonHeight={40} />
       </View>
-
-      {/* 7-day Calendar Strip */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>
-        {Array.from({ length: 7 }).map((_, i) => (
-          <SkeletonBox key={i} width={44} height={62} borderRadius={16} />
-        ))}
+      <View
+        style={{
+          alignItems: 'center',
+          borderRadius: 28,
+          backgroundColor: surfaces.card,
+          padding: 10,
+          paddingTop: 20,
+          marginBottom: 14,
+        }}
+      >
+        <SkeletonBox width={150} height={14} borderRadius={6} />
+        <SkeletonBox width={156} height={32} borderRadius={10} style={{ marginTop: 9 }} />
+        <SkeletonBox width={170} height={13} borderRadius={6} style={{ marginTop: 9 }} />
+        <SkeletonBox width="100%" height={66} borderRadius={20} style={{ marginTop: 18 }} />
       </View>
-
-      {/* Pill Search Bar + Pill + Transaction Button */}
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-        <SkeletonBox width="62%" height={48} borderRadius={24} />
-        <SkeletonBox width="35%" height={48} borderRadius={24} />
+      <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+        <SkeletonBox width="100%" height={50} borderRadius={25} style={{ flex: 1 }} />
+        <SkeletonBox width={138} height={50} borderRadius={25} />
       </View>
-
-      {/* Summary Row (Income & Expense) */}
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <View style={[styles.blockCard, { flex: 1, backgroundColor: isDark ? '#000000' : '#E8F7F0', gap: 8, borderRadius: 20, borderWidth: 1, borderColor: isDark ? 'rgba(52, 211, 153, 0.25)' : '#C8EBDC' }]}>
-          <SkeletonBox width={64} height={11} borderRadius={5} />
-          <SkeletonBox width="75%" height={20} borderRadius={7} />
-        </View>
-        <View style={[styles.blockCard, { flex: 1, backgroundColor: isDark ? '#000000' : '#FEF2F2', gap: 8, borderRadius: 20, borderWidth: 1, borderColor: isDark ? 'rgba(251, 113, 133, 0.25)' : '#FECACA' }]}>
-          <SkeletonBox width={64} height={11} borderRadius={5} />
-          <SkeletonBox width="75%" height={20} borderRadius={7} />
-        </View>
-      </View>
-
-      {/* Transaction Rows */}
-      <View style={{ gap: 10 }}>
-        {Array.from({ length: 4 }).map((_, i) => (
-          <View key={i} style={[styles.txCard, { backgroundColor: cardBg, borderRadius: 22 }, cardBorder]}>
-            <SkeletonBox width={42} height={42} borderRadius={21} />
-            <View style={styles.txMiddle}>
-              <SkeletonBox width="52%" height={14} borderRadius={6} />
-              <SkeletonBox width="30%" height={11} borderRadius={5} />
-            </View>
-            <SkeletonBox width={68} height={16} borderRadius={6} />
-          </View>
-        ))}
-      </View>
+      <SkeletonBox width="100%" height={54} borderRadius={27} style={{ marginBottom: 18 }} />
+      <TrackerSkeleton count={4} />
     </View>
   );
 };
@@ -744,15 +725,13 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
   showFriendsBadge,
   embedded = false,
 }) => {
-  const { colors: c, isDark } = useTheme();
-  const insets = useContext(SafeAreaInsetsContext);
-  const topInset = insets?.top ?? 0;
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const heroBg = isDark ? '#1A1716' : '#FFFFFF';
-  const pillBg = isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
-  const cardBorder = { borderWidth: 1, borderColor: isDark ? '#29292C' : '#DCE3F0' };
-  const heroBorder = { borderWidth: 1, borderColor: isDark ? '#36302D' : '#DCE3F0' };
+  const { isDark } = useTheme();
+  const surfaces = getSurfaces(isDark);
+  const cardBg = surfaces.card;
+  const heroBg = surfaces.card;
+  const pillBg = surfaces.panel;
+  const cardBorder = { borderWidth: 1, borderColor: surfaces.cardBorder };
+  const heroBorder = { borderWidth: 1, borderColor: surfaces.cardBorder };
 
   const cachedGroups = queryClient.getQueryData<CachedGroupsQuery | unknown[]>(['groups', 'active']);
   const cachedGroupsCount = Array.isArray(cachedGroups)
@@ -822,8 +801,8 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
       testID="groups-tab-skeleton"
       style={{
         flex: embedded ? undefined : 1,
-        backgroundColor: embedded ? 'transparent' : isDark ? '#000000' : c.background,
-        paddingTop: embedded ? 0 : Math.max(topInset, 14) + 12,
+        backgroundColor: embedded ? 'transparent' : surfaces.page,
+        paddingTop: embedded ? 0 : 12,
         paddingBottom: embedded ? 0 : 110,
         paddingHorizontal: embedded ? 0 : 16,
         gap: 16,
@@ -831,34 +810,13 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
     >
       {/* 1. Header + Soft Outlined New Group Pill (hidden when real header is fixed above) */}
       {!embedded ? (
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ gap: 5 }}>
-            <SkeletonBox width={98} height={10} borderRadius={5} />
-            <SkeletonBox width={114} height={28} borderRadius={8} />
-          </View>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
-              paddingHorizontal: 14,
-              height: 36,
-              borderRadius: 999,
-              backgroundColor: isDark ? '#000000' : '#EDF3FA',
-              borderWidth: 1,
-              borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-            }}
-          >
-            <SkeletonBox width={14} height={14} borderRadius={7} />
-            <SkeletonBox width={70} height={12} borderRadius={5} />
-          </View>
-        </View>
+        <ScreenHeaderSkeleton buttonWidth={112} buttonHeight={40} />
       ) : null}
 
       {/* 2. Overall Balance Hero Card */}
       <View
         style={{
-          borderRadius: 24,
+          borderRadius: 28,
           paddingHorizontal: 19,
           paddingVertical: 18,
           backgroundColor: heroBg,
@@ -875,7 +833,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
               borderRadius: 999,
               backgroundColor: pillBg,
               borderWidth: 1,
-              borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#DCE3F0',
+              borderColor: surfaces.cardBorder,
             }}
           >
             <SkeletonBox width={52} height={12} borderRadius={5} />
@@ -894,7 +852,6 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
               }}
             >
               <SkeletonBox width={158} height={34} borderRadius={9} />
-              <SkeletonBox width={104} height={24} borderRadius={999} />
             </View>
 
             {resolvedShowSplitBar ? (
@@ -909,12 +866,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
 
             <View
               testID="groups-skeleton-hero-footer"
-              style={{
-                flexDirection: 'row',
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: hairline,
-                paddingTop: 13,
-              }}
+              style={{ flexDirection: 'row', gap: 10 }}
             >
               <View
                 style={{
@@ -922,7 +874,9 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 10,
-                  paddingRight: 8,
+                  padding: 12,
+                  borderRadius: 20,
+                  backgroundColor: pillBg,
                 }}
               >
                 <SkeletonBox width={34} height={34} borderRadius={17} />
@@ -937,9 +891,9 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 10,
-                  paddingLeft: 14,
-                  borderLeftWidth: StyleSheet.hairlineWidth,
-                  borderLeftColor: hairline,
+                  padding: 12,
+                  borderRadius: 20,
+                  backgroundColor: pillBg,
                 }}
               >
                 <SkeletonBox width={34} height={34} borderRadius={17} />
@@ -958,44 +912,28 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
         )}
       </View>
 
-      {/* 3. Compact Full-Pill Quick Actions Row */}
+      {/* 3. Actions in one line */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        {([44, 32, 50] as const).map((labelWidth, i) => (
+        {([34, 48, 54] as const).map((labelWidth, i) => (
           <View
-            key={i}
+            key={labelWidth}
             style={{
               flex: 1,
               flexDirection: 'row',
-              borderRadius: 999,
-              minHeight: 42,
-              paddingVertical: 7,
-              paddingHorizontal: 9,
-              backgroundColor: cardBg,
               alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              ...cardBorder,
+              height: 46,
+              borderRadius: 23,
+              paddingHorizontal: 6,
+              backgroundColor: surfaces.control,
             }}
           >
-            <SkeletonBox width={27} height={27} borderRadius={13.5} />
-            <SkeletonBox width={labelWidth} height={11} borderRadius={5} />
-            {i === 0 && resolvedShowFriendsBadge ? (
-              <View
-                style={{
-                  position: 'absolute',
-                  top: -5,
-                  right: -3,
-                  borderRadius: 8.5,
-                  borderWidth: 1.5,
-                  borderColor: cardBg,
-                }}
-              >
-                <SkeletonBox
-                  testID="groups-skeleton-friends-badge"
-                  width={17}
-                  height={17}
-                  borderRadius={8.5}
-                />
+            <SkeletonBox width={34} height={34} borderRadius={17} />
+            <View style={{ flex: 1, alignItems: 'center' }}>
+              <SkeletonBox width={labelWidth} height={12} borderRadius={6} />
+            </View>
+            {i === 1 && resolvedShowFriendsBadge ? (
+              <View style={{ position: 'absolute', right: 0, top: -7 }}>
+                <SkeletonBox testID="groups-skeleton-friends-badge" width={21} height={21} borderRadius={11} />
               </View>
             ) : null}
           </View>
@@ -1014,7 +952,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
             borderRadius: 18,
             backgroundColor: cardBg,
             borderWidth: 1,
-            borderColor: isDark ? 'rgba(255,157,67,0.32)' : '#F9C480',
+            borderColor: surfaces.yellow,
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
@@ -1055,7 +993,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
           <View
             style={{
               backgroundColor: cardBg,
-              borderRadius: 23,
+              borderRadius: 28,
               padding: 16,
               minHeight: 144,
               justifyContent: 'space-between',
@@ -1105,7 +1043,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
         </View>
       ) : null}
 
-      {/* 6. Grouped Your Groups Card (hairline-divided rows + mini avatars) */}
+      {/* 6. Your Groups: one bar per group */}
       <View style={{ gap: 10 }}>
         <View
           style={{
@@ -1124,7 +1062,7 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
             testID="groups-skeleton-empty-card"
             style={{
               backgroundColor: cardBg,
-              borderRadius: 23,
+              borderRadius: 28,
               paddingVertical: 26,
               paddingHorizontal: 22,
               alignItems: 'center',
@@ -1146,15 +1084,16 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
-                  gap: 11,
-                  backgroundColor: cardBg,
-                  borderRadius: 18,
-                  paddingHorizontal: 14,
+                  gap: 14,
+                  paddingLeft: 14,
+                  paddingRight: 18,
                   paddingVertical: 13,
+                  borderRadius: 34,
+                  backgroundColor: cardBg,
                   ...cardBorder,
                 }}
               >
-                <SkeletonBox width={42} height={42} borderRadius={13} />
+                <SkeletonBox width={46} height={46} borderRadius={23} />
                 <View style={{ flex: 1, gap: 6, minWidth: 0 }}>
                   <SkeletonBox
                     width={GROUP_ROW_TITLE_WIDTHS[i % GROUP_ROW_TITLE_WIDTHS.length]}
@@ -1193,40 +1132,31 @@ export const GroupsTabSkeleton: React.FC<GroupsTabSkeletonProps> = ({
   );
 };
 
-export const FriendsListSkeleton: React.FC<{ count?: number }> = ({
-  count = 4,
-}) => {
+export const FriendsListSkeleton: React.FC<{ count?: number }> = ({ count = 4 }) => {
   const { isDark } = useTheme();
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
-  const cardBorder = { borderWidth: 1, borderColor: isDark ? '#29292C' : '#DCE3F0' };
-  const rowCount = Math.min(Math.max(count, 1), 6);
+  const surfaces = getSurfaces(isDark);
 
   return (
-    <View
-      testID="friends-list-skeleton"
-      style={{
-        backgroundColor: cardBg,
-        borderRadius: 23,
-        paddingHorizontal: 16,
-        ...cardBorder,
-      }}
-    >
-      {Array.from({ length: rowCount }).map((_, i) => (
+    <View testID="friends-list-skeleton" style={{ gap: 10 }}>
+      {Array.from({ length: Math.min(Math.max(count, 1), 6) }).map((_, i) => (
         <View
           key={i}
+          testID={`friends-skeleton-row-${i}`}
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 12,
+            gap: 14,
+            borderWidth: 1,
+            borderRadius: 34,
+            paddingLeft: 14,
+            paddingRight: 18,
             paddingVertical: 13,
-            ...(i > 0
-              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }
-              : {}),
+            backgroundColor: surfaces.card,
+            borderColor: surfaces.cardBorder,
           }}
         >
-          <SkeletonBox width={44} height={44} borderRadius={22} />
-          <View style={{ flex: 1, gap: 6 }}>
+          <SkeletonBox width={46} height={46} borderRadius={23} />
+          <View style={{ flex: 1, gap: 7 }}>
             <SkeletonBox
               width={GROUP_ROW_TITLE_WIDTHS[i % GROUP_ROW_TITLE_WIDTHS.length]}
               height={15}
@@ -1248,136 +1178,94 @@ export const FriendsListSkeleton: React.FC<{ count?: number }> = ({
   );
 };
 
-export const FriendsScreenSkeleton: React.FC<{ friendCount?: number }> = ({
-  friendCount,
-}) => {
+export const FriendsScreenSkeleton: React.FC<{ friendCount?: number }> = ({ friendCount }) => {
   const { isDark } = useTheme();
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const heroBg = isDark ? '#1A1716' : '#FFFFFF';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
-  const cardBorder = { borderWidth: 1, borderColor: isDark ? '#29292C' : '#DCE3F0' };
-  const heroBorder = { borderWidth: 1, borderColor: isDark ? '#36302D' : '#DCE3F0' };
+  const surfaces = getSurfaces(isDark);
 
   const cachedConnections = queryClient.getQueryData<{ items?: unknown[] }>(['connections']);
-  const cachedCount = Array.isArray(cachedConnections?.items)
-    ? cachedConnections.items.length
-    : undefined;
-  const rowCount = Math.min(Math.max(friendCount ?? cachedCount ?? 5, 1), 6);
+  const cachedCount = Array.isArray(cachedConnections?.items) ? cachedConnections.items.length : undefined;
 
   return (
-    <View testID="friends-screen-skeleton" style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
-      {/* Hero Circle Card Skeleton */}
+    <View testID="friends-screen-skeleton" style={{ paddingHorizontal: 16, paddingTop: 4, gap: 16 }}>
+      {/* Your circle */}
       <View
         style={{
-          borderRadius: 24,
-          paddingHorizontal: 18,
-          paddingVertical: 16,
-          backgroundColor: heroBg,
+          borderRadius: 28,
+          padding: 18,
           gap: 14,
-          ...heroBorder,
+          borderWidth: 1,
+          backgroundColor: surfaces.card,
+          borderColor: surfaces.cardBorder,
         }}
       >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ gap: 6 }}>
-            <SkeletonBox width={82} height={10} borderRadius={5} />
-            <SkeletonBox width={132} height={32} borderRadius={9} />
+          <View style={{ gap: 9 }}>
+            <SkeletonBox width={82} height={13} borderRadius={6} />
+            <SkeletonBox width={124} height={30} borderRadius={9} />
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             {[0, 1, 2, 3].map((i) => (
               <View
                 key={i}
                 style={{
-                  marginLeft: i === 0 ? 0 : -10,
-                  borderRadius: 20,
+                  marginLeft: i === 0 ? 0 : -12,
+                  borderRadius: 21,
                   borderWidth: 2,
-                  borderColor: heroBg,
+                  borderColor: surfaces.card,
                 }}
               >
-                <SkeletonBox width={34} height={34} borderRadius={17} />
+                <SkeletonBox width={38} height={38} borderRadius={19} />
               </View>
             ))}
           </View>
         </View>
-
-        <View
-          style={{
-            flexDirection: 'row',
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: hairline,
-            paddingTop: 12,
-          }}
-        >
-          {[0, 1, 2].map((i) => (
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          {[0, 1].map((i) => (
             <View
               key={i}
               style={{
                 flex: 1,
-                gap: 5,
-                paddingLeft: i === 0 ? 0 : 12,
-                ...(i > 0
-                  ? { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: hairline }
-                  : {}),
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                padding: 12,
+                borderRadius: 20,
+                backgroundColor: surfaces.panel,
               }}
             >
-              <SkeletonBox width="62%" height={10} borderRadius={5} />
-              <SkeletonBox width="74%" height={16} borderRadius={6} />
+              <SkeletonBox width={34} height={34} borderRadius={17} />
+              <View style={{ flex: 1, gap: 5 }}>
+                <SkeletonBox width="72%" height={10} borderRadius={5} />
+                <SkeletonBox width="66%" height={16} borderRadius={6} />
+              </View>
             </View>
           ))}
         </View>
       </View>
 
-      {/* Search Pill + Filter Chips */}
-      <View style={{ gap: 10 }}>
-        <SkeletonBox width="100%" height={44} borderRadius={999} />
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <SkeletonBox width={58} height={30} borderRadius={999} />
-          <SkeletonBox width={86} height={30} borderRadius={999} />
-          <SkeletonBox width={82} height={30} borderRadius={999} />
-          <SkeletonBox width={72} height={30} borderRadius={999} />
-        </View>
-      </View>
-
-      {/* Grouped Friends Card */}
-      <View style={{ gap: 10 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4 }}>
-          <SkeletonBox width={116} height={18} borderRadius={7} />
-          <SkeletonBox width={74} height={26} borderRadius={999} />
+      {/* Search, filters, heading */}
+      <View style={{ gap: 12 }}>
+        <SkeletonBox width="100%" height={50} borderRadius={25} />
+        <View style={{ flexDirection: 'row', gap: 6, overflow: 'hidden' }}>
+          {[54, 100, 92, 88].map((width) => (
+            <SkeletonBox key={width} width={width} height={38} borderRadius={19} />
+          ))}
         </View>
         <View
           style={{
-            backgroundColor: cardBg,
-            borderRadius: 23,
-            paddingHorizontal: 16,
-            ...cardBorder,
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingHorizontal: 4,
+            marginTop: 4,
           }}
         >
-          {Array.from({ length: rowCount }).map((_, i) => (
-            <View
-              key={i}
-              testID={`friends-skeleton-row-${i}`}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                paddingVertical: 13,
-                ...(i > 0
-                  ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }
-                  : {}),
-              }}
-            >
-              <SkeletonBox width={44} height={44} borderRadius={22} />
-              <View style={{ flex: 1, gap: 6 }}>
-                <SkeletonBox width={GROUP_ROW_TITLE_WIDTHS[i % GROUP_ROW_TITLE_WIDTHS.length]} height={15} borderRadius={6} />
-                <SkeletonBox width={GROUP_ROW_META_WIDTHS[i % GROUP_ROW_META_WIDTHS.length]} height={11} borderRadius={5} />
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                <SkeletonBox width={48} height={10} borderRadius={4} />
-                <SkeletonBox width={60} height={14} borderRadius={5} />
-              </View>
-            </View>
-          ))}
+          <SkeletonBox width={116} height={19} borderRadius={7} />
+          <SkeletonBox width={82} height={13} borderRadius={6} />
         </View>
       </View>
+
+      <FriendsListSkeleton count={friendCount ?? cachedCount ?? 5} />
     </View>
   );
 };
@@ -1385,30 +1273,24 @@ export const FriendsScreenSkeleton: React.FC<{ friendCount?: number }> = ({
 export const AccountTabSkeleton: React.FC<{ embedded?: boolean }> = ({
   embedded = false,
 }) => {
-  const { colors: c, isDark } = useTheme();
-  const insets = useSafeAreaInsets();
-  const cardBg = isDark ? '#000000' : '#F3F6FC';
-  const cardBorder = { borderWidth: 1, borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0' };
+  const { isDark } = useTheme();
+  const surfaces = getSurfaces(isDark);
+  const cardBg = surfaces.card;
+  const cardBorder = { borderWidth: 1, borderColor: surfaces.cardBorder };
 
   return (
     <View
       style={{
         flex: embedded ? undefined : 1,
-        backgroundColor: embedded ? 'transparent' : isDark ? '#000000' : c.background,
-        paddingTop: embedded ? 4 : Math.max(insets.top, 14) + 12,
+        backgroundColor: embedded ? 'transparent' : surfaces.page,
+        paddingTop: embedded ? 4 : 12,
         paddingHorizontal: embedded ? 0 : 16,
         gap: 18,
       }}
     >
       {/* Header (hidden when real header is fixed above) */}
       {!embedded ? (
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ gap: 6 }}>
-            <SkeletonBox width={104} height={10} borderRadius={5} />
-            <SkeletonBox width={120} height={24} borderRadius={8} />
-          </View>
-          <SkeletonBox width={84} height={28} borderRadius={14} />
-        </View>
+        <ScreenHeaderSkeleton buttonWidth={92} buttonHeight={40} />
       ) : null}
 
       {/* Owner Editorial Portrait Card Skeleton (matches exact Card 3 height: 410) */}
@@ -1416,7 +1298,7 @@ export const AccountTabSkeleton: React.FC<{ embedded?: boolean }> = ({
         style={{
           padding: 9,
           borderRadius: 34,
-          backgroundColor: isDark ? '#000000' : '#FFFFFF',
+          backgroundColor: surfaces.card,
           ...cardBorder,
         }}
       >
@@ -1424,7 +1306,7 @@ export const AccountTabSkeleton: React.FC<{ embedded?: boolean }> = ({
           style={{
             height: 410,
             borderRadius: 26,
-            backgroundColor: isDark ? '#111114' : '#E2E8F0',
+            backgroundColor: surfaces.panel,
             padding: 18,
             justifyContent: 'space-between',
           }}
@@ -1449,7 +1331,7 @@ export const AccountTabSkeleton: React.FC<{ embedded?: boolean }> = ({
         <View style={[styles.blockCard, { backgroundColor: cardBg, borderRadius: 24, gap: 14 }, cardBorder]}>
           {Array.from({ length: 2 }).map((__, rowIdx) => (
             <View key={rowIdx} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <SkeletonBox width={36} height={36} borderRadius={12} />
+              <SkeletonBox width={46} height={46} borderRadius={23} />
               <View style={{ flex: 1, gap: 6 }}>
                 <SkeletonBox width="48%" height={13} borderRadius={6} />
                 <SkeletonBox width="68%" height={11} borderRadius={5} />
@@ -1464,8 +1346,9 @@ export const AccountTabSkeleton: React.FC<{ embedded?: boolean }> = ({
 
 export const SessionsSkeleton: React.FC<{ count?: number }> = ({ count = 3 }) => {
   const { isDark } = useTheme();
-  const cardBg = isDark ? '#0D0D0D' : '#FFFFFF';
-  const cardBorder = isDark ? { borderWidth: 1, borderColor: '#1C1C1C' } : {};
+  const surfaces = getSurfaces(isDark);
+  const cardBg = surfaces.card;
+  const cardBorder = { borderWidth: 1, borderColor: surfaces.cardBorder };
   const rows = Array.from({ length: count }, (_, i) => i);
   return (
     <View style={styles.section}>
@@ -1509,6 +1392,7 @@ export const LoadMoreSkeleton: React.FC<{ count?: number }> = ({ count = 2 }) =>
 );
 
 const styles = StyleSheet.create({
+  listInset: { paddingHorizontal: 16, paddingTop: 10 },
   section: {
     gap: 10,
     paddingVertical: 6,

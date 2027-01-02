@@ -21,7 +21,8 @@ import {
 } from '../../api/paymentRequests';
 import { sharedExpensesApi } from '../../api/sharedExpenses';
 import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAlert } from '../../context/AlertContext';
 import { toast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
@@ -416,8 +417,8 @@ function RequestSheet({
                       paddingVertical: 14,
                       borderRadius: 18,
                       borderWidth: 1,
-                      borderColor: isDark ? '#29292C' : '#DCE3F0',
-                      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                      borderColor: getSurfaces(isDark).cardBorder,
+                      backgroundColor: getSurfaces(isDark).card,
                       opacity: busy ? 0.6 : 1,
                     }}
                   >
@@ -426,9 +427,7 @@ function RequestSheet({
                         width: 40,
                         height: 40,
                         borderRadius: 13,
-                        backgroundColor: isDark
-                          ? 'rgba(255,157,67,0.14)'
-                          : 'rgba(8,72,135,0.09)',
+                        backgroundColor: getSurfaces(isDark).control,
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
@@ -436,7 +435,7 @@ function RequestSheet({
                       <AppIcon
                         name="Bell"
                         size={19}
-                        color={isDark ? '#FF9D43' : '#084887'}
+                        color={getSurfaces(isDark).ink}
                       />
                     </View>
                     <View style={{ flex: 1, gap: 2 }}>
@@ -456,7 +455,7 @@ function RequestSheet({
                     <AppIcon
                       name="ChevronRight"
                       size={16}
-                      color={isDark ? '#71717A' : '#94A3B8'}
+                      color={getSurfaces(isDark).muted}
                     />
                   </TouchableOpacity>
 
@@ -474,8 +473,8 @@ function RequestSheet({
                       paddingVertical: 14,
                       borderRadius: 18,
                       borderWidth: 1,
-                      borderColor: isDark ? '#29292C' : '#DCE3F0',
-                      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                      borderColor: getSurfaces(isDark).cardBorder,
+                      backgroundColor: getSurfaces(isDark).card,
                       opacity: busy || !hasVerifiedWhatsApp ? 0.48 : 1,
                     }}
                   >
@@ -488,9 +487,7 @@ function RequestSheet({
                           ? isDark
                             ? 'rgba(34,197,94,0.16)'
                             : '#DCFCE7'
-                          : isDark
-                          ? '#222226'
-                          : '#F1F5F9',
+                          : getSurfaces(isDark).control,
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
@@ -527,7 +524,7 @@ function RequestSheet({
                       <AppIcon
                         name="ChevronRight"
                         size={16}
-                        color={isDark ? '#71717A' : '#94A3B8'}
+                        color={getSurfaces(isDark).muted}
                       />
                     ) : null}
                   </TouchableOpacity>

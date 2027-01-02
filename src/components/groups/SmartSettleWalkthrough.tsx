@@ -7,7 +7,7 @@ import {
   AccessibilityInfo,
 } from 'react-native';
 import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { SmartSettleTransformationStep } from '../../api/smartSettleTypes';
 
 interface SmartSettleWalkthroughProps {

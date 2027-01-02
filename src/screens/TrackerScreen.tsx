@@ -10,14 +10,13 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
-import { transactionMetaLine, transactionQuietBadges } from '../utils/refunds';
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { daySpendTotals } from '../utils/daySpend';
 import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import { AppIcon } from '../components/icons/AppIcon';
 import { TrackerSkeleton } from '../components/common/Skeleton';
 import { StaggerReveal } from '../components/common/StaggerReveal';
-import { getCategoryIconConfig } from '../components/icons/categoryIcons';
-import { colors } from '../theme/colors';
+import { HeaderButton, ScreenHeader } from '../components/common/ScreenHeader';
+import { TRANSACTION_ROW_GAP, TransactionRow } from '../components/finance/TransactionRow';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { HomeDashboardData, RecentDayGroup, Transaction, TransactionType } from '../api/types';
@@ -35,6 +34,9 @@ import {
 import { CalendarPickerModal } from '../components/common/CalendarPickerModal';
 import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
 import { HistoryScreen } from './HistoryScreen';
+import { formatINR } from '../utils/rupees';
+import { getSurfaces } from '../theme/surfaces';
+import { MASKED_AMOUNT, useBalancesHidden } from '../services/balancePrivacy';
 
 interface TrackerScreenProps {
   onRefresh?: () => Promise<void> | void;
@@ -58,9 +60,11 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
   onOpenCollaborativeSource,
   focusRequest,
 }) => {
-  const { isDark, colors: themeColors } = useTheme();
+  const { isDark } = useTheme();
   const { user } = useAuth();
-  const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
+  const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const surfaces = getSurfaces(isDark);
+  const [balancesHidden] = useBalancesHidden();
 
   // Dynamic Current Date (Refreshes past midnight) & Calendar Selection
   const [todayDate, setTodayDate] = useState(() => startOfLocalDay());
@@ -235,19 +239,12 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
         if (items.length === 0) {
           setDayGroups([]);
         } else {
-          let spentTotal = 0;
-          let incomeTotal = 0;
-          items.forEach((tx) => {
-            // Refunds reduce what was spent; they are not income.
-            if (tx.type === TransactionType.EXPENSE) spentTotal += tx.amount;
-            else if (tx.type === TransactionType.REFUND) spentTotal -= tx.amount;
-            else if (tx.type === TransactionType.INCOME) incomeTotal += tx.amount;
-          });
+          const { spentTotal, incomeTotal } = daySpendTotals(items);
           setDayGroups([
             {
               date: dateKey,
               dateLabel: formatTransactionDateGroup(selectedDate.toISOString()),
-              spentTotal: Math.max(0, Math.round(spentTotal * 100) / 100),
+              spentTotal,
               incomeTotal,
               transactionCount: items.length,
               transactions: items,
@@ -362,8 +359,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
       selectedDate.getMonth() === todayDate.getMonth();
     const isToday = isSameLocalDay(selectedDate, todayDate);
     const monthYearLabel = selectedDate
-      .toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-      .toUpperCase();
+      .toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
     const dayShortLabel = isToday
       ? 'Today'
       : selectedDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
@@ -373,7 +369,6 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
     const netFlow = income - spent;
     const spentPct = income > 0 ? Math.round((spent / income) * 100) : 0;
     const barPct = income > 0 ? Math.min(100, (spent / income) * 100) : 0;
-    const savingsPct = income > 0 ? Math.round(((income - spent) / income) * 100) : 0;
 
     const daysInMonth = new Date(
       selectedDate.getFullYear(),
@@ -392,7 +387,6 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
     const hasLimit = Boolean(goal && goal.monthlyLimit > 0);
     const limitAmount = goal?.monthlyLimit ?? 0;
     const limitRemaining = hasLimit ? limitAmount - spent : 0;
-    const limitUsedPct = hasLimit ? Math.min(100, Math.round((spent / limitAmount) * 100)) : 0;
     const hasNetBalance =
       typeof homeOverview?.accountSummary?.totalBalance === 'number' &&
       Number.isFinite(homeOverview.accountSummary.totalBalance);
@@ -441,7 +435,9 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
     };
   }, [selectedDate, todayDate, monthlyTotals, homeOverview, dayGroups, totalTransactionCount]);
 
-  const [heroSize, setHeroSize] = useState({ width: 358, height: 132 });
+  const tone = trackerHero.statusTone;
+  const toneFill = tone === 'over' || tone === 'warn' ? surfaces.coral : tone === 'moderate' ? surfaces.yellow : surfaces.green;
+  const toneInk = tone === 'over' || tone === 'warn' ? surfaces.coral : tone === 'moderate' ? surfaces.ink : surfaces.green;
 
   return (
     <View style={styles.screen}>
@@ -455,8 +451,8 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
-            colors={[isDark ? '#F58A07' : colors.navyPrimary, colors.bluePrimary]}
-            tintColor={isDark ? '#F58A07' : colors.navyPrimary}
+            colors={[surfaces.ink]}
+            tintColor={surfaces.muted}
             progressBackgroundColor={isDark ? '#000000' : '#FFFFFF'}
           />
         }
@@ -464,216 +460,83 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
         {/* ======================================================== */}
         {/* 1. HEADER                                                */}
         {/* ======================================================== */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.headerCaption}>PERSONAL FINANCE</Text>
-            <Text style={styles.headerTitle}>PE Tracker</Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.historyPill}
-            activeOpacity={0.78}
-            delayPressIn={0}
-            onPress={() => setHistoryModalVisible(true)}
-            accessibilityLabel="Open all transactions history"
-            accessibilityRole="button"
-          >
-            <AppIcon
-              name="ListChecks"
-              size={15}
-              color={isDark ? '#F9AB55' : colors.navyPrimary}
-              strokeWidth={2.2}
-            />
-            <Text style={styles.historyPillText}>History</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* ======================================================== */}
-        {/* 2. COMPACT ROYAL NAVY / OLED SUMMARY HERO CARD           */}
-        {/* ======================================================== */}
-        <View
-          style={styles.heroCard}
-          onLayout={(e) => {
-            const { width, height } = e.nativeEvent.layout;
-            if (width > 0 && height > 0) {
-              setHeroSize((prev) =>
-                Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
-                  ? prev
-                  : { width, height },
-              );
-            }
-          }}
+        <ScreenHeader
+          style={styles.header}
+          title="PE Tracker"
+          eyebrow="Personal expenses"
         >
-          <Svg
-            width={heroSize.width}
-            height={heroSize.height}
-            style={styles.heroBgSvg}
-            pointerEvents="none"
-          >
-            <Defs>
-              <LinearGradient id="trackerHeroBase" x1="0%" y1="0%" x2="100%" y2="100%">
-                <Stop offset="0%" stopColor={isDark ? '#050507' : '#031D44'} />
-                <Stop offset="56%" stopColor={isDark ? '#09090B' : '#06356A'} />
-                <Stop offset="100%" stopColor={isDark ? '#120C07' : '#084887'} />
-              </LinearGradient>
-              <RadialGradient id="trackerHeroGlow" cx="88%" cy="14%" r="60%">
-                <Stop
-                  offset="0%"
-                  stopColor={isDark ? '#F58A07' : '#38BDF8'}
-                  stopOpacity={isDark ? '0.18' : '0.24'}
-                />
-                <Stop offset="100%" stopColor="#000000" stopOpacity="0" />
-              </RadialGradient>
-            </Defs>
-            <Rect x="0" y="0" width={heroSize.width} height={heroSize.height} fill="url(#trackerHeroBase)" />
-            <Rect x="0" y="0" width={heroSize.width} height={heroSize.height} fill="url(#trackerHeroGlow)" />
-          </Svg>
+          <HeaderButton
+            icon="ReceiptText"
+            text="History"
+            small
+            label="Open all transactions history"
+            onPress={() => setHistoryModalVisible(true)}
+          />
+        </ScreenHeader>
 
-          {/* Compact Header: Month Spent + Status Pill */}
-          <View style={styles.heroTopRow}>
-            <View style={styles.heroMainBlock}>
-              <Text style={styles.heroEyebrow}>
-                {trackerHero.monthYearLabel} · SPENT
-              </Text>
-              <Text style={styles.heroMainValue} numberOfLines={1} adjustsFontSizeToFit>
-                ₹{trackerHero.spent.toLocaleString('en-IN')}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.heroBadge,
-                trackerHero.statusTone === 'good'
-                  ? styles.heroBadgeGood
-                  : trackerHero.statusTone === 'moderate'
-                  ? styles.heroBadgeModerate
-                  : trackerHero.statusTone === 'warn'
-                  ? styles.heroBadgeWarn
-                  : trackerHero.statusTone === 'over'
-                  ? styles.heroBadgeOver
-                  : styles.heroBadgeNeutral,
-              ]}
-            >
-              <View
-                style={[
-                  styles.heroBadgeDot,
-                  {
-                    backgroundColor:
-                      trackerHero.statusTone === 'good'
-                        ? '#FDE047'
-                        : trackerHero.statusTone === 'moderate'
-                        ? '#FBBF24'
-                        : trackerHero.statusTone === 'warn'
-                        ? '#F97316'
-                        : trackerHero.statusTone === 'over'
-                        ? '#FB7185'
-                        : isDark
-                        ? '#F9AB55'
-                        : '#7DD3FC',
-                  },
-                ]}
-              />
-              <Text style={styles.heroBadgeText}>{trackerHero.statusLabel}</Text>
-            </View>
-          </View>
+        {/* ======================================================== */}
+        {/* 2. MONTH SUMMARY                                         */}
+        {/* ======================================================== */}
+        <View style={styles.heroCard}>
+          <Text style={styles.heroEyebrow}>Spent in {trackerHero.monthYearLabel}</Text>
+          <Text style={styles.heroMainValue} numberOfLines={1} adjustsFontSizeToFit>
+            ₹{trackerHero.spent.toLocaleString('en-IN')}
+          </Text>
+          <Text style={styles.heroCaption}>
+            {trackerHero.income > 0 ? (
+              <>
+                <Text style={[styles.heroCaptionStrong, { color: toneInk }]}>
+                  {Math.round((trackerHero.spent / trackerHero.income) * 100)}%
+                </Text>{' '}
+                of this month's income
+              </>
+            ) : (
+              <>
+                <Text style={styles.heroCaptionStrong}>₹{trackerHero.dailyAvg.toLocaleString('en-IN')}</Text> a day on
+                average
+              </>
+            )}
+          </Text>
 
           {trackerHero.income > 0 ? (
             <View style={styles.heroProgressTrack}>
               <View
-                style={[
-                  styles.heroProgressFill,
-                  {
-                    width: `${trackerHero.barPct}%`,
-                    backgroundColor:
-                      trackerHero.statusTone === 'over'
-                        ? '#FB7185'
-                        : trackerHero.statusTone === 'warn'
-                        ? '#F97316'
-                        : trackerHero.statusTone === 'moderate'
-                        ? '#FBBF24'
-                        : '#FDE047',
-                  },
-                ]}
+                style={[styles.heroProgressFill, { width: `${trackerHero.barPct}%`, backgroundColor: toneFill }]}
               />
             </View>
-          ) : (
-            <Text style={styles.heroPaceCaption}>
-              ₹{trackerHero.dailyAvg.toLocaleString('en-IN')}/day avg
-            </Text>
-          )}
+          ) : null}
 
-          <View style={styles.heroDivider} />
-
-          {/* 3-Column Footer: Net Balance | Net Spent | Limit (or Income) */}
-          <View style={styles.heroStatsRow}>
+          <View style={styles.heroPanel}>
             <View style={styles.heroStatItem}>
-              <Text style={styles.heroStatLabel} numberOfLines={1}>
-                Net Balance
-              </Text>
-              <Text
-                style={[
-                  styles.heroStatValue,
-                  trackerHero.netBalance < 0 ? styles.heroStatNegative : null,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {trackerHero.netBalance < 0 ? '−' : ''}₹
-                {Math.abs(trackerHero.netBalance).toLocaleString('en-IN')}
+              <Text style={styles.heroStatLabel}>Balance</Text>
+              <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit>
+                {balancesHidden
+                  ? MASKED_AMOUNT
+                  : `${trackerHero.netBalance < 0 ? '−' : ''}₹${formatINR(trackerHero.netBalance)}`}
               </Text>
             </View>
-
             <View style={styles.heroStatDivider} />
-
             <View style={styles.heroStatItem}>
-              <Text style={styles.heroStatLabel} numberOfLines={1}>
-                Net Spent
-              </Text>
-              <Text
-                style={[
-                  styles.heroStatValue,
-                  trackerHero.hasLimit && trackerHero.limitRemaining < 0
-                    ? styles.heroStatNegative
-                    : null,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                ₹{trackerHero.spent.toLocaleString('en-IN')}
+              <Text style={styles.heroStatLabel}>Income</Text>
+              <Text style={styles.heroStatValue} numberOfLines={1} adjustsFontSizeToFit>
+                ₹{trackerHero.income.toLocaleString('en-IN')}
               </Text>
             </View>
-
-            <View style={styles.heroStatDivider} />
-
-            <TouchableOpacity
-              style={styles.heroStatItem}
-              delayPressIn={0}
-              activeOpacity={0.75}
-              onPress={() => setHistoryModalVisible(true)}
-              accessibilityRole="button"
-              accessibilityLabel={
-                trackerHero.hasLimit
-                  ? `Monthly spend limit ₹${trackerHero.limitAmount.toLocaleString('en-IN')}`
-                  : `Monthly income ₹${trackerHero.income.toLocaleString('en-IN')}`
-              }
-            >
-              <Text style={styles.heroStatLabel} numberOfLines={1}>
-                {trackerHero.hasLimit ? 'Limit' : 'Income'}
-              </Text>
-              <Text
-                style={[
-                  styles.heroStatValue,
-                  !trackerHero.hasLimit && styles.heroStatPositive,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                ₹
-                {(trackerHero.hasLimit
-                  ? trackerHero.limitAmount
-                  : trackerHero.income
-                ).toLocaleString('en-IN')}
-              </Text>
-            </TouchableOpacity>
+            {trackerHero.hasLimit ? (
+              <>
+                <View style={styles.heroStatDivider} />
+                <View style={styles.heroStatItem}>
+                  <Text style={styles.heroStatLabel}>{trackerHero.limitRemaining < 0 ? 'Over limit' : 'Limit left'}</Text>
+                  <Text
+                    style={[styles.heroStatValue, trackerHero.limitRemaining < 0 && { color: surfaces.coral }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    ₹{Math.abs(trackerHero.limitRemaining).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </>
+            ) : null}
           </View>
         </View>
 
@@ -716,7 +579,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
             <AppIcon
               name="Plus"
               size={16}
-              color={isDark ? '#F9AB55' : colors.navyPrimary}
+              color={surfaces.onSolid}
               strokeWidth={2.5}
             />
             <Text style={styles.addBtnText}>Transaction</Text>
@@ -741,12 +604,8 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
               size={18}
               color={
                 canGoPrevDay
-                  ? isDark
-                    ? '#FFFFFF'
-                    : colors.navyDeep
-                  : isDark
-                  ? '#3F3F46'
-                  : '#CBD5E1'
+                  ? surfaces.ink
+                  : surfaces.muted
               }
             />
           </TouchableOpacity>
@@ -761,7 +620,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
             <AppIcon
               name="Calendar"
               size={15}
-              color={isDark ? '#F58A07' : colors.navyPrimary}
+              color={surfaces.ink}
             />
             <Text style={styles.dateNavText} numberOfLines={1}>
               {selectedDateHeader}
@@ -769,7 +628,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
             <AppIcon
               name="ChevronDown"
               size={14}
-              color={isDark ? '#A1A1AA' : colors.textSecondary}
+              color={surfaces.muted}
             />
           </TouchableOpacity>
 
@@ -787,12 +646,8 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
               size={18}
               color={
                 canGoNextDay
-                  ? isDark
-                    ? '#FFFFFF'
-                    : colors.navyDeep
-                  : isDark
-                  ? '#3F3F46'
-                  : '#CBD5E1'
+                  ? surfaces.ink
+                  : surfaces.muted
               }
             />
           </TouchableOpacity>
@@ -835,7 +690,7 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
               <StaggerReveal key={group.date || group.dateLabel} index={groupIdx} style={styles.daySection}>
                 {/* Daily Header Summary */}
                 <View style={styles.dayHeaderRow}>
-                  <Text style={styles.dayLabel}>{group.dateLabel.toUpperCase()}</Text>
+                  <Text style={styles.dayLabel}>{group.dateLabel}</Text>
                   <Text style={styles.daySpentTotal}>
                     {group.spentTotal > 0
                       ? `₹${group.spentTotal.toLocaleString('en-IN')} spent`
@@ -845,76 +700,16 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
                   </Text>
                 </View>
 
-                {/* Individual Rounded Transaction Cards (matching TrackerTabSkeleton) */}
                 <View style={styles.txCardsList}>
-                  {group.transactions.map((tx) => {
-                    const catConfig = getCategoryIconConfig(tx.category, isDark);
-                    const isIncome =
-                      tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND ||
-                      tx.type === TransactionType.REIMBURSEMENT || tx.type === TransactionType.CASHBACK;
-                    const isTransfer = tx.type === TransactionType.TRANSFER;
-
-                    return (
-                      <TouchableOpacity
-                        key={tx.id}
-                        style={styles.txCard}
-                        activeOpacity={0.85}
-                        delayPressIn={0}
-                        onLongPress={() => setActionMenuTx(tx)}
-                        delayLongPress={320}
-                      >
-                        <View
-                          style={[
-                            styles.catIconCircle,
-                            { backgroundColor: catConfig.backgroundColor },
-                          ]}
-                        >
-                          <AppIcon
-                            name={catConfig.iconName}
-                            size={18}
-                            color={catConfig.iconColor}
-                          />
-                        </View>
-
-                        <View style={styles.txMain}>
-                          <Text style={styles.txMerchant} numberOfLines={1}>
-                            {tx.merchant || tx.category}
-                          </Text>
-                          <Text style={styles.txMeta} numberOfLines={1}>
-                            {transactionMetaLine(tx, {
-                              title: tx.merchant || tx.category,
-                              showAccount: true,
-                              showNotes: true,
-                            })}
-                          </Text>
-                          {transactionQuietBadges(tx).length > 0 ? (
-                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
-                              {transactionQuietBadges(tx).map((badge) => (
-                                <View key={badge} style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F7', borderWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#CBD5E1' }}>
-                                  <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? 'rgba(255,255,255,0.78)' : '#475569' }} numberOfLines={1}>{badge}</Text>
-                                </View>
-                              ))}
-                            </View>
-                          ) : null}
-                        </View>
-
-                        <View style={styles.txRight}>
-                          <Text
-                            style={[
-                              styles.txAmount,
-                              isIncome
-                                ? styles.txAmountIncome
-                                : isTransfer
-                                ? styles.txAmountTransfer
-                                : styles.txAmountExpense,
-                            ]}
-                          >
-                            ₹{tx.amount.toLocaleString('en-IN')}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {group.transactions.map((tx) => (
+                    <TransactionRow
+                      key={tx.id}
+                      transaction={tx}
+                      isDark={isDark}
+                      onPress={setActionMenuTx}
+                      timeOnly
+                    />
+                  ))}
                 </View>
               </StaggerReveal>
               );
@@ -984,449 +779,150 @@ export const TrackerScreen: React.FC<TrackerScreenProps> = React.memo(({
   );
 });
 
-const createStyles = (themeColors: typeof colors, isDark: boolean) =>
-  StyleSheet.create({
-    screen: {
-      flex: 1,
-      backgroundColor: isDark ? '#000000' : '#F2F3F7',
-    },
-    scrollContent: {
-      paddingHorizontal: 16,
-      paddingTop: 12,
-      paddingBottom: 40,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 16,
-      paddingHorizontal: 2,
-    },
-    headerCaption: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-      letterSpacing: 1.1,
-      marginBottom: 3,
-    },
-    headerTitle: {
-      fontSize: 27,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      letterSpacing: -0.6,
-    },
-    historyPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      height: 36,
-      paddingHorizontal: 14,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#EDF3FA',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-      shadowColor: isDark ? '#000000' : colors.navyPrimary,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
-    },
-    historyPillText: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: isDark ? '#F9AB55' : colors.navyPrimary,
-    },
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: t.page },
+    scrollContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40 },
+    header: { marginBottom: 16 },
+
+    // Month summary
     heroCard: {
-      borderRadius: 20,
-      paddingHorizontal: 16,
-      paddingVertical: 13,
-      marginBottom: 14,
-      overflow: 'hidden',
-      position: 'relative',
-      borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
-      shadowColor: isDark ? '#000000' : '#031D44',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0.3 : 0.18,
-      shadowRadius: 14,
-      elevation: isDark ? 0 : 4,
-    },
-    heroBgSvg: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-    },
-    heroTopRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 10,
-    },
-    heroMainBlock: {
-      flex: 1,
-      minWidth: 0,
-    },
-    heroEyebrow: {
-      fontSize: 9.5,
-      fontWeight: '800',
-      letterSpacing: 1.0,
-      color: 'rgba(255, 255, 255, 0.62)',
-      marginBottom: 2,
-    },
-    heroBadge: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: 999,
+      backgroundColor: t.card,
+      borderRadius: 28,
       borderWidth: 1,
+      borderColor: t.cardBorder,
+      padding: 10,
+      paddingTop: 18,
+      marginBottom: 14,
     },
-    heroBadgeGood: {
-      backgroundColor: 'rgba(253, 224, 71, 0.16)',
-      borderColor: 'rgba(253, 224, 71, 0.38)',
-    },
-    heroBadgeModerate: {
-      backgroundColor: 'rgba(251, 191, 36, 0.18)',
-      borderColor: 'rgba(251, 191, 36, 0.42)',
-    },
-    heroBadgeWarn: {
-      backgroundColor: 'rgba(249, 115, 22, 0.2)',
-      borderColor: 'rgba(249, 115, 22, 0.44)',
-    },
-    heroBadgeOver: {
-      backgroundColor: 'rgba(244, 63, 94, 0.2)',
-      borderColor: 'rgba(251, 113, 133, 0.45)',
-    },
-    heroBadgeNeutral: {
-      backgroundColor: 'rgba(255, 255, 255, 0.1)',
-      borderColor: 'rgba(255, 255, 255, 0.18)',
-    },
-    heroBadgeDot: {
-      width: 5.5,
-      height: 5.5,
-      borderRadius: 3,
-    },
-    heroBadgeText: {
-      fontSize: 10.5,
-      fontWeight: '700',
-      color: '#FFFFFF',
-    },
+    heroEyebrow: { fontSize: 15, fontWeight: '600', color: t.muted, textAlign: 'center' },
     heroMainValue: {
-      fontSize: 23,
-      fontWeight: '900',
-      color: '#FFFFFF',
-      letterSpacing: -0.6,
+      marginTop: 3,
+      fontSize: 34,
+      lineHeight: 42,
+      fontWeight: '700',
+      letterSpacing: -0.9,
+      color: t.ink,
+      textAlign: 'center',
       fontVariant: ['tabular-nums'],
     },
+    heroCaption: { marginTop: 2, fontSize: 14, lineHeight: 20, color: t.muted, textAlign: 'center' },
+    heroCaptionStrong: { fontWeight: '700', color: t.ink },
     heroProgressTrack: {
-      height: 4,
-      borderRadius: 999,
-      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      height: 12,
+      borderRadius: 6,
+      marginTop: 14,
+      marginHorizontal: 8,
+      backgroundColor: t.track,
       overflow: 'hidden',
-      marginTop: 9,
     },
-    heroProgressFill: {
-      height: '100%',
-      borderRadius: 999,
-    },
-    heroPaceCaption: {
-      marginTop: 4,
-      fontSize: 10.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.65)',
-      fontVariant: ['tabular-nums'],
-    },
-    heroDivider: {
-      height: 1,
-      backgroundColor: 'rgba(255, 255, 255, 0.12)',
-      marginVertical: 10,
-    },
-    heroStatsRow: {
+    heroProgressFill: { height: '100%', borderRadius: 6 },
+    heroPanel: {
       flexDirection: 'row',
       alignItems: 'center',
+      marginTop: 16,
+      paddingVertical: 13,
+      paddingHorizontal: 6,
+      borderRadius: 20,
+      backgroundColor: t.panel,
     },
-    heroStatItem: {
+    heroStatItem: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
+    heroStatDivider: { width: 1, height: 30, backgroundColor: t.hairline },
+    heroStatLabel: { fontSize: 13, color: t.muted, marginBottom: 2 },
+    heroStatValue: { fontSize: 16, fontWeight: '700', color: t.ink, fontVariant: ['tabular-nums'] },
+
+    // Search, add, day picker
+    actionRow: { flexDirection: 'row', gap: 10, marginBottom: 12, alignItems: 'center' },
+    searchBar: {
       flex: 1,
-      alignItems: 'flex-start',
-      paddingHorizontal: 2,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      height: 50,
+      borderRadius: 25,
+      paddingHorizontal: 18,
+      backgroundColor: t.control,
     },
-    heroStatDivider: {
-      width: 1,
-      height: 24,
-      backgroundColor: 'rgba(255, 255, 255, 0.12)',
-      marginHorizontal: 10,
+    searchInput: { flex: 1, minWidth: 0, fontSize: 15, color: t.ink, padding: 0 },
+    addBtn: {
+      height: 50,
+      borderRadius: 25,
+      paddingHorizontal: 18,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: t.solid,
     },
-    heroStatLabel: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.6)',
-      marginBottom: 1,
-    },
-    heroStatValue: {
-      fontSize: 13.5,
-      fontWeight: '800',
-      color: '#FFFFFF',
-      fontVariant: ['tabular-nums'],
-    },
-    heroStatPositive: {
-      color: '#6EE7B7',
-    },
-    heroStatNegative: {
-      color: '#FDA4AF',
-    },
+    addBtnText: { fontSize: 15, fontWeight: '600', color: t.onSolid },
     dateNavBar: {
       flexDirection: 'row',
       alignItems: 'center',
       alignSelf: 'center',
-      maxWidth: '88%',
-      backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
-      borderRadius: 999,
+      maxWidth: '100%',
+      gap: 4,
       height: 48,
-      paddingHorizontal: 6,
-      gap: 2,
+      borderRadius: 24,
+      paddingHorizontal: 5,
       marginBottom: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#031D44',
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.06,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      backgroundColor: t.control,
     },
     dateNavArrow: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F3F6FC',
+      backgroundColor: t.panel,
     },
-    dateNavArrowDisabled: {
-      opacity: 0.45,
-    },
+    dateNavArrowDisabled: { opacity: 0.4 },
     dateNavCenter: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       flexShrink: 1,
-      gap: 5,
-      paddingHorizontal: 6,
-      paddingVertical: 8,
+      gap: 7,
+      height: 42,
+      paddingHorizontal: 8,
     },
-    dateNavText: {
-      fontSize: 12.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#031D44',
-    },
-    actionRow: {
-      flexDirection: 'row',
-      gap: 10,
-      marginBottom: 16,
-      alignItems: 'center',
-    },
-    searchBar: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
-      borderRadius: 999,
-      paddingHorizontal: 16,
-      height: 48,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#031D44',
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.05,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
-      gap: 10,
-    },
-    searchInput: {
-      flex: 1,
-      fontSize: 13.5,
-      color: isDark ? '#FFFFFF' : '#031D44',
-      padding: 0,
-    },
-    addBtn: {
-      height: 48,
-      paddingHorizontal: 16,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#EDF3FA',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 5,
-      shadowColor: isDark ? '#000000' : colors.navyPrimary,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
-    },
-    addBtnText: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#F9AB55' : colors.navyPrimary,
-    },
-    transactionsContainer: {
-      marginTop: 2,
-    },
-    daySection: {
-      marginBottom: 16,
-    },
+    dateNavText: { fontSize: 15, fontWeight: '600', color: t.ink },
+
+    // Day list
+    transactionsContainer: { marginTop: 2 },
+    daySection: { marginBottom: 16 },
     dayHeaderRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 8,
       paddingHorizontal: 4,
-    },
-    dayLabel: {
-      fontSize: 11,
-      fontWeight: '800',
-      letterSpacing: 1.0,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-    },
-    daySpentTotal: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: isDark ? 'rgba(255, 255, 255, 0.45)' : '#64748B',
-      fontVariant: ['tabular-nums'],
-    },
-    txCardsList: {
-      gap: 10,
-    },
-    txCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      padding: 14,
-      backgroundColor: isDark ? '#0D0D0D' : '#FFFFFF',
-      borderRadius: 16,
-      borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? '#1C1C1C' : 'transparent',
-    },
-    catIconCircle: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    txMain: {
-      flex: 1,
-      minWidth: 0,
-      justifyContent: 'center',
-    },
-    txMerchant: {
-      fontSize: 14.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      marginBottom: 2,
-    },
-    txMeta: {
-      fontSize: 11.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-    },
-    txRight: {
-      alignItems: 'flex-end',
-      justifyContent: 'center',
-      marginLeft: 8,
-      flexShrink: 0,
-    },
-    txAmount: {
-      fontSize: 14.5,
-      fontWeight: '800',
-      fontVariant: ['tabular-nums'],
-    },
-    txAmountExpense: {
-      color: isDark ? '#FFFFFF' : '#031D44',
-    },
-    txAmountIncome: {
-      color: '#16A34A',
-    },
-    txAmountTransfer: {
-      color: isDark ? '#F58A07' : colors.navyPrimary,
-    },
-    txActionsRow: {
-      flexDirection: 'row',
-      gap: 8,
-    },
-    actionBtn: {
-      padding: 2,
-    },
-    viewAllRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 13,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
-      marginTop: 6,
-    },
-    viewAllText: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#F58A07' : colors.navyPrimary,
-    },
-    centerContainer: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: 50,
-    },
-    loadingText: {
-      marginTop: 10,
-      fontSize: 13,
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    errorTitle: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      marginTop: 10,
-      marginBottom: 4,
-    },
-    errorSubtitle: {
-      fontSize: 12,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
       marginBottom: 12,
     },
+    dayLabel: { fontSize: 16, fontWeight: '500', color: t.ink },
+    daySpentTotal: { fontSize: 13, color: t.muted, fontVariant: ['tabular-nums'] },
+    txCardsList: { gap: TRANSACTION_ROW_GAP },
+
+    // Empty and error
+    centerContainer: { alignItems: 'center', paddingVertical: 50 },
+    errorTitle: { fontSize: 16, fontWeight: '700', color: t.ink, marginTop: 10, marginBottom: 4 },
+    errorSubtitle: { fontSize: 14, color: t.muted, marginBottom: 14, textAlign: 'center' },
     retryBtn: {
-      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
-      paddingHorizontal: 20,
-      paddingVertical: 9,
-      borderRadius: 999,
+      height: 46,
+      borderRadius: 23,
+      paddingHorizontal: 24,
+      justifyContent: 'center',
+      backgroundColor: t.solid,
     },
-    retryBtnText: {
-      color: isDark ? '#000000' : '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '800',
-    },
+    retryBtnText: { color: t.onSolid, fontSize: 15, fontWeight: '700' },
     emptyContainer: {
       alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: 60,
-      paddingHorizontal: 30,
+      borderRadius: 28,
+      backgroundColor: t.card,
+      paddingVertical: 36,
+      paddingHorizontal: 26,
     },
-    emptyTitle: {
-      fontSize: 16,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      marginTop: 12,
-      marginBottom: 4,
-    },
-    emptySubtitle: {
-      fontSize: 12.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-      textAlign: 'center',
-      lineHeight: 18,
-    },
-    bottomSpacer: {
-      height: 60,
-    },
+    emptyTitle: { fontSize: 17, fontWeight: '700', color: t.ink, marginTop: 12, marginBottom: 4 },
+    emptySubtitle: { fontSize: 14, lineHeight: 20, color: t.muted, textAlign: 'center' },
+    bottomSpacer: { height: 60 },
   });
+};

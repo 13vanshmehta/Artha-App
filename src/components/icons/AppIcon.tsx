@@ -96,6 +96,13 @@ import {
   Camera,
   ArrowLeft,
   BellOff,
+  Fuel,
+  Pill,
+  ShoppingBasket,
+  Dumbbell,
+  HandCoins,
+  TrendingUp,
+  Briefcase,
   LucideProps,
 } from 'lucide-react-native';
 
@@ -194,7 +201,14 @@ export type AppIconName =
   | 'FlashlightOff'
   | 'Camera'
   | 'ArrowLeft'
-  | 'BellOff';
+  | 'BellOff'
+  | 'Fuel'
+  | 'Pill'
+  | 'ShoppingBasket'
+  | 'Dumbbell'
+  | 'HandCoins'
+  | 'TrendingUp'
+  | 'Briefcase';
 
 const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Home,
@@ -292,6 +306,13 @@ const ICON_MAP: Record<AppIconName, React.FC<LucideProps>> = {
   Camera,
   ArrowLeft,
   BellOff,
+  Fuel,
+  Pill,
+  ShoppingBasket,
+  Dumbbell,
+  HandCoins,
+  TrendingUp,
+  Briefcase,
 };
 
 export interface AppIconProps {
@@ -299,6 +320,8 @@ export interface AppIconProps {
   size?: number;
   color?: string;
   strokeWidth?: number;
+  /** Colour inside the outline. */
+  fill?: string;
 }
 
 export const AppIcon: React.FC<AppIconProps> = ({
@@ -306,7 +329,8 @@ export const AppIcon: React.FC<AppIconProps> = ({
   size = 20,
   color = colors.navyDeep,
   strokeWidth = 2,
+  fill = 'none',
 }) => {
   const IconComponent = ICON_MAP[name] || CircleHelp;
-  return <IconComponent size={size} color={color} strokeWidth={strokeWidth} />;
+  return <IconComponent size={size} color={color} strokeWidth={strokeWidth} fill={fill} />;
 };

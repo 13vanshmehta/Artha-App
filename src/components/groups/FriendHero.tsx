@@ -2,7 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { ConnectionStatus, FriendDetailView } from '../../api/groupsTypes';
 import { formatPaise } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
@@ -87,11 +88,11 @@ export const FriendHero: React.FC<FriendHeroProps> = ({
       : { value: 'Settled', label: 'Balance' },
   ];
 
-  const glass = isDark ? 'rgba(255,255,255,0.07)' : '#FFFFFF';
-  const glassBorder = isDark ? 'rgba(255,255,255,0.12)' : '#DCE3F0';
-  const primaryBg = isDark ? '#FFFFFF' : '#031D44';
-  const primaryText = isDark ? '#0F172A' : '#FFFFFF';
-  const iconTint = isDark ? '#F9AB55' : '#084887';
+  const glass = getSurfaces(isDark).panel;
+  const glassBorder = getSurfaces(isDark).cardBorder;
+  const primaryBg = c.accent;
+  const primaryText = c.onAccent;
+  const iconTint = getSurfaces(isDark).ink;
 
   const round = (size: number) => ({
     width: size,
@@ -158,8 +159,8 @@ export const FriendHero: React.FC<FriendHeroProps> = ({
       <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
         <Defs>
           <RadialGradient id="friendGlowCool" cx="50%" cy="42%" r="50%">
-            <Stop offset="0" stopColor={isDark ? '#3B4A5E' : '#D6E4F5'} stopOpacity={isDark ? 0.55 : 0.95} />
-            <Stop offset="1" stopColor={isDark ? '#3B4A5E' : '#D6E4F5'} stopOpacity={0} />
+            <Stop offset="0" stopColor={isDark ? '#3B4A5E' : '#EDEDF2'} stopOpacity={isDark ? 0.55 : 0.95} />
+            <Stop offset="1" stopColor={isDark ? '#3B4A5E' : '#EDEDF2'} stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="friendGlowWarm" cx="64%" cy="30%" r="28%">
             <Stop offset="0" stopColor={isDark ? '#F9AB55' : '#FBE3CC'} stopOpacity={isDark ? 0.12 : 0.7} />
@@ -221,7 +222,7 @@ export const FriendHero: React.FC<FriendHeroProps> = ({
           <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={RING} height={RING}>
             <Defs>
               <LinearGradient id="friendRing" x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0" stopColor={isDark ? '#F9AB55' : '#084887'} />
+                <Stop offset="0" stopColor={getSurfaces(isDark).ink} />
                 <Stop offset="1" stopColor={isDark ? '#7DD3FC' : '#7FB5EA'} />
               </LinearGradient>
             </Defs>

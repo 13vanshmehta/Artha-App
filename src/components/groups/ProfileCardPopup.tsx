@@ -13,7 +13,8 @@ import {
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Modal } from '../common/Modal';
 import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { ConnectionStatus } from '../../api/groupsTypes';
 import { Avatar } from './GroupsSharedUI';
 
@@ -132,7 +133,7 @@ export const ProfileCardPopup: React.FC<ProfileCardPopupProps> = ({
             <Text
               style={[
                 styles.eyebrowText,
-                { color: isDark ? '#FFFFFF' : '#0F172A' },
+                { color: getSurfaces(isDark).ink },
               ]}
             >
               PROFILE CARD

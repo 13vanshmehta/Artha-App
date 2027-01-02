@@ -11,12 +11,11 @@ import {
 } from 'react-native';
 import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Palette } from '../theme/colors';
-import { useThemedStyles } from '../theme/useThemedStyles';
+import { getSurfaces } from '../theme/surfaces';
 import { useTheme } from '../context/ThemeContext';
 import { AppIcon } from '../components/icons/AppIcon';
 import { toast } from '../context/ToastContext';
-import { NotificationItem } from '../services/notificationService';
+import { NotificationItem, computeDateGroup } from '../services/notificationService';
 
 declare const process: {
   env: Record<string, string | undefined>;
@@ -48,10 +47,9 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onClearAll,
   onOpenNotification,
 }) => {
-  const { isDark, colors: c } = useTheme();
-  const styles = useThemedStyles(makeStyles);
+  const { isDark } = useTheme();
+  const s = getSurfaces(isDark);
   const insets = useSafeAreaInsets();
-  const [activeDeleteId, setActiveDeleteId] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
 
   // Seeing the list counts as reading it: everything is marked read on open.
@@ -89,29 +87,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     return animMap[id];
   };
 
-  // Group notifications dynamically by dateGroup
+  // Grouped by when they arrived, newest first. Worked out from the date, so
+  // something saved yesterday as "Today" moves on.
   const groups = useMemo(() => {
-    const set = new Set<string>();
-    notifications.forEach((n) => {
-      if (n.dateGroup) {
-        set.add(n.dateGroup);
-      }
-    });
-    return Array.from(set).sort((a, b) => {
-      const score = (g: string) => {
-        if (g.startsWith('Today')) return 0;
-        if (g.startsWith('Yesterday')) return 1;
-        if (g.startsWith('Earlier')) return 2;
-        if (g.startsWith('Older')) return 3;
-        return 4;
-      };
-      return score(a) - score(b);
-    });
+    const byTitle = new Map<string, NotificationItem[]>();
+    for (const n of [...notifications].sort((a, b) => b.createdAt - a.createdAt)) {
+      const title = computeDateGroup(n.createdAt).split(',')[0];
+      byTitle.set(title, [...(byTitle.get(title) ?? []), n]);
+    }
+    return [...byTitle].map(([title, items]) => ({ title, items }));
   }, [notifications]);
-
-  const handleToggleDelete = (id: string) => {
-    setActiveDeleteId((prev) => (prev === id ? null : id));
-  };
 
   // Animate single notification tile left to right off-screen
   const handleDeleteSingle = (id: string) => {
@@ -170,180 +155,134 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     });
   };
 
+  const clearDisabled = notifications.length === 0 || isClearing;
+
   return (
-    <BottomSheetModal visible={visible} onClose={onClose} height="84%" maxHeight="90%">
-      <View
-        style={[
-          styles.container,
-          {
-            paddingBottom: insets.bottom,
-          },
-        ]}
-      >
-        {/* ======================================================== */}
-        {/* HEADER: BACK ARROW, TITLE, CLEAR ALL GLASSY BUTTON       */}
-        {/* ======================================================== */}
+    <BottomSheetModal visible={visible} onClose={onClose} height="88%" maxHeight="90%">
+      <View style={[styles.container, { backgroundColor: s.page }]}>
         <View style={styles.header}>
+          <Text style={[styles.headerTitle, { color: s.ink }]} accessibilityRole="header">
+            Notifications
+          </Text>
           <TouchableOpacity
-            style={styles.backBtn}
+            style={[styles.backBtn, { backgroundColor: s.control }]}
             onPress={onClose}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            hitSlop={8}
             accessibilityLabel="Go Back"
             accessibilityRole="button"
             delayPressIn={0}
           >
-            <AppIcon name="ChevronLeft" size={26} color={c.textPrimary} strokeWidth={2.2} />
+            <AppIcon name="ChevronLeft" size={18} color={s.ink} />
           </TouchableOpacity>
-
-          <Text style={styles.headerTitle}>Notifications</Text>
-
           <TouchableOpacity
-            style={[
-              styles.clearAllBtn,
-              (notifications.length === 0 || isClearing) && styles.clearAllBtnDisabled,
-            ]}
+            style={[styles.clearAllBtn, { backgroundColor: s.control, opacity: clearDisabled ? 0.45 : 1 }]}
             onPress={handleClearAll}
-            disabled={notifications.length === 0 || isClearing}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            disabled={clearDisabled}
+            hitSlop={8}
             activeOpacity={0.7}
             accessibilityLabel="Clear All Notifications"
             accessibilityRole="button"
             delayPressIn={0}
           >
-            <AppIcon
-              name="Trash2"
-              size={13}
-              color={notifications.length === 0 || isClearing ? '#94A3B8' : '#EF4444'}
-              strokeWidth={2.4}
-            />
-            <Text
-              style={[
-                styles.clearAllBtnText,
-                (notifications.length === 0 || isClearing) && styles.clearAllBtnTextDisabled,
-              ]}
-            >
-              Clear All
-            </Text>
+            <Text style={[styles.clearAllText, { color: s.ink }]}>Clear all</Text>
           </TouchableOpacity>
         </View>
 
-        {/* ======================================================== */}
-        {/* NOTIFICATIONS LIST                                       */}
-        {/* ======================================================== */}
         {notifications.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <View style={styles.emptyIconCircle}>
-              <AppIcon name="Bell" size={36} color="#94A3B8" />
+          <View style={styles.emptyWrap}>
+            <View style={[styles.empty, { backgroundColor: s.card, borderColor: s.cardBorder }]}>
+              <View style={[styles.emptyIcon, { backgroundColor: s.panel }]}>
+                <AppIcon name="Bell" size={24} color={s.ink} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: s.ink }]}>No notifications yet</Text>
+              <Text style={[styles.emptyText, { color: s.muted }]}>
+                Updates about your expenses, groups and friends will appear here.
+              </Text>
             </View>
-            <Text style={styles.emptyTitle}>No notifications yet</Text>
-            <Text style={styles.emptySubtitle}>
-              You're all caught up with your expenses, budgets, and shared group alerts.
-            </Text>
           </View>
         ) : (
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 28 }}
           >
-            {groups.map((group) => {
-              const itemsInGroup = notifications.filter(
-                (n) => n.dateGroup === group,
-              );
-              if (itemsInGroup.length === 0) return null;
-
-              return (
-                <View key={group} style={styles.groupSection}>
-                  {/* Date Section Header */}
-                  <Text style={styles.groupHeader}>{group}</Text>
-
-                  {/* List of Notification Rows */}
-                  <View style={styles.groupList}>
-                    {itemsInGroup.map((item) => {
-                      const isDeleteActive = activeDeleteId === item.id;
-                      const anims = getAnim(item.id);
-
-                      return (
-                        <Animated.View
-                          key={item.id}
-                          style={[
-                            styles.notificationRowWrapper,
-                            isDeleteActive && styles.rowWrapperActive,
-                            {
-                              transform: [{ translateX: anims.translateX }],
-                              opacity: anims.opacity,
-                            },
-                          ]}
+            {groups.map((group) => (
+              <View key={group.title}>
+                <Text style={[styles.groupHeader, { color: s.ink }]} accessibilityRole="header">
+                  {group.title}
+                </Text>
+                <View style={{ gap: 10 }}>
+                  {group.items.map((item) => {
+                    const anims = getAnim(item.id);
+                    const isNew = !item.read || newThisVisit.has(item.id);
+                    // Under "Earlier this week" and "Older" the day matters more than the time.
+                    const when =
+                      group.title === 'Today' || group.title === 'Yesterday'
+                        ? item.timestamp
+                        : new Date(item.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+                    return (
+                      <Animated.View
+                        key={item.id}
+                        style={{ transform: [{ translateX: anims.translateX }], opacity: anims.opacity }}
+                      >
+                        <TouchableOpacity
+                          style={[styles.bar, { backgroundColor: s.card, borderColor: s.cardBorder }]}
+                          activeOpacity={0.7}
+                          delayPressIn={0}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            if (!item.read) onMarkAsRead(item.id);
+                            onOpenNotification?.(item);
+                          }}
                         >
-                          <TouchableOpacity
+                          <View
                             style={[
-                              styles.notificationRow,
-                              (!item.read || newThisVisit.has(item.id)) && styles.notificationRowUnread,
+                              styles.icon,
+                              { backgroundColor: /^#[0-9a-f]{6}$/i.test(item.iconColor) ? `${item.iconColor}22` : s.control },
                             ]}
-                            activeOpacity={0.7}
-                            onPress={() => {
-                              if (!item.read) onMarkAsRead(item.id);
-                              onOpenNotification?.(item);
-                            }}
-                            onLongPress={() => handleToggleDelete(item.id)}
-                            delayPressIn={0}
                           >
-                            {/* Category Icon */}
-                            <View
-                              style={[
-                                styles.iconBox,
-                                { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : item.iconBg },
-                              ]}
-                            >
-                              <AppIcon
-                                name={item.iconName}
-                                size={18}
-                                color={item.iconColor}
+                            <AppIcon name={item.iconName} size={20} color={item.iconColor} />
+                            {isNew ? (
+                              <View
+                                style={[styles.newDot, { borderColor: s.card }]}
+                                accessibilityLabel="New"
+                                testID={`notification-new-${item.id}`}
                               />
-                            </View>
+                            ) : null}
+                          </View>
 
-                            {/* Notification Content */}
-                            <View style={styles.contentBox}>
-                              <View style={styles.titleRow}>
-                                <Text
-                                  style={[
-                                    styles.itemTitle,
-                                    (!item.read || newThisVisit.has(item.id)) && styles.itemTitleUnread,
-                                  ]}
-                                  numberOfLines={2}
-                                >
-                                  {item.title}
-                                </Text>
-                                <Text style={styles.timestampText}>
-                                  {item.timestamp}
-                                </Text>
-                              </View>
-                              <Text style={styles.itemMessage} numberOfLines={2}>
+                          <View style={styles.middle}>
+                            <Text
+                              style={[styles.title, { color: s.ink, fontWeight: isNew ? '700' : '600' }]}
+                              numberOfLines={2}
+                            >
+                              {item.title}
+                            </Text>
+                            {item.message ? (
+                              <Text style={[styles.message, { color: s.muted }]} numberOfLines={2}>
                                 {item.message}
                               </Text>
-                            </View>
+                            ) : null}
+                          </View>
 
-                            {/* Trash Icon Button with Left-to-Right Slide Animation */}
+                          <View style={styles.side}>
+                            <Text style={[styles.when, { color: s.muted }]}>{when}</Text>
                             <TouchableOpacity
-                              style={styles.deleteBtn}
                               onPress={() => handleDeleteSingle(item.id)}
-                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              hitSlop={12}
+                              accessibilityRole="button"
                               accessibilityLabel="Delete notification"
                               delayPressIn={0}
                             >
-                              <AppIcon
-                                name="Trash2"
-                                size={16}
-                                color="#EF4444"
-                              />
+                              <AppIcon name="Trash2" size={16} color={s.muted} />
                             </TouchableOpacity>
-                          </TouchableOpacity>
-                        </Animated.View>
-                      );
-                    })}
-                  </View>
+                          </View>
+                        </TouchableOpacity>
+                      </Animated.View>
+                    );
+                  })}
                 </View>
-              );
-            })}
+              </View>
+            ))}
           </ScrollView>
         )}
       </View>
@@ -351,169 +290,73 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   );
 };
 
-const makeStyles = (c: Palette, isDark: boolean) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: c.background,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      backgroundColor: c.background,
-    },
-    backBtn: {
-      padding: 4,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    headerTitle: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: c.textPrimary,
-      letterSpacing: -0.3,
-    },
-    clearAllBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 11,
-      paddingVertical: 6,
-      borderRadius: 16,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      shadowColor: isDark ? 'transparent' : '#000000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.06,
-      shadowRadius: 4,
-      elevation: isDark ? 0 : 2,
-    },
-    clearAllBtnDisabled: {
-      opacity: 0.45,
-      backgroundColor: isDark ? '#000000' : 'rgba(241, 245, 249, 0.60)',
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.50)',
-    },
-    clearAllBtnText: {
-      fontSize: 12.5,
-      fontWeight: '700',
-      color: '#EF4444',
-      letterSpacing: -0.2,
-    },
-    clearAllBtnTextDisabled: {
-      color: c.textMuted,
-    },
-    listContent: {
-      paddingHorizontal: 16,
-      paddingBottom: 40,
-    },
-    groupSection: {
-      marginTop: 20,
-    },
-    groupHeader: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: c.textSecondary,
-      marginBottom: 10,
-      letterSpacing: 0.1,
-    },
-    groupList: {
-      backgroundColor: c.background,
-    },
-    notificationRowWrapper: {
-      borderRadius: 12,
-      marginVertical: 2,
-    },
-    rowWrapperActive: {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC',
-    },
-    notificationRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      paddingVertical: 12,
-      paddingHorizontal: 8,
-      borderRadius: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC',
-    },
-    notificationRowUnread: {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F8FAFC',
-    },
-    iconBox: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 12,
-      marginTop: 2,
-    },
-    contentBox: {
-      flex: 1,
-      marginRight: 8,
-    },
-    titleRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      marginBottom: 3,
-    },
-    itemTitle: {
-      fontSize: 13.5,
-      fontWeight: '500',
-      color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#334155',
-      flex: 1,
-      marginRight: 8,
-      lineHeight: 18,
-    },
-    itemTitleUnread: {
-      fontWeight: '700',
-      color: c.textPrimary,
-    },
-    timestampText: {
-      fontSize: 11,
-      color: c.textMuted,
-      fontWeight: '500',
-    },
-    itemMessage: {
-      fontSize: 12,
-      color: c.textSecondary,
-      lineHeight: 16,
-    },
-    deleteBtn: {
-      padding: 6,
-      marginTop: 2,
-    },
-    emptyContainer: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 32,
-    },
-    emptyIconCircle: {
-      width: 72,
-      height: 72,
-      borderRadius: 36,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 16,
-    },
-    emptyTitle: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: c.textPrimary,
-      marginBottom: 8,
-    },
-    emptySubtitle: {
-      fontSize: 13.5,
-      color: c.textSecondary,
-      textAlign: 'center',
-      lineHeight: 20,
-    },
-  });
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
+  // Centred on the sheet, whatever the width of the buttons beside it.
+  headerTitle: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    textAlign: 'center',
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  backBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  clearAllBtn: { height: 36, borderRadius: 18, paddingHorizontal: 14, justifyContent: 'center' },
+  clearAllText: { fontSize: 13.5, fontWeight: '600' },
+  groupHeader: {
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    paddingHorizontal: 4,
+    paddingTop: 16,
+    paddingBottom: 10,
+  },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    borderWidth: 1,
+    borderRadius: 34,
+    paddingLeft: 14,
+    paddingRight: 18,
+    paddingVertical: 13,
+  },
+  icon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  newDot: {
+    position: 'absolute',
+    top: -1,
+    right: -1,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2,
+    backgroundColor: '#D9392B',
+  },
+  middle: { flex: 1, minWidth: 0 },
+  title: { fontSize: 15, lineHeight: 20, letterSpacing: -0.2 },
+  message: { fontSize: 13, lineHeight: 18, marginTop: 2 },
+  side: { alignItems: 'flex-end', gap: 10 },
+  when: { fontSize: 12.5 },
+  emptyWrap: { paddingHorizontal: 16, paddingTop: 12 },
+  empty: { borderRadius: 28, borderWidth: 1, padding: 24, alignItems: 'center', gap: 8 },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.3 },
+  emptyText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
+});

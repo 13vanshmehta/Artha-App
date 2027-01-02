@@ -9,7 +9,8 @@ import {
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
 import {useRequests} from './RequestSheet';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -715,9 +716,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                               paddingVertical: 5,
                               borderRadius: 999,
                               backgroundColor: !isSimplified
-                                ? isDark
-                                  ? '#FFFFFF'
-                                  : c.navyPrimary
+                                ? getSurfaces(isDark).ink
                                 : 'transparent',
                             }}
                             delayPressIn={0}
@@ -727,9 +726,7 @@ export const SmartSettleScreen: React.FC<SmartSettleScreenProps> = ({
                                 fontSize: 12,
                                 fontWeight: '700',
                                 color: !isSimplified
-                                  ? isDark
-                                    ? '#000000'
-                                    : '#FFFFFF'
+                                  ? getSurfaces(isDark).page
                                   : c.textMuted,
                               }}
                             >

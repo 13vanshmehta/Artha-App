@@ -21,7 +21,7 @@ import {
 import { colors } from '../../theme/colors';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
-import { getCategoryIconConfig } from '../icons/categoryIcons';
+import { CategoryBadge } from '../icons/CategoryBadge';
 
 export type InsightsSheetRequest =
   | { kind: 'CALCULATION' }
@@ -200,7 +200,7 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
           </Text>
         </View>
         <View style={[styles.listRow, styles.rowBorder]}>
-          <Text style={styles.rowMuted}>Refunds deducted</Text>
+          <Text style={styles.rowMuted}>Refunds and paybacks</Text>
           <Text style={[styles.rowBold, refunds > 0n && styles.greenText]}>
             {refunds > 0n
               ? `−${formatMinorINR(refunds, { currency, absolute: true })}`
@@ -804,35 +804,20 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
             </Text>
             <View style={styles.box}>
               {items.map((entry, idx) => {
-                const isRefund = entry.type === 'REFUND';
+                const isReimbursement = entry.type === 'REIMBURSEMENT';
+                const isRefund = entry.type === 'REFUND' || isReimbursement;
                 const amt = isRefund
                   ? parseMinorBigInt(entry.refundMinor)
                   : parseMinorBigInt(entry.purchaseMinor) > 0n
                     ? parseMinorBigInt(entry.purchaseMinor)
                     : parseMinorBigInt(entry.incomeMinor);
-                const catCfg = getCategoryIconConfig(entry.categoryLabel, isDark);
 
                 return (
                   <View
                     key={entry.id}
                     style={[styles.entryRow, idx > 0 && styles.rowBorder]}
                   >
-                    <View
-                      style={[
-                        styles.entryIconBox,
-                        {
-                          backgroundColor: isRefund
-                            ? palette.greenBg
-                            : catCfg.backgroundColor,
-                        },
-                      ]}
-                    >
-                      <AppIcon
-                        name={isRefund ? 'RotateCcw' : (catCfg.iconName as any)}
-                        size={17}
-                        color={isRefund ? palette.green : catCfg.iconColor}
-                      />
-                    </View>
+                    <CategoryBadge category={entry.categoryLabel} isDark={isDark} size={42} />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text style={styles.rowBold} numberOfLines={1}>
                         {entry.payee}
@@ -847,13 +832,16 @@ export const InsightsEvidenceSheet: React.FC<InsightsEvidenceSheetProps> = ({
                       ) : null}
                       {entry.refundOf ? (
                         <Text style={[styles.entryMeta, styles.greenText]}>
-                          Refund of {entry.refundOf.payee} ({formatShortLocalDate(entry.refundOf.localDate)})
+                          {isReimbursement ? 'Paid back for' : 'Refund of'} {entry.refundOf.payee} ({formatShortLocalDate(entry.refundOf.localDate)})
+                          {entry.receivedLocalDate
+                            ? ` · received ${formatShortLocalDate(entry.receivedLocalDate)}`
+                            : ''}
                           {entry.refundOf.isDeleted ? ' · removed' : ''}
                         </Text>
                       ) : null}
                       {entry.linkedRefunds.length > 0 ? (
                         <Text style={[styles.entryMeta, styles.greenText]}>
-                          Refunded{' '}
+                          Got back{' '}
                           {entry.linkedRefunds
                             .map(
                               (r) =>
@@ -1196,14 +1184,6 @@ const createStyles = (p: ReturnType<typeof getPalette>, isDark: boolean) =>
       alignItems: 'flex-start',
       gap: 11,
       paddingVertical: 12,
-    },
-    entryIconBox: {
-      width: 36,
-      height: 36,
-      borderRadius: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 1,
     },
     entryMeta: {
       fontSize: 12,

@@ -2,6 +2,8 @@ import React from 'react';
 import { Transaction, TransactionType } from '../../api/types';
 import { formatTransactionTime } from '../../utils/date';
 import { formatPaise } from '../../utils/money';
+import { refundContextLine, transactionQuietBadges } from '../../utils/refunds';
+import { paymentMethodLabel, transactionTypeLabel } from '../../utils/transactionLabels';
 import {
   LongPressMenuItem,
   LongPressOptionMenu,
@@ -24,13 +26,15 @@ export const TransactionActionMenuModal: React.FC<
   const baseSubtitle = transaction
     ? `${
         transaction.type === TransactionType.INCOME ||
-        transaction.type === TransactionType.REFUND
+        transaction.type === TransactionType.REFUND ||
+        transaction.type === TransactionType.REIMBURSEMENT ||
+        transaction.type === TransactionType.CASHBACK
           ? `+₹${transaction.amount.toLocaleString('en-IN')}`
           : transaction.type === TransactionType.TRANSFER
           ? `₹${transaction.amount.toLocaleString('en-IN')}`
           : `-₹${transaction.amount.toLocaleString('en-IN')}`
       } · ${formatTransactionTime(transaction.incurredAt)} · ${
-        transaction.paymentMethod || transaction.type
+        paymentMethodLabel(transaction.paymentMethod) || transactionTypeLabel(transaction.type)
       }`
     : undefined;
 
@@ -47,10 +51,22 @@ export const TransactionActionMenuModal: React.FC<
     collabParts.push('Account unassigned');
   }
 
-  const subtitle =
-    collabParts.length > 0 && baseSubtitle
-      ? `${baseSubtitle}\n${collabParts.join(' · ')}`
-      : baseSubtitle;
+  // Lists keep their rows short, so everything else about the entry is shown here.
+  const parts = transaction?.entryRows ?? [];
+  const subtitle = transaction
+    ? [
+        baseSubtitle,
+        parts.length > 1
+          ? parts.map((p) => `${p.accountName || 'Account'} ${formatPaise(p.amountMinor ?? '0')}`).join(' + ')
+          : transaction.accountName,
+        collabParts.join(' · '),
+        refundContextLine(transaction, transaction.merchant || transaction.category),
+        collab ? '' : transactionQuietBadges(transaction).join(' · '),
+        transaction.notes ? `"${transaction.notes}"` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : undefined;
 
   const items: LongPressMenuItem[] = [];
   if (transaction && collab && onOpenCollaborativeSource) {

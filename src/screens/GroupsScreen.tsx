@@ -20,7 +20,7 @@ import {
   Easing,
   AccessibilityInfo,
 } from 'react-native';
-import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 
 /** Minimal, crisp split-bill icon (matches Lucide stroke weight at 14–16px). */
 const SplitReceiptIcon: React.FC<{ size?: number; color: string; strokeWidth?: number }> = ({
@@ -48,7 +48,8 @@ const SplitReceiptIcon: React.FC<{ size?: number; color: string; strokeWidth?: n
   </Svg>
 );
 import { AppIcon } from '../components/icons/AppIcon';
-import { useTheme } from '../context/ThemeContext';
+import { getSurfaces } from '../theme/surfaces';
+import { useWalletTheme as useTheme } from '../theme/useWalletTheme';
 import { useAuth } from '../context/AuthContext';
 import { Palette } from '../theme/colors';
 import { formatPaise } from '../utils/money';
@@ -70,6 +71,8 @@ import {
   useOverallBalances,
   usePeopleBalances,
 } from '../hooks/useGroupsQueries';
+import { TRANSACTION_BAR, TRANSACTION_ROW_GAP } from '../components/finance/TransactionRow';
+import { HeaderButton, ScreenHeader } from '../components/common/ScreenHeader';
 import { GroupsTabSkeleton } from '../components/common/Skeleton';
 import {
   Avatar,
@@ -110,7 +113,6 @@ import { buildPersonRows, PeopleBalancesSection } from '../components/groups/Peo
 import { ConfirmationsSection } from '../components/groups/ConfirmationsSection';
 import {
   GroupInsightsModal,
-  GroupsActivityModal,
 } from '../components/groups/ActivityAndInsightsModals';
 import { GroupDetailModal } from '../components/groups/GroupDetailView';
 import { socialApi } from '../api/social';
@@ -162,36 +164,29 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
         delayLongPress={320}
         delayPressIn={0}
         activeOpacity={0.78}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          backgroundColor: isDark ? '#141416' : '#FFFFFF',
-          borderRadius: 18,
-          borderWidth: 1,
-          borderColor: isDark ? '#29292C' : '#DCE3F0',
-          paddingHorizontal: 14,
-          paddingVertical: 13,
-          gap: 11,
-        }}
+        accessibilityRole="button"
+        style={[
+          TRANSACTION_BAR,
+          { backgroundColor: getSurfaces(isDark).card, borderColor: getSurfaces(isDark).cardBorder },
+        ]}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flex: 1, minWidth: 0 }}>
           {grp.imageUrl ? (
             <Image
               source={{ uri: grp.imageUrl }}
-              style={{ width: 42, height: 42, borderRadius: 13 }}
+              style={{ width: 46, height: 46, borderRadius: 23 }}
               resizeMode="cover"
             />
           ) : (
-            <GroupDefaultIcon category={grp.category} size={42} borderRadius={13} iconSize={19} />
+            <GroupDefaultIcon category={grp.category} size={46} borderRadius={23} iconSize={20} bordered={false} />
           )}
           <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
             <Text
               style={{
-                fontSize: 15.5,
-                fontWeight: '700',
-                color: isDark ? '#F8F8FA' : '#031D44',
-                letterSpacing: -0.25,
+                fontSize: 16,
+                fontWeight: '600',
+                color: getSurfaces(isDark).ink,
+                letterSpacing: -0.2,
               }}
               numberOfLines={1}
             >
@@ -207,14 +202,14 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
                       marginLeft: idx === 0 ? 0 : -7,
                       borderRadius: 12,
                       borderWidth: 1.5,
-                      borderColor: isDark ? '#141416' : '#FFFFFF',
+                      borderColor: getSurfaces(isDark).card,
                     }}
                   >
                     <Avatar
                       name={m.displayName}
                       avatarUrl={m.avatarUrl}
                       isGuest={m.isGuest}
-                      size={19}
+                      size={22}
                     />
                   </View>
                 ))}
@@ -231,7 +226,7 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
               direction={grp.balanceDirection}
             />
             {grp.hasOtherCurrencyBalances ? (
-              <Text style={{ fontSize: 10.5, color: isDark ? '#8F8F9A' : '#64748B' }}>
+              <Text style={{ fontSize: 10.5, color: getSurfaces(isDark).muted }}>
                 +{' '}
                 {(grp.balancesByCurrency ?? [])
                   .filter((b) => b.currency !== grp.currency && b.netMinor !== '0')
@@ -240,12 +235,18 @@ const GroupCardItem: React.FC<GroupCardItemProps> = React.memo(
               </Text>
             ) : null}
           </View>
-          <AppIcon name="ChevronRight" size={15} color={isDark ? '#71717A' : '#94A3B8'} />
+          <AppIcon name="ChevronRight" size={15} color={getSurfaces(isDark).muted} />
         </View>
       </TouchableOpacity>
     );
   },
 );
+
+/** iOS can't show a sheet while another is still closing. */
+const afterSheetCloses = (open: () => void) => {
+  if (Platform.OS === 'ios') setTimeout(open, 260);
+  else open();
+};
 
 export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   onRefresh,
@@ -256,7 +257,8 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
 }) => {
   const { isDark, colors: c } = useTheme();
   const { user } = useAuth();
-  const styles = useMemo(() => createStyles(c, isDark), [c, isDark]);
+  const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const surfaces = getSurfaces(isDark);
 
   // Real backend queries
   const {
@@ -489,7 +491,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   const [settleModalOpen, setSettleModalOpen] = useState(false);
   const [settlePrefill, setSettlePrefill] = useState<SettleUpPrefill | null>(null);
   const [detailSettlement, setDetailSettlement] = useState<SettlementView | null>(null);
-  const [activityOpen, setActivityOpen] = useState(false);
 
   /**
    * Invite links never join silently: show who invited you, the group and any
@@ -597,7 +598,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
       if (invitationsOpen) { setInvitationsOpen(false); return true; }
       if (archivedOpen) { setArchivedOpen(false); return true; }
       if (overallBalancesOpen) { setOverallBalancesOpen(false); return true; }
-      if (activityOpen) { setActivityOpen(false); return true; }
       if (joinCodeOpen) { setJoinCodeOpen(false); return true; }
       if (groupMenuOpen) { closeGroupMenu(); return true; }
       if (createGroupOpen) { setCreateGroupOpen(false); return true; }
@@ -625,7 +625,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
     invitationsOpen,
     archivedOpen,
     overallBalancesOpen,
-    activityOpen,
     groupMenuOpen,
     joinCodeOpen,
     createGroupOpen,
@@ -765,40 +764,39 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            colors={[isDark ? '#FF9D43' : '#084887', isDark ? '#6BDFB9' : '#059669']}
-            tintColor={isDark ? '#FF9D43' : '#084887'}
-            progressBackgroundColor={isDark ? '#141416' : '#FFFFFF'}
+            colors={[getSurfaces(isDark).ink, getSurfaces(isDark).green]}
+            tintColor={getSurfaces(isDark).ink}
+            progressBackgroundColor={getSurfaces(isDark).card}
           />
         }
       >
         {/* 1. Header (always fixed, never skeletonized) */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.headerCaption}>COLLABORATIVE</Text>
-            <Text style={styles.headerTitle}>Groups</Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <TouchableOpacity
+        <ScreenHeader
+          title="Groups"
+          eyebrow="Shared expenses"
+        >
+          <HeaderButton
             ref={newGroupBtnRef}
-            style={[
-              styles.newGroupBtn,
-              groupMenuOpen && { borderColor: isDark ? '#F58A07' : c.navyPrimary },
-            ]}
-            delayPressIn={0}
-            activeOpacity={0.78}
-            accessibilityRole="button"
-            accessibilityLabel="New group or join with code"
-            accessibilityState={{ expanded: groupMenuOpen }}
+            icon="Plus"
+            text="Group"
+            small
+            label="Create a group or join with code"
+            solid
+            expanded={groupMenuOpen}
             onPress={() => (groupMenuOpen ? closeGroupMenu() : openGroupMenu())}
-          >
-            <AppIcon name="Plus" size={15} color={isDark ? '#F9AB55' : c.navyPrimary} strokeWidth={2.5} />
-            <Text style={styles.newGroupBtnText}>New Group</Text>
-            <Animated.View style={{ transform: [{ rotate: morphAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}>
-              <AppIcon name="ChevronDown" size={14} color={isDark ? '#F9AB55' : c.navyPrimary} strokeWidth={2.4} />
-            </Animated.View>
-          </TouchableOpacity>
-          </View>
-        </View>
+            trailing={
+              <Animated.View
+                style={{
+                  transform: [
+                    { rotate: morphAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) },
+                  ],
+                }}
+              >
+                <AppIcon name="ChevronDown" size={15} color={getSurfaces(isDark).onSolid} strokeWidth={2.3} />
+              </Animated.View>
+            }
+          />
+        </ScreenHeader>
 
         {showFullSkeleton ? (
           <GroupsTabSkeleton
@@ -862,32 +860,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onPress={() => setOverallBalancesOpen(true)}
           style={styles.heroCard}
         >
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
-          >
-            <Svg
-              style={StyleSheet.absoluteFill}
-              width="100%"
-              height="100%"
-              preserveAspectRatio="none"
-              viewBox="0 0 100 100"
-            >
-              <Defs>
-                <LinearGradient id="groupsHeroGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
-                  <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
-                </LinearGradient>
-                <RadialGradient id="groupsHeroGlow" cx="98" cy="0" r="80" fx="98" fy="0" gradientUnits="userSpaceOnUse">
-                  <Stop offset="0" stopColor={isDark ? '#4A2C19' : '#FFEAD1'} stopOpacity={isDark ? '0.62' : '0.78'} />
-                  <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
-                </RadialGradient>
-              </Defs>
-              <Rect x="0" y="0" width="100" height="100" fill="url(#groupsHeroGrad)" />
-              <Rect x="0" y="0" width="100" height="100" fill="url(#groupsHeroGlow)" />
-            </Svg>
-          </View>
-
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={styles.heroLabel}>Overall balance</Text>
             <View style={styles.viewAllPill}>
@@ -895,7 +867,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               <AppIcon
                 name="ChevronRight"
                 size={13}
-                color={isDark ? '#B9B9C1' : '#475569'}
+                color={getSurfaces(isDark).muted}
               />
             </View>
           </View>
@@ -924,16 +896,13 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               const owedBig = BigInt(cur.youAreOwedMinor || '0');
               const oweBig = BigInt(cur.youOweMinor || '0');
               const bothActive = owedBig > 0n && oweBig > 0n;
-              const green = isDark ? '#6BDFB9' : '#059669';
-              const rose = isDark ? '#FB7185' : '#E11D48';
+              const green = getSurfaces(isDark).green;
+              const rose = getSurfaces(isDark).coral;
               return (
                 <View style={{ gap: 12, marginTop: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
                     <Text
-                      style={[
-                        styles.heroAmount,
-                        !isZero && { color: isNegative ? rose : green },
-                      ]}
+                      style={[styles.heroAmount, !isZero && { color: isNegative ? rose : green }]}
                       numberOfLines={1}
                     >
                       {wholePart}
@@ -954,8 +923,8 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                     <View
                       style={{
                         flexDirection: 'row',
-                        height: 6,
-                        borderRadius: 4,
+                        height: 10,
+                        borderRadius: 5,
                         gap: 3,
                         overflow: 'hidden',
                       }}
@@ -964,29 +933,27 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                         style={{
                           flex: Math.max(1, Number((owedBig * 1000n) / (owedBig + oweBig))),
                           backgroundColor: green,
-                          borderRadius: 2,
+                          borderRadius: 5,
                         }}
                       />
                       <View
                         style={{
                           flex: Math.max(1, Number((oweBig * 1000n) / (owedBig + oweBig))),
                           backgroundColor: rose,
-                          borderRadius: 2,
+                          borderRadius: 5,
                         }}
                       />
                     </View>
                   ) : null}
 
-                  {/* Clean hairline-divided pair matching Insights hero footer */}
+                  {/* What is coming in and what has to go out */}
                   <View
                     style={{
                       flexDirection: 'row',
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(3,29,68,0.08)',
-                      paddingTop: 13,
+                      gap: 10,
                     }}
                   >
-                    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 8 }}>
+                    <View style={styles.heroPanel}>
                       <View
                         style={{
                           width: 34,
@@ -1000,14 +967,14 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                         <AppIcon name="ArrowDownLeft" size={16} color={green} strokeWidth={2.2} />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={{ fontSize: 11.5, color: isDark ? '#B9B9C1' : '#64748B' }}>
+                        <Text style={{ fontSize: 11.5, color: surfaces.muted }}>
                           Receivable
                         </Text>
                         <Text
                           style={{
                             fontSize: 16.5,
                             fontWeight: '700',
-                            color: owedBig > 0n ? green : isDark ? '#F8F8FA' : '#031D44',
+                            color: owedBig > 0n ? green : getSurfaces(isDark).ink,
                             fontVariant: ['tabular-nums'],
                           }}
                           numberOfLines={1}
@@ -1017,17 +984,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                       </View>
                     </View>
 
-                    <View
-                      style={{
-                        flex: 1,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 10,
-                        paddingLeft: 14,
-                        borderLeftWidth: StyleSheet.hairlineWidth,
-                        borderLeftColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(3,29,68,0.08)',
-                      }}
-                    >
+                    <View style={styles.heroPanel}>
                       <View
                         style={{
                           width: 34,
@@ -1041,14 +998,14 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                         <AppIcon name="ArrowUpRight" size={16} color={rose} strokeWidth={2.2} />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={{ fontSize: 11.5, color: isDark ? '#B9B9C1' : '#64748B' }}>
+                        <Text style={{ fontSize: 11.5, color: surfaces.muted }}>
                           Payable
                         </Text>
                         <Text
                           style={{
                             fontSize: 16.5,
                             fontWeight: '700',
-                            color: oweBig > 0n ? rose : isDark ? '#F8F8FA' : '#031D44',
+                            color: oweBig > 0n ? rose : getSurfaces(isDark).ink,
                             fontVariant: ['tabular-nums'],
                           }}
                           numberOfLines={1}
@@ -1063,7 +1020,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                     <Text
                       style={{
                         fontSize: 11.5,
-                        color: isDark ? '#8F8F9A' : '#64748B',
+                        color: getSurfaces(isDark).muted,
                       }}
                     >
                       +{otherCurrenciesCount} other {otherCurrenciesCount === 1 ? 'currency' : 'currencies'} in View all
@@ -1075,81 +1032,67 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           )}
         </TouchableOpacity>
 
-        {/* 3. Compact Full-Pill Quick Actions Row */}
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        {/* 3. Actions in one line: icon on the left, words in the centre */}
+        <View style={styles.actionGrid}>
           {[
+            { key: 'split', label: 'Split', icon: null, solid: true, badge: 0, onPress: () => openAddExpense() },
             {
               key: 'friends',
               label: 'Friends',
               icon: 'Users' as const,
-              badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
-              iconBg: isDark ? 'rgba(184,185,252,0.16)' : 'rgba(67,56,202,0.10)',
-              iconColor: isDark ? '#B8B9FC' : '#4338CA',
-              borderColor:
-                pendingRequestsCount > 0
-                  ? isDark
-                    ? 'rgba(255,157,67,0.52)'
-                    : '#F59E0B'
-                  : undefined,
+              solid: false,
+              badge: pendingRequestsCount,
               onPress: () => setFriendsOpen(true),
-            },
-            {
-              key: 'split',
-              label: '+ Split',
-              icon: 'Plus' as const,
-              iconBg: isDark ? 'rgba(255,157,67,0.16)' : 'rgba(8,72,135,0.10)',
-              iconColor: isDark ? '#FF9D43' : '#084887',
-              onPress: () => openAddExpense(),
             },
             {
               key: 'archived',
               label: 'Archived',
               icon: 'Archive' as const,
-              iconBg: isDark ? 'rgba(255,255,255,0.09)' : '#EEF2F7',
-              iconColor: isDark ? '#B9B9C1' : '#475569',
+              solid: false,
+              badge: 0,
               onPress: () => setArchivedOpen(true),
             },
-          ].map((act) => (
-            <TouchableOpacity
-              key={act.key}
-              testID={`groups-action-${act.key}`}
-              delayPressIn={0}
-              onPress={act.onPress}
-              activeOpacity={0.8}
-              style={[
-                styles.quickActionPill,
-                act.borderColor ? { borderColor: act.borderColor } : null,
-              ]}
-            >
-              <View
-                style={[
-                  styles.quickActionIconCircle,
-                  { backgroundColor: act.iconBg },
-                ]}
+          ].map((act) => {
+            const ink = act.solid ? surfaces.onSolid : surfaces.ink;
+            return (
+              <TouchableOpacity
+                key={act.key}
+                testID={`groups-action-${act.key}`}
+                delayPressIn={0}
+                onPress={act.onPress}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={act.badge > 0 ? `${act.label}, ${act.badge} new` : act.label}
+                style={[styles.action, act.solid && { backgroundColor: surfaces.solid }]}
               >
-                {act.key === 'split' ? (
-                  <SplitReceiptIcon size={16} color={act.iconColor} />
-                ) : (
-                  <AppIcon
-                    name={act.icon}
-                    size={14}
-                    color={act.iconColor}
-                    strokeWidth={2.1}
-                  />
-                )}
-              </View>
-              <Text style={styles.quickActionText} numberOfLines={1}>
-                {act.label}
-              </Text>
-              {act.badge ? (
-                <View style={styles.quickActionBadge}>
-                  <Text style={styles.quickActionBadgeText}>
-                    {act.badge > 99 ? '99+' : act.badge}
-                  </Text>
+                <View
+                  style={[
+                    styles.actionIcon,
+                    { backgroundColor: act.solid ? (isDark ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.14)') : surfaces.panel },
+                  ]}
+                >
+                  {act.icon ? (
+                    <AppIcon name={act.icon} size={16} color={ink} strokeWidth={2} />
+                  ) : (
+                    <SplitReceiptIcon size={17} color={ink} />
+                  )}
                 </View>
-              ) : null}
-            </TouchableOpacity>
-          ))}
+                <Text
+                  style={[styles.actionText, { color: ink }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                >
+                  {act.label}
+                </Text>
+                {act.badge > 0 ? (
+                  <View style={styles.actionBadge}>
+                    <Text style={styles.actionBadgeText}>{act.badge > 99 ? '99+' : act.badge}</Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {/* 4. Pending Group Invitations Banner */}
@@ -1165,20 +1108,20 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                 style={{
                   width: 34,
                   height: 34,
-                  borderRadius: 11,
-                  backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(245,138,7,0.12)',
+                  borderRadius: 17,
+                  backgroundColor: surfaces.panel,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                <AppIcon name="Mail" size={17} color={isDark ? '#FF9D43' : '#D97706'} />
+                <AppIcon name="Mail" size={17} color={surfaces.ink} />
               </View>
-              <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#F8F8FA' : '#031D44' }}>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: getSurfaces(isDark).ink }}>
                 {pendingInvitesCount} pending group{' '}
                 {pendingInvitesCount === 1 ? 'invitation' : 'invitations'}
               </Text>
             </View>
-            <AppIcon name="ChevronRight" size={17} color={isDark ? '#8F8F9A' : '#64748B'} />
+            <AppIcon name="ChevronRight" size={17} color={getSurfaces(isDark).muted} />
           </TouchableOpacity>
         ) : null}
 
@@ -1194,11 +1137,11 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
           onHorizontalScrollLock={onHorizontalScrollLock}
         />
 
-        {/* 6. Active Groups List (single cohesive grouped card matching Insights) */}
+        {/* 6. Active groups, in the same bars as the transaction lists */}
         <View style={{ gap: 10 }}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Your Groups</Text>
-            <Text style={{ fontSize: 12.5, color: isDark ? '#8F8F9A' : '#64748B', fontWeight: '600' }}>
+            <Text style={{ fontSize: 12.5, color: getSurfaces(isDark).muted, fontWeight: '600' }}>
               {groups.length} active
             </Text>
           </View>
@@ -1219,7 +1162,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               onAction={() => setCreateGroupOpen(true)}
             />
           ) : (
-            <View style={{ gap: 10 }}>
+            <View style={{ gap: TRANSACTION_ROW_GAP }}>
               {groups.map((grp, idx) => (
                 <GroupCardItem
                   key={grp.id}
@@ -1288,7 +1231,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               borderRadius: 22,
               backgroundColor: isDark ? '#111113' : '#FFFFFF',
               borderWidth: 1,
-              borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#DCE3F0',
+              borderColor: getSurfaces(isDark).hairline,
               padding: 6,
               transformOrigin: 'top right',
               opacity: morphAnim.interpolate({
@@ -1332,9 +1275,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                 right: 6,
                 height: 44,
                 borderRadius: 16,
-                backgroundColor: isDark
-                  ? 'rgba(245, 138, 7, 0.14)'
-                  : '#EDF3FA',
+                backgroundColor: surfaces.control,
                 transform: [{ translateY: hiY }],
               }}
             />
@@ -1342,13 +1283,15 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
             {[
               {
                 key: 'new',
-                label: 'New Group',
+                label: 'Create Group',
+                icon: 'Users' as const,
                 anim: row0Anim,
                 onSelect: () => closeGroupMenu(() => setCreateGroupOpen(true)),
               },
               {
                 key: 'join',
-                label: 'Join with code',
+                label: 'Join with Code',
+                icon: 'UserPlus' as const,
                 anim: row1Anim,
                 onSelect: () =>
                   closeGroupMenu(() => {
@@ -1381,20 +1324,21 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
                     onHoverIn={() => moveGroupMenuHighlight(idx)}
                     style={{
                       height: 44,
-                      justifyContent: 'center',
-                      paddingHorizontal: 16,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 12,
+                      paddingHorizontal: 14,
                       borderRadius: 16,
                     }}
                   >
+                    <AppIcon name={item.icon} size={18} color={getSurfaces(isDark).ink} />
                     <Text
                       style={{
                         fontSize: 15,
                         fontWeight: active ? '700' : '500',
                         letterSpacing: -0.15,
                         color: active
-                          ? isDark
-                            ? '#F9AB55'
-                            : c.navyPrimary
+                          ? getSurfaces(isDark).ink
                           : isDark
                           ? 'rgba(248, 248, 250, 0.72)'
                           : '#475569',
@@ -1443,7 +1387,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
               borderColor: joinPreview?.group ? c.accent : c.border,
               borderRadius: 16,
               paddingHorizontal: 16,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+              backgroundColor: getSurfaces(isDark).card,
               color: c.textPrimary,
               fontSize: 22,
               fontWeight: '800',
@@ -1573,7 +1517,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
         <ArchivedGroupsModal
           visible={true}
           onClose={() => setArchivedOpen(false)}
-          onSelectGroup={(gid) => setSelectedGroupId(gid)}
+          onSelectGroup={(gid) => afterSheetCloses(() => setSelectedGroupId(gid))}
         />
       ) : null}
 
@@ -1767,16 +1711,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
         />
       ) : null}
 
-      {activityOpen ? (
-        <GroupsActivityModal
-          visible={true}
-          onClose={() => setActivityOpen(false)}
-          onOpenGroup={(gid) => setSelectedGroupId(gid)}
-          onOpenExpense={(expId) => setDetailExpenseId(expId)}
-          onOpenRequests={() => setRequestsOpen(true)}
-        />
-      ) : null}
-
       {insightsGroup ? (
         <GroupInsightsModal
           visible={true}
@@ -1953,199 +1887,129 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = React.memo(({
   );
 });
 
-const createStyles = (c: Palette, isDark: boolean) =>
-  StyleSheet.create({
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
     screen: {
       flex: 1,
-      backgroundColor: isDark ? '#000000' : c.background,
+      backgroundColor: t.page,
     },
     scrollContent: {
       paddingHorizontal: 16,
-      paddingTop: 10,
+      paddingTop: 12,
       paddingBottom: 110,
       gap: 16,
     },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-    },
-    headerCaption: {
-      fontSize: 11,
-      fontWeight: '700',
-      letterSpacing: 1,
-      color: c.textMuted,
-    },
-    headerTitle: {
-      fontSize: 28,
-      fontWeight: '800',
-      color: c.textPrimary,
-    },
-    iconBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? c.midnightCard : c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-    },
-    badgeDot: {
-      position: 'absolute',
-      top: -3,
-      right: -3,
-      minWidth: 18,
-      height: 18,
-      borderRadius: 9,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 4,
-    },
-    newGroupBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 5,
-      height: 36,
-      paddingHorizontal: 14,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#EDF3FA',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-      shadowColor: isDark ? '#000000' : c.navyPrimary,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
-    },
-    newGroupBtnText: {
-      color: isDark ? '#F9AB55' : c.navyPrimary,
-      fontWeight: '700',
-      fontSize: 13.5,
-    },
     heroCard: {
-      backgroundColor: isDark ? '#141416' : '#FFFFFF',
-      borderRadius: 24,
-      paddingHorizontal: 19,
-      paddingVertical: 18,
+      backgroundColor: t.card,
+      borderRadius: 28,
+      padding: 18,
       borderWidth: 1,
-      borderColor: isDark ? '#36302D' : '#DCE3F0',
+      borderColor: t.cardBorder,
     },
     viewAllPill: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 2,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5FA',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
-      paddingHorizontal: 10,
-      paddingVertical: 5,
+      backgroundColor: t.panel,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
       borderRadius: 999,
     },
     viewAllPillText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: isDark ? '#F8F8FA' : '#031D44',
-    },
-    accentCircleOuter: {
-      position: 'absolute',
-      top: -30,
-      right: -30,
-      width: 110,
-      height: 110,
-      borderRadius: 55,
-      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.25)' : c.bluePrimary,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    accentCircleInner: {
-      width: 70,
-      height: 70,
-      borderRadius: 35,
-      backgroundColor: isDark ? '#000000' : c.navyDeep,
-    },
-    heroLabel: {
       fontSize: 13,
       fontWeight: '600',
-      color: isDark ? '#B9B9C1' : '#64748B',
+      color: t.ink,
+    },
+    heroLabel: {
+      fontSize: 15,
+      fontWeight: '500',
+      color: t.muted,
     },
     heroAmount: {
-      fontSize: 34,
-      fontWeight: '800',
-      color: isDark ? '#F8F8FA' : '#031D44',
-      letterSpacing: -1.2,
+      fontSize: 36,
+      fontWeight: '700',
+      color: t.ink,
+      letterSpacing: -1.4,
       includeFontPadding: false,
       fontVariant: ['tabular-nums'],
     },
     heroFraction: {
-      fontSize: 25,
-      fontWeight: '700',
-      color: isDark ? '#D8D6DA' : '#475569',
+      fontSize: 24,
+      fontWeight: '600',
+      color: t.muted,
       letterSpacing: -0.6,
     },
-    heroSubtext: {
-      fontSize: 12.5,
-      color: isDark ? '#8F8F9A' : '#64748B',
-      fontWeight: '500',
+    heroPanel: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      padding: 12,
+      borderRadius: 20,
+      backgroundColor: t.panel,
     },
-    quickActionPill: {
+    heroSubtext: {
+      fontSize: 13.5,
+      color: t.muted,
+    },
+    actionGrid: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    action: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'flex-start',
-      gap: 4,
-      paddingLeft: 7,
-      paddingRight: 11,
-      paddingVertical: 7,
-      minHeight: 42,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#141416' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      height: 46,
+      borderRadius: 23,
+      paddingHorizontal: 6,
+      backgroundColor: t.control,
     },
-    quickActionIconCircle: {
-      width: 27,
-      height: 27,
-      borderRadius: 13.5,
+    actionIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    quickActionBadge: {
-      position: 'absolute',
-      top: -5,
-      right: -3,
-      minWidth: 17,
-      height: 17,
-      borderRadius: 8.5,
-      backgroundColor: isDark ? '#FB7185' : '#E11D48',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 4,
-      borderWidth: 1.5,
-      borderColor: isDark ? '#141416' : '#FFFFFF',
-    },
-    quickActionBadgeText: {
-      fontSize: 9.5,
-      fontWeight: '800',
-      color: '#FFFFFF',
-    },
-    quickActionText: {
+    actionText: {
       flex: 1,
       textAlign: 'center',
-      fontSize: 12.5,
+      fontSize: 14,
+      fontWeight: '600',
+      letterSpacing: -0.2,
+    },
+    actionBadge: {
+      position: 'absolute',
+      right: 0,
+      top: -7,
+      minWidth: 21,
+      height: 21,
+      borderRadius: 11,
+      paddingHorizontal: 5,
+      backgroundColor: '#D9392B',
+      borderWidth: 2,
+      borderColor: t.page,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    actionBadgeText: {
+      fontSize: 11,
+      lineHeight: 14,
       fontWeight: '700',
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: '#FFFFFF',
     },
     bannerCard: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      padding: 13,
-      borderRadius: 18,
-      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+      padding: 14,
+      borderRadius: 24,
+      backgroundColor: t.card,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255,157,67,0.4)' : '#F9C480',
+      borderColor: t.yellow,
     },
     sectionHeader: {
       flexDirection: 'row',
@@ -2156,15 +2020,8 @@ const createStyles = (c: Palette, isDark: boolean) =>
     sectionTitle: {
       fontSize: 19,
       fontWeight: '700',
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: t.ink,
       letterSpacing: -0.4,
     },
-    groupsListCard: {
-      backgroundColor: isDark ? '#141416' : '#FFFFFF',
-      borderRadius: 23,
-      borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
-      paddingHorizontal: 17,
-      overflow: 'hidden',
-    },
   });
+};

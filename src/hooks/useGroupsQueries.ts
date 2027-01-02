@@ -35,6 +35,9 @@ export function invalidateAllGroupsFinancialViews(groupId?: string, friendUserId
   queryClient.invalidateQueries(['groupsActivity']);
   queryClient.invalidateQueries(['paymentConfirmations']);
   // Keep Personal Expense Tracker projections in sync automatically
+  queryClient.invalidateQueries(['ledger-insights']);
+  queryClient.invalidateQueries(['home-month-spend']);
+  queryClient.invalidateQueries(['home-last-month-spend']);
   queryClient.invalidateQueries(['transactions']);
   queryClient.invalidateQueries(['home']);
   queryClient.invalidateQueries(['accounts']);
@@ -155,14 +158,6 @@ export function useFriendDetail(userId: string | null) {
     groupsQueryKeys.friendDetail(userId ?? ''),
     () => balancesAndSettlementsApi.getFriendDetail(userId!),
     { enabled: Boolean(userId), staleTime: 15_000 },
-  );
-}
-
-export function useGroupsActivity(groupId?: string) {
-  return useQuery(
-    groupsQueryKeys.activity(groupId ?? 'all'),
-    () => balancesAndSettlementsApi.listActivity({ groupId }),
-    { staleTime: 15_000 },
   );
 }
 

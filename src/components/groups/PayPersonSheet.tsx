@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { useKeepFocusedInputVisible } from '../../hooks/useKeepFocusedInputVisible';
-import { useTheme } from '../../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAlert } from '../../context/AlertContext';
 import { SettlementPaymentMethod } from '../../api/groupsTypes';
 import { accountsApi } from '../../api/accounts';
@@ -358,7 +358,7 @@ export const PayPersonSheet: React.FC<{
                 delayPressIn={0}
               >
                 {busy ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={c.onAccent} />
                 ) : (
                   <Text style={s.primaryBtnText}>
                     {youPay ? `Record ${amountLabel} paid` : `Mark ${amountLabel} received`}
@@ -378,7 +378,7 @@ export const PayPersonSheet: React.FC<{
             {error ? <Text style={{ color: c.negative, fontSize: 13 }}>{error}</Text> : null}
             <TouchableOpacity testID="pay-confirm-upi" onPress={() => void record(true)} disabled={busy} style={s.primaryBtn} delayPressIn={0}>
               {busy ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={c.onAccent} />
               ) : (
                 <Text style={s.primaryBtnText}>Yes, record {amountLabel}</Text>
               )}

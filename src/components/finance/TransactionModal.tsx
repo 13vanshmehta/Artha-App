@@ -10,14 +10,14 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import type { ScrollViewInstance } from 'react-native';
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { TRANSACTION_TYPE_LABELS, transactionTypeLabel } from '../../utils/transactionLabels';
+import { transactionTypeLabel } from '../../utils/transactionLabels';
 import { describeApiError } from '../../utils/apiErrors';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { CompactListSkeleton, SkeletonBox } from '../common/Skeleton';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
-import { getCategoryIconConfig } from '../icons/categoryIcons';
+import { CategoryBadge } from '../icons/CategoryBadge';
 import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
 import { colors } from '../../theme/colors';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -77,9 +77,14 @@ export interface TransactionModalProps {
   defaultType?: TransactionType;
   /** Day a new transaction is recorded on (e.g. the day picked in PE Tracker). Defaults to today. */
   defaultDate?: Date;
+  /** Account picked before the sheet opened (its card in the Home wallet). */
+  defaultAccountId?: string;
   /** Earliest day the date picker allows (the user's join day). */
   minDate?: Date;
 }
+
+/** One-tap amounts under the amount box. */
+const QUICK_AMOUNTS = [50, 100, 500, 1000];
 
 export const BANK_PAYMENT_METHOD_OPTIONS: { key: string; label: string }[] = [
   { key: 'UPI', label: 'UPI' },
@@ -207,10 +212,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   initialData,
   defaultType = TransactionType.EXPENSE,
   defaultDate,
+  defaultAccountId,
   minDate,
 }) => {
-  const { isDark, colors: themeColors } = useTheme();
-  const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
+  const { isDark } = useTheme();
+  const styles = useMemo(() => createStyles(isDark), [isDark]);
 
   const [type, setType] = useState<TransactionType>(defaultType);
   const [amount, setAmount] = useState('');
@@ -436,6 +442,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setCategoryId(catMatch?.id);
 
       setAccountId((curr) => {
+        if (defaultAccountId) return defaultAccountId;
         if (curr && accounts.some((a) => a.id === curr)) return curr;
         const defaultAcc = accounts.find((a) => a.isDefault) || accounts[0];
         return defaultAcc?.id || '';
@@ -456,7 +463,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setIsAddingAccount(false);
     setNewAccountName('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialData, defaultType, defaultDate, visible]);
+  }, [initialData, defaultType, defaultDate, defaultAccountId, visible]);
 
   const handleTypeSelect = (selected: TransactionType) => {
     if (selected === type) return;
@@ -752,15 +759,41 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
     }
 
+    const canSplit = type === TransactionType.EXPENSE || type === TransactionType.INCOME;
+    const editedParts = initialData?.id ? initialData.entryRows?.length ?? 0 : 0;
+    // One repayment spread over several expenses (recorded from a group) has an
+    // amount per expense; the total shown here cannot be written to one of them.
+    const keepAmounts = editedParts > 1 && !canSplit;
+    if (keepAmounts && amountMinor !== initialData?.amountMinor) {
+      toast.error('This repayment covers several expenses. Change its amount in the group.', 'Amount Not Changed');
+      return;
+    }
+    // Once an entry has parts, always say how it is paid now: sending only the
+    // total would put it on the first part and leave the others counted too.
+    const payments = !canSplit
+      ? undefined
+      : splitMode
+        ? splitPayments
+        : editedParts > 1
+          ? [{ accountId, amountMinor, paymentMethod: effectivePaymentMethod }]
+          : undefined;
+
     const payload: CreateTransactionDto = {
       clientTransactionId: clientTxIdRef.current,
       type,
       amount: Math.round(numAmount * 100) / 100,
-      amountMinor: decimalInputToPaiseMinor(amount.trim()),
+      amountMinor,
       category:
-        type === TransactionType.TRANSFER || type === TransactionType.ADJUSTMENT ? '' : category,
+        type === TransactionType.TRANSFER ||
+        type === TransactionType.ADJUSTMENT ||
+        type === TransactionType.CASHBACK
+          ? ''
+          : category,
+      // Cashback is not filed under the purchase's (expense) category.
       categoryId:
-        type === TransactionType.TRANSFER || type === TransactionType.ADJUSTMENT
+        type === TransactionType.TRANSFER ||
+        type === TransactionType.ADJUSTMENT ||
+        type === TransactionType.CASHBACK
           ? undefined
           : categoryId,
       accountId,
@@ -775,7 +808,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? effectivePaymentMethod
           : undefined,
       merchant: merchant.trim() || defaultTitle,
-      notes: type === TransactionType.ADJUSTMENT ? reason.trim() : notes.trim() || undefined,
+      notes:
+        type === TransactionType.ADJUSTMENT
+          ? reason.trim()
+          : notes.trim() || (initialData?.id ? '' : undefined),
       reason: type === TransactionType.ADJUSTMENT ? reason.trim() : undefined,
       adjustmentDirection: type === TransactionType.ADJUSTMENT ? adjustmentDirection : undefined,
       originalTransactionId:
@@ -783,8 +819,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? originalTransactionId.trim()
           : undefined,
       incurredAt: resolveIncurredAt(),
-      payments: splitMode ? splitPayments : undefined,
+      payments,
     };
+    if (keepAmounts) {
+      const partial: Partial<CreateTransactionDto> = payload;
+      delete partial.amount;
+      delete partial.amountMinor;
+    }
 
     setSubmitting(true);
     try {
@@ -926,15 +967,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   })();
 
   const typeMeta = getTypeAccent(type, isDark);
-  const pillBg = isDark ? '#000000' : '#EDF3FA';
-  const pillBorder = isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2';
-  const pillTint = isDark ? '#F9AB55' : themeColors.navyPrimary;
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const cardBorder = isDark ? '#29292C' : '#DCE3F0';
-  const heroBorder = isDark ? '#36302D' : '#DCE3F0';
-  const hairline = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(3,29,68,0.08)';
-  const textPrimary = isDark ? '#F8F8FA' : '#031D44';
-  const textMuted = isDark ? '#8F8F9A' : '#64748B';
+  const surfaces = getSurfaces(isDark);
+  const pillBg = surfaces.solid;
+  const pillBorder = surfaces.solid;
+  const pillInk = surfaces.onSolid;
+  const pillTint = surfaces.ink;
+  const cardBg = surfaces.card;
+  const cardBorder = surfaces.cardBorder;
+  const hairline = surfaces.hairline;
+  const textPrimary = surfaces.ink;
+  const textMuted = surfaces.muted;
   const hasAmount = parseFloat(amount.trim()) > 0;
   const effectivePaymentMethodForUi =
     selectedAccount?.type === AccountType.CASH
@@ -1034,8 +1076,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             style={[
               styles.accountPill,
               active && {
-                backgroundColor: typeMeta.pillBg,
-                borderColor: typeMeta.border,
+                backgroundColor: pillBg,
+                borderColor: pillBorder,
               },
               isSource && styles.accountPillDisabled,
             ]}
@@ -1044,12 +1086,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <AppIcon
               name={getAccountIconName(acc.type)}
               size={14}
-              color={active ? typeMeta.color : textMuted}
+              color={active ? pillInk : textMuted}
             />
             <Text
               style={[
                 styles.accountPillText,
-                active && { color: typeMeta.color, fontWeight: '700' },
+                active && { color: pillInk, fontWeight: '700' },
                 isSource && styles.accountPillTextDisabled,
               ]}
             >
@@ -1101,7 +1143,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 <Text
                   style={[
                     styles.smallPillText,
-                    isSelected && { color: pillTint, fontWeight: '700' },
+                    isSelected && { color: pillInk, fontWeight: '700' },
                   ]}
                 >
                   {method.label}
@@ -1428,7 +1470,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 ]
               ).map((tab) => {
                 const isSelected = type === tab.key;
-                const tabAccent = getTypeAccent(tab.key, isDark);
                 return (
                   <TouchableOpacity
                     key={tab.key}
@@ -1436,8 +1477,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     style={[
                       styles.typeTab,
                       isSelected && {
-                        backgroundColor: tabAccent.pillBg,
-                        borderColor: tabAccent.border,
+                        backgroundColor: pillBg,
+                        borderColor: pillBorder,
                       },
                     ]}
                     onPress={() => handleTypeSelect(tab.key)}
@@ -1446,13 +1487,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     <AppIcon
                       name={tab.icon}
                       size={14}
-                      color={isSelected ? tabAccent.color : textMuted}
+                      color={isSelected ? pillInk : textMuted}
                       strokeWidth={2.2}
                     />
                     <Text
                       style={[
                         styles.typeTabText,
-                        isSelected && { color: tabAccent.color, fontWeight: '700' },
+                        isSelected && { color: pillInk, fontWeight: '700' },
                       ]}
                     >
                       {tab.label}
@@ -1463,53 +1504,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </ScrollView>
           ) : null}
 
-          {/* 2. Amount-First Hero Card with SVG Corner Glow */}
-          <View
-            style={[
-              styles.heroCard,
-              { borderColor: amountFocused ? typeMeta.border : heroBorder },
-            ]}
-          >
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
-            >
-              <Svg
-                style={StyleSheet.absoluteFill}
-                width="100%"
-                height="100%"
-                preserveAspectRatio="none"
-                viewBox="0 0 100 100"
-              >
-                <Defs>
-                  <LinearGradient id="txHeroGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
-                    <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
-                  </LinearGradient>
-                  <RadialGradient
-                    id="txHeroGlow"
-                    cx="98"
-                    cy="0"
-                    r="82"
-                    fx="98"
-                    fy="0"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop
-                      offset="0"
-                      stopColor={isDark ? '#4A2C19' : '#FFEAD1'}
-                      stopOpacity={isDark ? '0.62' : '0.78'}
-                    />
-                    <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
-                  </RadialGradient>
-                </Defs>
-                <Rect x="0" y="0" width="100" height="100" fill="url(#txHeroGrad)" />
-                <Rect x="0" y="0" width="100" height="100" fill="url(#txHeroGlow)" />
-              </Svg>
-            </View>
-
+          {/* 2. Amount */}
+          <View style={styles.heroCard}>
             <View style={styles.amountHeaderRow}>
-              <Text style={styles.amountLabel}>AMOUNT</Text>
+              <Text style={styles.amountLabel}>Amount</Text>
               <TouchableOpacity
                 delayPressIn={0}
                 style={styles.dateChip}
@@ -1528,11 +1526,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </TouchableOpacity>
             </View>
 
+            <View style={[styles.amountPanel, amountFocused && { borderColor: surfaces.track }]}>
             <View style={styles.amountInputRow}>
               <Text
                 style={[
                   styles.currencySymbol,
-                  { color: hasAmount ? typeMeta.color : textMuted },
+                  { color: hasAmount ? textPrimary : textMuted },
                 ]}
               >
                 ₹
@@ -1553,7 +1552,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   ref={amountInputRef}
                   style={[
                     styles.amountInput,
-                    hasAmount && { color: typeMeta.color },
+                    // Sized to the digits so the amount stays centred
+                    { width: Math.min(260, Math.max(108, amount.length * 27 + 8)) },
                   ]}
                   keyboardType="numeric"
                   value={amount}
@@ -1568,15 +1568,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             {(type === TransactionType.EXPENSE ||
               type === TransactionType.INCOME ||
               isMoneyBackType) ? (
-              <View
-                style={[
-                  styles.heroPayeeRow,
-                  {
-                    borderTopWidth: 1,
-                    borderTopColor: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1',
-                  },
-                ]}
-              >
+              <View style={[styles.heroPayeeRow, { borderTopColor: hairline }]}>
                 <View style={styles.heroPayeeInputWrap}>
                   {!merchant ? (
                     <Text
@@ -1603,6 +1595,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     }
                   />
                 </View>
+              </View>
+            ) : null}
+            </View>
+            {!isEditing ? (
+              <View style={styles.quickAmountRow}>
+                {QUICK_AMOUNTS.map((value) => (
+                  <TouchableOpacity
+                    key={value}
+                    style={styles.quickAmountChip}
+                    activeOpacity={0.7}
+                    delayPressIn={0}
+                    onPress={() => setAmount(String(value))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Set amount to ${value} rupees`}
+                  >
+                    <Text style={styles.quickAmountText}>₹{value.toLocaleString('en-IN')}</Text>
+                  </TouchableOpacity>
+                ))}
               </View>
             ) : null}
           </View>
@@ -1669,7 +1679,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       {availableCategories.map((cat) => {
                         const isSelected = category === cat.name;
                         const isDeleting = deletingCategoryId === cat.id;
-                        const iconCfg = getCategoryIconConfig(cat.name, isDark);
                         return (
                           <View key={cat.id} style={styles.categoryChipOuter}>
                             <TouchableOpacity
@@ -1693,15 +1702,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                               }}
                               delayLongPress={350}
                             >
-                              <AppIcon
-                                name={iconCfg.iconName}
-                                size={13}
-                                color={isSelected ? pillTint : iconCfg.iconColor}
-                              />
+                              <CategoryBadge category={cat.name} isDark={isDark} size={26} />
                               <Text
                                 style={[
                                   styles.categoryChipText,
-                                  isSelected && { color: pillTint, fontWeight: '700' },
+                                  isSelected && { color: pillInk, fontWeight: '700' },
                                 ]}
                               >
                                 {cat.name}
@@ -1722,7 +1727,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       })}
                       <TouchableOpacity
                         delayPressIn={0}
-                        style={[styles.createCatBtn, { borderColor: pillBorder }]}
+                        style={[styles.createCatBtn, { borderColor: surfaces.track }]}
                         onPress={() => {
                           setDeletingCategoryId(null);
                           setIsCreatingCategory(true);
@@ -1767,7 +1772,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       {availableCategories.map((cat) => {
                         const isSelected = category === cat.name;
                         const isDeleting = deletingCategoryId === cat.id;
-                        const iconCfg = getCategoryIconConfig(cat.name, isDark);
                         return (
                           <View key={cat.id} style={styles.categoryChipOuter}>
                             <TouchableOpacity
@@ -1775,8 +1779,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                               style={[
                                 styles.categoryChip,
                                 isSelected && {
-                                  backgroundColor: typeMeta.pillBg,
-                                  borderColor: typeMeta.border,
+                                  backgroundColor: pillBg,
+                                  borderColor: pillBorder,
                                 },
                               ]}
                               onPress={() => {
@@ -1791,15 +1795,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                               }}
                               delayLongPress={350}
                             >
-                              <AppIcon
-                                name={iconCfg.iconName}
-                                size={13}
-                                color={isSelected ? typeMeta.color : iconCfg.iconColor}
-                              />
+                              <CategoryBadge category={cat.name} isDark={isDark} size={26} />
                               <Text
                                 style={[
                                   styles.categoryChipText,
-                                  isSelected && { color: typeMeta.color, fontWeight: '700' },
+                                  isSelected && { color: pillInk, fontWeight: '700' },
                                 ]}
                               >
                                 {cat.name}
@@ -1820,14 +1820,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       })}
                       <TouchableOpacity
                         delayPressIn={0}
-                        style={[styles.createCatBtn, { borderColor: typeMeta.border }]}
+                        style={[styles.createCatBtn, { borderColor: surfaces.track }]}
                         onPress={() => {
                           setDeletingCategoryId(null);
                           setIsCreatingCategory(true);
                         }}
                       >
-                        <AppIcon name="Plus" size={13} color={typeMeta.color} />
-                        <Text style={[styles.createCatBtnText, { color: typeMeta.color }]}>
+                        <AppIcon name="Plus" size={13} color={pillTint} />
+                        <Text style={[styles.createCatBtnText, { color: pillTint }]}>
                           New Category
                         </Text>
                       </TouchableOpacity>
@@ -1872,7 +1872,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   <View style={styles.transferArrowRow}>
                     <View style={[styles.transferArrowLine, { backgroundColor: hairline }]} />
                     <View style={[styles.transferArrowBadge, { backgroundColor: pillBg, borderColor: pillBorder }]}>
-                      <AppIcon name="ArrowDown" size={14} color={pillTint} />
+                      <AppIcon name="ArrowDown" size={14} color={pillInk} />
                     </View>
                     <View style={[styles.transferArrowLine, { backgroundColor: hairline }]} />
                   </View>
@@ -2018,6 +2018,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                                 onPress={() => selectRefundExpense(exp)}
                                 testID={`refund-expense-${exp.id}`}
                               >
+                                <CategoryBadge category={exp.category} isDark={isDark} size={40} />
                                 <View style={{ flex: 1 }}>
                                   <Text
                                     style={[styles.refundTargetTitle, { color: textPrimary }]}
@@ -2173,7 +2174,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
               {/* Inline New Category Creator */}
               {isCreatingCategory ? (
-                <View style={[styles.inlineCard, { backgroundColor: cardBg, borderColor: pillBorder }]}>
+                <View style={[styles.inlineCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
                   <View style={styles.inlineHeader}>
                     <Text style={[styles.inlineTitle, { color: textPrimary }]}>New Custom Category</Text>
                     <TouchableOpacity
@@ -2202,9 +2203,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       disabled={creatingCategoryLoading}
                     >
                       {creatingCategoryLoading ? (
-                        <ActivityIndicator size="small" color={pillTint} />
+                        <ActivityIndicator size="small" color={pillInk} />
                       ) : (
-                        <Text style={[styles.inlinePillBtnText, { color: pillTint }]}>Add</Text>
+                        <Text style={[styles.inlinePillBtnText, { color: pillInk }]}>Add</Text>
                       )}
                     </TouchableOpacity>
                   </View>
@@ -2213,7 +2214,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
               {/* Inline Add Account Creator */}
               {isAddingAccount ? (
-                <View style={[styles.inlineCard, { backgroundColor: cardBg, borderColor: pillBorder }]}>
+                <View style={[styles.inlineCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
                   <View style={styles.inlineHeader}>
                     <Text style={[styles.inlineTitle, { color: textPrimary }]}>
                       Add New Account ({addAccountTarget === 'destination' ? 'Transfer To' : 'Account'})
@@ -2254,11 +2255,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           ]}
                           onPress={() => setNewAccountType(t.type)}
                         >
-                          <AppIcon name={t.icon} size={13} color={active ? pillTint : textMuted} />
+                          <AppIcon name={t.icon} size={13} color={active ? pillInk : textMuted} />
                           <Text
                             style={[
                               styles.accTypeLabel,
-                              active && { color: pillTint, fontWeight: '700' },
+                              active && { color: pillInk, fontWeight: '700' },
                             ]}
                           >
                             {t.label}
@@ -2284,9 +2285,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     disabled={addingAccountLoading}
                   >
                     {addingAccountLoading ? (
-                      <ActivityIndicator size="small" color={pillTint} />
+                      <ActivityIndicator size="small" color={pillInk} />
                     ) : (
-                      <Text style={[styles.inlinePillBtnText, { color: pillTint }]}>
+                      <Text style={[styles.inlinePillBtnText, { color: pillInk }]}>
                         Create Account
                       </Text>
                     )}
@@ -2303,7 +2304,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         <View
           style={[
             styles.sheetFooter,
-            { borderTopColor: hairline, backgroundColor: isDark ? '#000000' : '#FAFCFF' },
+            { borderTopColor: hairline, backgroundColor: surfaces.page },
           ]}
         >
           {isEditing && onDelete ? (
@@ -2319,67 +2320,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           <TouchableOpacity
             delayPressIn={0}
-            style={[
-              styles.saveBtn,
-              {
-                backgroundColor: pillBg,
-                borderColor: pillBorder,
-              },
-              type === TransactionType.INCOME && {
-                backgroundColor: isDark ? '#000000' : '#ECFDF5',
-                borderColor: isDark ? 'rgba(107, 223, 185, 0.45)' : '#A7F3D0',
-              },
-              type === TransactionType.REFUND && {
-                backgroundColor: isDark ? '#000000' : '#EEF2FF',
-                borderColor: isDark ? 'rgba(184, 185, 252, 0.45)' : '#C7D2FE',
-              },
-              submitting && styles.saveBtnDisabled,
-            ]}
+            style={[styles.saveBtn, submitting && styles.saveBtnDisabled]}
             onPress={handleSave}
             disabled={submitting}
             activeOpacity={0.78}
           >
             {submitting ? (
-              <ActivityIndicator
-                size="small"
-                color={
-                  type === TransactionType.INCOME
-                    ? typeMeta.color
-                    : type === TransactionType.REFUND
-                      ? typeMeta.color
-                      : pillTint
-                }
-              />
+              <ActivityIndicator size="small" color={surfaces.onSolid} />
             ) : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <AppIcon
-                  name="Check"
-                  size={16}
-                  color={
-                    type === TransactionType.INCOME
-                      ? typeMeta.color
-                      : type === TransactionType.REFUND
-                        ? typeMeta.color
-                        : pillTint
-                  }
-                  strokeWidth={2.5}
-                />
-                <Text
-                  style={[
-                    styles.saveBtnText,
-                    {
-                      color:
-                        type === TransactionType.INCOME
-                          ? typeMeta.color
-                          : type === TransactionType.REFUND
-                            ? typeMeta.color
-                            : pillTint,
-                    },
-                  ]}
-                >
-                  {isEditing ? 'Save Changes' : `Save ${transactionTypeLabel(type)}`}
-                </Text>
-              </View>
+              <Text style={styles.saveBtnText}>
+                {isEditing ? 'Save Changes' : `Save ${transactionTypeLabel(type)}`}
+              </Text>
             )}
           </TouchableOpacity>
         </View>
@@ -2401,8 +2352,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   );
 };
 
-const createStyles = (themeColors: typeof colors, isDark: boolean) =>
-  StyleSheet.create({
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
     bodyScroll: {
       flex: 1,
     },
@@ -2420,59 +2372,76 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     typeTab: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 13,
-      paddingVertical: 8,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#141416' : '#FFFFFF',
+      gap: 6,
+      height: 40,
+      paddingHorizontal: 15,
+      borderRadius: 20,
       borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      borderColor: t.control,
+      backgroundColor: t.control,
     },
     typeTabText: {
-      fontSize: 12.5,
+      fontSize: 14,
       fontWeight: '600',
-      color: isDark ? '#8F8F9A' : '#64748B',
+      color: t.muted,
     },
     heroCard: {
-      backgroundColor: isDark ? '#141416' : '#FFFFFF',
-      borderRadius: 24,
-      paddingHorizontal: 18,
-      paddingVertical: 16,
+      backgroundColor: t.card,
+      borderRadius: 28,
       borderWidth: 1,
-      gap: 10,
+      borderColor: t.cardBorder,
+      padding: 10,
     },
     amountHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      paddingLeft: 8,
+      paddingBottom: 10,
+      paddingTop: 2,
     },
     amountLabel: {
-      fontSize: 10.5,
+      fontSize: 17,
       fontWeight: '700',
-      color: isDark ? '#8F8F9A' : '#64748B',
-      letterSpacing: 1,
+      letterSpacing: -0.3,
+      color: t.ink,
     },
     dateChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 999,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5FA',
-      borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      gap: 6,
+      height: 36,
+      paddingHorizontal: 13,
+      borderRadius: 18,
+      backgroundColor: t.panel,
     },
     dateChipText: {
-      fontSize: 12,
+      fontSize: 13.5,
       fontWeight: '600',
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: t.ink,
     },
+    amountPanel: {
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: t.panel,
+      backgroundColor: t.panel,
+    },
+    quickAmountRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+    quickAmountChip: {
+      flex: 1,
+      height: 42,
+      borderRadius: 21,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.panel,
+    },
+    quickAmountText: { fontSize: 14.5, fontWeight: '600', color: t.ink },
     amountInputRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 4,
+      paddingTop: 14,
+      paddingBottom: 10,
     },
     currencySymbol: {
       fontSize: 32,
@@ -2489,15 +2458,15 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       position: 'absolute',
       left: 0,
       fontSize: 42,
-      fontWeight: '800',
+      fontWeight: '700',
       letterSpacing: -1.4,
       includeFontPadding: false,
       fontVariant: ['tabular-nums'],
     },
     amountInput: {
       fontSize: 42,
-      fontWeight: '800',
-      color: isDark ? '#F8F8FA' : '#031D44',
+      fontWeight: '700',
+      color: t.ink,
       minWidth: 108,
       maxWidth: 260,
       textAlign: 'left',
@@ -2508,8 +2477,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       fontVariant: ['tabular-nums'],
     },
     heroPayeeRow: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      paddingTop: 11,
+      borderTopWidth: 1,
+      marginHorizontal: 14,
+      paddingVertical: 13,
     },
     heroPayeeInputWrap: {
       position: 'relative',
@@ -2528,7 +2498,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     heroPayeeInput: {
       fontSize: 14.5,
       fontWeight: '600',
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: t.ink,
       textAlign: 'center',
       paddingVertical: 2,
       paddingHorizontal: 0,
@@ -2547,7 +2517,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       textAlign: 'center',
     },
     groupCard: {
-      borderRadius: 22,
+      borderRadius: 28,
       borderWidth: 1,
       overflow: 'hidden',
     },
@@ -2566,18 +2536,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       marginBottom: 10,
     },
     sectionLabel: {
-      fontSize: 11,
+      fontSize: 16,
       fontWeight: '700',
-      letterSpacing: 0.8,
-      textTransform: 'uppercase',
-      color: isDark ? '#8F8F9A' : '#64748B',
-      marginBottom: 9,
+      letterSpacing: -0.3,
+      color: t.ink,
+      marginBottom: 10,
     },
     labelHint: {
-      fontSize: 11,
-      color: isDark ? '#71717A' : '#94A3B8',
-      fontWeight: '500',
-      marginBottom: 9,
+      fontSize: 12.5,
+      color: t.muted,
+      marginBottom: 10,
     },
     categoryPillsWrap: {
       flexDirection: 'row',
@@ -2590,18 +2558,19 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     categoryChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      gap: 7,
+      minHeight: 40,
+      paddingLeft: 7,
+      paddingRight: 14,
+      borderRadius: 20,
+      backgroundColor: t.panel,
       borderWidth: 1,
-      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
+      borderColor: t.panel,
     },
     categoryChipText: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
-      color: isDark ? '#E4E4E7' : '#334155',
+      color: t.ink,
     },
     categoryDeleteBadge: {
       position: 'absolute',
@@ -2619,16 +2588,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     createCatBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
-      borderRadius: 999,
-      borderWidth: 1,
+      gap: 5,
+      minHeight: 40,
+      paddingHorizontal: 14,
+      borderRadius: 20,
+      borderWidth: 1.5,
       borderStyle: 'dashed',
     },
     createCatBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: 14,
+      fontWeight: '600',
     },
     pillSelectorRow: {
       flexDirection: 'row',
@@ -2639,51 +2608,54 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     accountPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      gap: 7,
+      minHeight: 40,
+      paddingHorizontal: 14,
+      borderRadius: 20,
+      backgroundColor: t.panel,
       borderWidth: 1,
-      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
+      borderColor: t.panel,
     },
     accountPillDisabled: {
       opacity: 0.4,
     },
     accountPillText: {
-      fontSize: 12.5,
+      fontSize: 14,
       fontWeight: '600',
-      color: isDark ? '#E4E4E7' : '#334155',
+      color: t.ink,
     },
     accountPillTextDisabled: {
-      color: isDark ? '#71717A' : '#94A3B8',
+      color: t.muted,
     },
     addAccountBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 11,
-      paddingVertical: 8,
-      borderRadius: 999,
-      borderWidth: 1,
+      gap: 5,
+      minHeight: 40,
+      paddingHorizontal: 14,
+      borderRadius: 20,
+      borderWidth: 1.5,
       borderStyle: 'dashed',
     },
     addAccountBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: 14,
+      fontWeight: '600',
     },
     smallPill: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      minHeight: 40,
+      paddingHorizontal: 14,
+      borderRadius: 20,
+      backgroundColor: t.panel,
       borderWidth: 1,
-      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
+      borderColor: t.panel,
     },
     smallPillText: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
-      color: isDark ? '#B9B9C1' : '#475569',
+      color: t.ink,
     },
     transferArrowRow: {
       flexDirection: 'row',
@@ -2732,8 +2704,8 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     refundBrowser: {
       borderRadius: 16,
       borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
-      backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+      borderColor: t.hairline,
+      backgroundColor: t.panel,
       padding: 8,
     },
     refundDayNav: {
@@ -2748,9 +2720,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 16,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? '#1A1A1F' : '#FFFFFF',
+      backgroundColor: t.control,
       borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      borderColor: t.hairline,
     },
     refundDayArrowDisabled: {
       opacity: 0.35,
@@ -2797,37 +2769,37 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingVertical: 11,
       borderRadius: 999,
       borderWidth: 1,
-      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
-      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      borderColor: t.panel,
+      backgroundColor: t.panel,
     },
     directionBtnText: {
       fontSize: 12.5,
       fontWeight: '700',
-      color: isDark ? '#E4E4E7' : '#334155',
+      color: t.ink,
     },
     textInput: {
-      backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+      backgroundColor: t.panel,
       borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      borderColor: t.hairline,
       borderRadius: 14,
       paddingHorizontal: 13,
       paddingVertical: 10,
       fontSize: 13.5,
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: t.ink,
     },
     notesInput: {
       minHeight: 54,
       textAlignVertical: 'top',
     },
     noteCard: {
-      borderRadius: 20,
+      borderRadius: 24,
       borderWidth: 1,
       paddingHorizontal: 16,
-      paddingVertical: 12,
+      paddingVertical: 14,
     },
     noteInputClean: {
       fontSize: 13.5,
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: t.ink,
       paddingVertical: 0,
       minHeight: 38,
       textAlignVertical: 'top',
@@ -2853,14 +2825,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 8,
     },
     inlineInput: {
-      backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+      backgroundColor: t.panel,
       borderRadius: 12,
       paddingHorizontal: 12,
       paddingVertical: 9,
       fontSize: 13,
-      color: isDark ? '#F8F8FA' : '#031D44',
+      color: t.ink,
       borderWidth: 1,
-      borderColor: isDark ? '#29292C' : '#DCE3F0',
+      borderColor: t.hairline,
     },
     inlinePillBtn: {
       paddingHorizontal: 16,
@@ -2886,14 +2858,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 5,
       paddingVertical: 8,
       borderRadius: 999,
-      backgroundColor: isDark ? '#1E1E22' : '#F4F6FA',
+      backgroundColor: t.panel,
       borderWidth: 1,
-      borderColor: isDark ? '#2E2E34' : '#E2E8F0',
+      borderColor: t.panel,
     },
     accTypeLabel: {
       fontSize: 11.5,
       fontWeight: '600',
-      color: isDark ? '#8F8F9A' : '#64748B',
+      color: t.muted,
     },
     inlineCreateBtn: {
       paddingVertical: 11,
@@ -2911,34 +2883,29 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderTopWidth: StyleSheet.hairlineWidth,
     },
     deleteBtn: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: isDark ? 'rgba(251, 113, 133, 0.14)' : '#FFF1F2',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(251, 113, 133, 0.35)' : '#FECDD3',
+      width: 56,
+      height: 56,
+      borderRadius: 28,
       alignItems: 'center',
       justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(244, 127, 112, 0.16)' : '#FBE9E6',
     },
     saveBtn: {
       flex: 1,
-      height: 48,
-      borderRadius: 999,
-      borderWidth: 1,
+      height: 56,
+      borderRadius: 28,
       alignItems: 'center',
       justifyContent: 'center',
-      shadowColor: isDark ? '#000000' : themeColors.navyPrimary,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      backgroundColor: t.solid,
     },
     saveBtnDisabled: {
       opacity: 0.55,
     },
     saveBtnText: {
-      fontSize: 14.5,
-      fontWeight: '700',
+      fontSize: 17,
+      fontWeight: '600',
       letterSpacing: -0.2,
+      color: t.onSolid,
     },
   });
+};

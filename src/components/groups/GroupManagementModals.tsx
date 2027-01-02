@@ -15,11 +15,13 @@ import { pickGroupPhotoDataUrl } from '../../utils/groupPhoto';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { PhoneNumberInput } from '../common/PhoneNumberInput';
-import { CompactListSkeleton } from '../common/Skeleton';
+import { CompactListSkeleton, FriendsListSkeleton } from '../common/Skeleton';
+import { TRANSACTION_BAR } from '../finance/TransactionRow';
 import { AppIcon } from '../icons/AppIcon';
 import {useAuth} from '../../context/AuthContext';
 import {openGroupInvitation,normalizePhoneE164,shareMessage,buildGroupInvitationMessage,copyMessage} from '../../services/whatsapp';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
 import { describeApiError } from '../../utils/apiErrors';
@@ -40,7 +42,6 @@ import {
 } from '../../hooks/useGroupsQueries';
 import {
   Avatar,
-  BalanceSummaryText,
   GROUP_CATEGORY_META,
   GroupDefaultIcon,
   GroupsEmptyState,
@@ -414,7 +415,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                     }
                   }}
                 >
-                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#F9AB55' : '#084887' }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: getSurfaces(isDark).ink }}>
                     {imageUrl ? 'Change group photo' : 'Add group photo'}
                   </Text>
                 </TouchableOpacity>
@@ -465,7 +466,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                 borderWidth: bannerUrl ? 0 : 1.5,
                 borderStyle: 'dashed',
                 borderColor: c.border,
-                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+                backgroundColor: getSurfaces(isDark).card,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
@@ -1022,7 +1023,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
               </TouchableOpacity>
               <View style={{ flex: 1, gap: 4 }}>
                 <TouchableOpacity delayPressIn={0} onPress={handlePickPhoto}>
-                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#F9AB55' : '#084887' }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: getSurfaces(isDark).ink }}>
                     {imageUrl ? 'Change group photo' : 'Add group photo'}
                   </Text>
                 </TouchableOpacity>
@@ -1073,7 +1074,7 @@ export const EditGroupModal: React.FC<EditGroupModalProps> = ({ visible, group, 
                 borderWidth: bannerUrl ? 0 : 1.5,
                 borderStyle: 'dashed',
                 borderColor: c.border,
-                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+                backgroundColor: getSurfaces(isDark).card,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
@@ -1903,7 +1904,7 @@ export const GroupSettingsModal: React.FC<GroupSettingsModalProps> = ({
             <Switch
               value={group.simplifyDebts}
               onValueChange={handleToggleSimplify}
-              trackColor={{ false: c.border, true: c.accent }}
+              trackColor={{ false: c.border, true: c.positive }}
             />
           </View>
 
@@ -2045,13 +2046,16 @@ export const ArchivedGroupsModal: React.FC<{
   onClose: () => void;
   onSelectGroup: (groupId: string) => void;
 }> = ({ visible, onClose, onSelectGroup }) => {
-  const { colors: c, isDark } = useTheme();
-  const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
+  const { isDark } = useTheme();
+  const s = getSurfaces(isDark);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const { data, isLoading, isError, error, refetch } = useGroupsList(true);
 
   const archived = (data?.groups ?? []).filter((g) => g.isArchived);
 
   const handleRestore = async (groupId: string, name: string) => {
+    if (restoringId) return;
+    setRestoringId(groupId);
     try {
       await groupsApi.restoreGroup(groupId);
       invalidateAllGroupsFinancialViews(groupId);
@@ -2059,6 +2063,8 @@ export const ArchivedGroupsModal: React.FC<{
     } catch (err: any) {
       const { title, message } = describeApiError(err, 'restore group');
       toast.error(message, title);
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -2075,9 +2081,9 @@ export const ArchivedGroupsModal: React.FC<{
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 36, gap: 10 }}
       >
-        {isLoading ? (
-          <GroupsLoadingBlock label="Loading archived groups..." />
-        ) : isError ? (
+        {isLoading && !data ? (
+          <FriendsListSkeleton count={3} />
+        ) : isError && !data ? (
           <GroupsErrorState
             message={error?.message || 'Unable to load archived groups.'}
             onRetry={() => refetch()}
@@ -2086,60 +2092,87 @@ export const ArchivedGroupsModal: React.FC<{
           <GroupsEmptyState
             icon="Archive"
             title="No archived groups"
-            description="Settled or archived groups you hide from your main dashboard will appear here."
+            description="Groups you archive leave your main list and wait here. You can restore them any time."
           />
         ) : (
-          archived.map((g) => (
-            <TouchableOpacity
-              key={g.id}
-              delayPressIn={0}
-              activeOpacity={0.8}
-              onPress={() => {
-                onClose();
-                onSelectGroup(g.id);
-              }}
-              style={{
-                backgroundColor: isDark ? '#141416' : '#FFFFFF',
-                borderRadius: 20,
-                borderWidth: 1,
-                borderColor: isDark ? '#29292C' : '#DCE3F0',
-                paddingHorizontal: 15,
-                paddingVertical: 13,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-              }}
-            >
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text
-                  style={{ fontSize: 15, fontWeight: '700', color: isDark ? '#F8F8FA' : '#031D44' }}
-                  numberOfLines={1}
+          <>
+            <Text style={{ fontSize: 13.5, color: s.muted, paddingHorizontal: 4, paddingBottom: 4 }}>
+              Restore a group to bring it back to your list.
+            </Text>
+            {archived.map((g) => {
+              const settled = g.balanceDirection === 'SETTLED';
+              const owed = g.balanceDirection === 'YOU_ARE_OWED';
+              const amount = formatPaise(g.myNetBalanceMinor.replace(/^-/, ''), {
+                currencySymbol: getCurrencySymbol(g.currency),
+              });
+              return (
+                <TouchableOpacity
+                  key={g.id}
+                  testID={`archived-group-${g.id}`}
+                  delayPressIn={0}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    onClose();
+                    onSelectGroup(g.id);
+                  }}
+                  style={[TRANSACTION_BAR, { backgroundColor: s.card, borderColor: s.cardBorder, paddingRight: 14 }]}
                 >
-                  {g.name}
-                </Text>
-                <BalanceSummaryText
-                  amountMinor={g.myNetBalanceMinor}
-                  currency={g.currency}
-                  direction={g.balanceDirection}
-                  compact
-                />
-              </View>
-              <TouchableOpacity
-                delayPressIn={0}
-                activeOpacity={0.78}
-                onPress={() => handleRestore(g.id, g.name)}
-                style={[s.primaryBtn, { paddingVertical: 8, paddingHorizontal: 13, gap: 5 }]}
-              >
-                <AppIcon
-                  name="RotateCcw"
-                  size={13}
-                  color={isDark ? '#F9AB55' : c.navyPrimary}
-                />
-                <Text style={[s.primaryBtnText, { fontSize: 12.5 }]}>Restore</Text>
-              </TouchableOpacity>
-            </TouchableOpacity>
-          ))
+                  {g.imageUrl ? (
+                    <Image
+                      source={{ uri: g.imageUrl }}
+                      style={{ width: 46, height: 46, borderRadius: 23 }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <GroupDefaultIcon category={g.category} size={46} borderRadius={23} iconSize={20} bordered={false} />
+                  )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={{ fontSize: 16, fontWeight: '600', letterSpacing: -0.2, color: s.ink }}
+                      numberOfLines={1}
+                    >
+                      {g.name}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        marginTop: 3,
+                        fontWeight: settled ? '400' : '600',
+                        color: settled ? s.muted : owed ? s.green : s.coral,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {settled ? 'Settled up' : owed ? `Get back ${amount}` : `Need to pay ${amount}`}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    testID={`archived-restore-${g.id}`}
+                    delayPressIn={0}
+                    activeOpacity={0.8}
+                    hitSlop={4}
+                    disabled={restoringId !== null}
+                    onPress={() => handleRestore(g.id, g.name)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Restore ${g.name}`}
+                    style={{
+                      height: 40,
+                      borderRadius: 20,
+                      paddingHorizontal: 14,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      backgroundColor: s.solid,
+                      opacity: restoringId === g.id ? 0.5 : 1,
+                    }}
+                  >
+                    <AppIcon name="RotateCcw" size={15} color={s.onSolid} />
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: s.onSolid }}>Restore</Text>
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            })}
+          </>
         )}
       </ScrollView>
     </AccountPageSheetModal>

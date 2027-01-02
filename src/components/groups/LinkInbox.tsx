@@ -12,7 +12,7 @@ import {
   paymentRequestsApi as api,
   PaymentRequestView,
 } from '../../api/paymentRequests';
-import { useTheme } from '../../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { invalidateAllSocialViews } from '../../hooks/useGroupsQueries';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { GroupsModalHeader, makeSharedGroupStyles } from './GroupsSharedUI';

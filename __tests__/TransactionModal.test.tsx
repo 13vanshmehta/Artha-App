@@ -78,7 +78,7 @@ describe('TransactionModal Component', () => {
 
     let allText = textOf();
     expect(allText).toContain('Record Transaction');
-    expect(allText).toContain('AMOUNT');
+    expect(allText).toContain('Amount');
     expect(allText).toContain('Paid From');
     // Default account is Cash: the method is implied, so no picker.
     expect(allText).not.toContain('Payment Method');
@@ -288,6 +288,72 @@ describe('TransactionModal Component', () => {
 
     await act(async () => {
       renderer.unmount();
+    });
+  });
+
+  describe('what an edit sends', () => {
+    const base = {
+      id: 'tx-1',
+      amount: 1200,
+      amountMinor: '120000',
+      category: 'Shopping',
+      categoryId: 'cat-shop',
+      merchant: 'Croma',
+      accountId: 'acc-cash',
+      paymentMethod: 'CASH',
+      notes: 'TV',
+      incurredAt: '2026-12-27T12:00:00.000Z',
+      createdAt: '2026-12-27T12:00:00.000Z',
+    };
+    const parts = (type: TransactionType) =>
+      [
+        { ...base, id: 'tx-1', type, amount: 200, amountMinor: '20000' },
+        { ...base, id: 'tx-2', type, amount: 1000, amountMinor: '100000', accountId: 'acc-hdfc', paymentMethod: 'UPI' },
+      ] as Transaction[];
+    const save = async (renderer: ReactTestRenderer.ReactTestRenderer) => {
+      const button = renderer.root
+        .findAllByType(TouchableOpacity)
+        .find((b) => b.findAllByType(Text).some((t) => String(t.props.children).includes('Save Changes')))!;
+      await act(async () => {
+        button.props.onPress();
+        await Promise.resolve();
+      });
+      return mockOnSave.mock.calls[0];
+    };
+
+    it('says how a split purchase is paid once it goes back to one account', async () => {
+      const renderer = await renderModal({
+        initialData: { ...base, type: TransactionType.EXPENSE, entryRows: parts(TransactionType.EXPENSE) } as Transaction,
+      });
+      const stop = renderer.root.find((n) => n.props.testID === 'txn-split-stop' && typeof n.props.onPress === 'function');
+      await act(async () => { stop.props.onPress(); await Promise.resolve(); });
+      const [payload, id] = await save(renderer);
+      expect(id).toBe('tx-1');
+      expect(payload.payments).toEqual([{ accountId: 'acc-cash', amountMinor: '120000', paymentMethod: 'CASH' }]);
+    });
+
+    it('never writes the total of a multi-expense repayment onto one part', async () => {
+      const refundOf = { id: 'e', payee: 'Dinner', amountMinor: '20000', occurredAt: base.incurredAt, isDeleted: false };
+      const renderer = await renderModal({
+        initialData: {
+          ...base, type: TransactionType.REIMBURSEMENT, refundOf, originalTransactionId: 'e',
+          entryRows: parts(TransactionType.REIMBURSEMENT),
+        } as Transaction,
+      });
+      const [payload] = await save(renderer);
+      expect(payload).not.toHaveProperty('amount');
+      expect(payload).not.toHaveProperty('amountMinor');
+      expect(payload.payments).toBeUndefined();
+    });
+
+    it('sends cashback without the purchase category', async () => {
+      const refundOf = { id: 'e', payee: 'Croma', amountMinor: '120000', occurredAt: base.incurredAt, isDeleted: false };
+      const renderer = await renderModal({
+        initialData: { ...base, type: TransactionType.CASHBACK, refundOf, originalTransactionId: 'e' } as Transaction,
+      });
+      const [payload] = await save(renderer);
+      expect(payload.categoryId).toBeUndefined();
+      expect(payload.category).toBe('');
     });
   });
 

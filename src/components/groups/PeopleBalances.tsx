@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import {useRequests} from './RequestSheet';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
@@ -288,12 +289,8 @@ export const PeopleBalancesSection: React.FC<{
                 fontSize: 16,
                 fontWeight: '800',
                 color: iOwe
-                  ? isDark
-                    ? '#FB7185'
-                    : '#E11D48'
-                  : isDark
-                    ? '#6BDFB9'
-                    : '#059669',
+                  ? getSurfaces(isDark).coral
+                  : getSurfaces(isDark).green,
                 fontVariant: ['tabular-nums'],
               }}
             >
@@ -377,13 +374,13 @@ export const PeopleBalancesSection: React.FC<{
             style={{
               fontSize: 19,
               fontWeight: '700',
-              color: isDark ? '#F8F8FA' : '#031D44',
+              color: getSurfaces(isDark).ink,
               letterSpacing: -0.4,
             }}
           >
             People
           </Text>
-          <Text style={{ fontSize: 12, color: isDark ? '#8F8F9A' : '#64748B' }}>
+          <Text style={{ fontSize: 12, color: getSurfaces(isDark).muted }}>
             Across all groups
           </Text>
         </View>
@@ -418,11 +415,11 @@ export const PeopleBalancesSection: React.FC<{
             onHorizontalScrollLock?.(false);
             handleScrollEnd(e);
           }}
-          style={{ overflow: 'hidden', borderRadius: 23 }}
+          style={{ overflow: 'hidden', borderRadius: 28 }}
         >
           {rows.map((row) => {
-            const cardBg = isDark ? '#141416' : '#FFFFFF';
-            const cardBorder = isDark ? '#29292C' : '#DCE3F0';
+            const cardBg = getSurfaces(isDark).card;
+            const cardBorder = getSurfaces(isDark).cardBorder;
 
             return (
               <View key={row.key} style={{ width: deckWidth, overflow: 'hidden' }}>
@@ -433,7 +430,7 @@ export const PeopleBalancesSection: React.FC<{
                     {
                       backgroundColor: cardBg,
                       borderColor: cardBorder,
-                      borderRadius: 23,
+                      borderRadius: 28,
                       minHeight: 144,
                       justifyContent: 'space-between',
                       gap: 12,

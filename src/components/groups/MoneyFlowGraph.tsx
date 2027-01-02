@@ -15,7 +15,7 @@ import Svg, {
   Polygon,
 } from 'react-native-svg';
 import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { formatPaise, toPaiseBigInt } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
 import {

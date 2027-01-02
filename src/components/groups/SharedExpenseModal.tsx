@@ -8,12 +8,12 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { SkeletonBox } from '../common/Skeleton';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { CalendarPickerModal } from '../common/CalendarPickerModal';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -118,11 +118,11 @@ export const MyPaymentAccountChips: React.FC<{
               paddingHorizontal: 12,
               borderRadius: 12,
               borderWidth: 1,
-              borderColor: selected ? (isDark ? '#F9AB55' : '#CFE0F2') : c.border,
-              backgroundColor: selected ? (isDark ? '#000000' : '#EDF3FA') : (isDark ? '#141416' : '#FFFFFF'),
+              borderColor: selected ? (getSurfaces(isDark).solid) : c.border,
+              backgroundColor: selected ? (getSurfaces(isDark).solid) : (getSurfaces(isDark).card),
             }}
           >
-            <Text style={{ color: selected ? (isDark ? '#F9AB55' : '#084887') : c.textPrimary, fontSize: 13.5, fontWeight: selected ? '700' : '500' }}>
+            <Text style={{ color: selected ? c.onAccent : c.textPrimary, fontSize: 13.5, fontWeight: selected ? '700' : '500' }}>
               {account.name}
             </Text>
           </TouchableOpacity>
@@ -181,10 +181,10 @@ export const MyPaymentControls: React.FC<{
                   onPaymentInstrumentChange?.(instrument.id);
                   onPaymentMethodChange(instrument.method);
                 }}
-                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: active ? (isDark ? '#000000' : '#EDF3FA') : c.surfacePressed, borderWidth: 1, borderColor: active ? c.accent : c.border }}
+                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: active ? (getSurfaces(isDark).solid) : c.surfacePressed, borderWidth: 1, borderColor: active ? c.accent : c.border }}
                 delayPressIn={0}
               >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? c.accent : c.textPrimary }}>{instrument.label}</Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? c.onAccent : c.textPrimary }}>{instrument.label}</Text>
               </TouchableOpacity>
             );
           })}
@@ -861,20 +861,22 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
     !submitting;
 
   // Palette matching Artha's dual-theme flagship system
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const heroBg = isDark ? '#141416' : '#FFFFFF';
-  const cardBorder = isDark ? '#29292C' : '#DCE3F0';
-  const heroBorder = isDark ? '#36302D' : '#DCE3F0';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
-  const textPrimary = isDark ? '#F8F8FA' : '#031D44';
-  const textMuted = isDark ? '#8F8F9A' : '#64748B';
-  const accent = isDark ? '#FF9D43' : '#084887';
-  const pillBg = isDark ? '#000000' : '#EDF3FA';
-  const pillBorder = isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2';
-  const pillTint = isDark ? '#F9AB55' : '#084887';
-  const green = isDark ? '#6BDFB9' : '#059669';
+  const cardBg = getSurfaces(isDark).card;
+  const heroBg = getSurfaces(isDark).card;
+  const cardBorder = getSurfaces(isDark).cardBorder;
+  const heroBorder = getSurfaces(isDark).cardBorder;
+  const hairline = getSurfaces(isDark).hairline;
+  const textPrimary = getSurfaces(isDark).ink;
+  const textMuted = getSurfaces(isDark).muted;
+  const accent = getSurfaces(isDark).ink;
+  const pillBg = getSurfaces(isDark).solid;
+  const pillBorder = getSurfaces(isDark).solid;
+  const pillTint = getSurfaces(isDark).ink;
+  /** Text and icons on a filled (selected) pill. */
+  const pillOn = getSurfaces(isDark).onSolid;
+  const green = getSurfaces(isDark).green;
   const greenBg = isDark ? 'rgba(107,223,185,0.12)' : '#ECFDF5';
-  const rose = isDark ? '#FB7185' : '#E11D48';
+  const rose = getSurfaces(isDark).coral;
   const roseBg = isDark ? 'rgba(251,113,133,0.13)' : '#FFF1F2';
 
   const datePillText = isSameLocalDay(occurredAt, new Date())
@@ -924,10 +926,10 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
       if (!oneWay.iPaid) return { text: `${oneWay.friendShort} paid for you · you owe ${full}`, color: rose, bg: roseBg };
       return entryKind === 'MONEY_GIVEN'
         ? { text: `You lent ${oneWay.friendShort} ${full}`, color: green, bg: greenBg }
-        : { text: `Paid to ${oneWay.friendShort} · nothing owed back`, color: textMuted, bg: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA' };
+        : { text: `Paid to ${oneWay.friendShort} · nothing owed back`, color: textMuted, bg: getSurfaces(isDark).control };
     }
     if (myNetImpact === 0n) {
-      return { text: 'Balanced · ₹0 net', color: textMuted, bg: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5FA' };
+      return { text: 'Balanced · ₹0 net', color: textMuted, bg: getSurfaces(isDark).control };
     }
     const amt = formatPaise((myNetImpact < 0n ? -myNetImpact : myNetImpact).toString(), {
       currencySymbol: sym,
@@ -1025,14 +1027,14 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                     <AppIcon
                       name={opt.icon}
                       size={15}
-                      color={active ? pillTint : textMuted}
+                      color={active ? pillOn : textMuted}
                       strokeWidth={2.2}
                     />
                     <Text
                       style={{
                         fontSize: 13,
                         fontWeight: '700',
-                        color: active ? pillTint : textMuted,
+                        color: active ? pillOn : textMuted,
                       }}
                     >
                       {opt.label}
@@ -1078,7 +1080,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                           width: 32,
                           height: 32,
                           borderRadius: 11,
-                          backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                          backgroundColor: getSurfaces(isDark).control,
                           alignItems: 'center',
                           justifyContent: 'center',
                         }}
@@ -1151,9 +1153,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                           borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
                           borderTopColor: hairline,
                           backgroundColor: active
-                            ? isDark
-                              ? 'rgba(255,157,67,0.10)'
-                              : '#F0F5FC'
+                            ? getSurfaces(isDark).control
                             : 'transparent',
                         }}
                       >
@@ -1217,7 +1217,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                         width: 32,
                         height: 32,
                         borderRadius: 16,
-                        backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
+                        backgroundColor: getSurfaces(isDark).control,
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
@@ -1286,9 +1286,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                             borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
                             borderTopColor: hairline,
                             backgroundColor: active
-                              ? isDark
-                                ? 'rgba(255,157,67,0.10)'
-                                : '#F0F5FC'
+                              ? getSurfaces(isDark).control
                               : 'transparent',
                           }}
                         >
@@ -1330,47 +1328,10 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
               paddingVertical: 18,
               backgroundColor: heroBg,
               borderWidth: 1,
-              borderColor: amountFocused ? pillBorder : heroBorder,
+              borderColor: amountFocused ? pillTint : heroBorder,
               gap: 12,
             }}
           >
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
-            >
-              <Svg
-                style={StyleSheet.absoluteFill}
-                width="100%"
-                height="100%"
-                preserveAspectRatio="none"
-                viewBox="0 0 100 100"
-              >
-                <Defs>
-                  <LinearGradient id="splitHeroGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
-                    <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
-                  </LinearGradient>
-                  <RadialGradient
-                    id="splitHeroGlow"
-                    cx="98"
-                    cy="0"
-                    r="82"
-                    fx="98"
-                    fy="0"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop
-                      offset="0"
-                      stopColor={isDark ? '#FB7185' : '#FFE4E6'}
-                      stopOpacity={isDark ? '0.24' : '0.72'}
-                    />
-                    <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
-                  </RadialGradient>
-                </Defs>
-                <Rect x="0" y="0" width="100" height="100" fill="url(#splitHeroGrad)" />
-                <Rect x="0" y="0" width="100" height="100" fill="url(#splitHeroGlow)" />
-              </Svg>
-            </View>
 
             {/* Top Row: AMOUNT label + Calendar date pill (mirrors + Transaction) */}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -1395,7 +1356,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                   paddingHorizontal: 11,
                   paddingVertical: 5,
                   borderRadius: 999,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#F1F5FA',
+                  backgroundColor: getSurfaces(isDark).control,
                   borderWidth: 1,
                   borderColor: cardBorder,
                 }}
@@ -1433,7 +1394,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                           letterSpacing: -1.4,
                           includeFontPadding: false,
                           fontVariant: ['tabular-nums'],
-                          color: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1',
+                          color: getSurfaces(isDark).track,
                         }}
                       >
                         0.00
@@ -1469,7 +1430,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                       paddingHorizontal: 10,
                       paddingVertical: 4,
                       borderRadius: 999,
-                      backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.08)',
+                      backgroundColor: getSurfaces(isDark).control,
                     }}
                   >
                     <Text
@@ -1517,7 +1478,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                       textAlign: 'center',
                       fontSize: 16,
                       fontWeight: '600',
-                      color: isDark ? 'rgba(255,255,255,0.38)' : '#94A3B8',
+                      color: getSurfaces(isDark).muted,
                     }}
                   >
                     {contextMode === 'DIRECT'
@@ -1575,31 +1536,25 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                       borderRadius: 999,
                       backgroundColor: active
                         ? pillBg
-                        : isDark
-                        ? '#1E1E22'
-                        : '#F4F6FA',
+                        : getSurfaces(isDark).control,
                       borderWidth: 1,
                       borderColor: active
                         ? pillBorder
-                        : isDark
-                        ? 'rgba(255,255,255,0.16)'
-                        : '#E2E8F0',
+                        : getSurfaces(isDark).hairline,
                     }}
                   >
                     <AppIcon
                       name={cat.icon}
                       size={13}
-                      color={active ? pillTint : textMuted}
+                      color={active ? pillOn : textMuted}
                     />
                     <Text
                       style={{
                         fontSize: 12,
                         fontWeight: active ? '700' : '600',
                         color: active
-                          ? pillTint
-                          : isDark
-                          ? '#E4E4E7'
-                          : '#334155',
+                          ? pillOn
+                          : getSurfaces(isDark).ink,
                       }}
                     >
                       {cat.name}
@@ -1686,15 +1641,11 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                             borderRadius: 999,
                             backgroundColor: active
                               ? pillBg
-                              : isDark
-                              ? '#1E1E22'
-                              : '#F4F6FA',
+                              : getSurfaces(isDark).control,
                             borderWidth: 1,
                             borderColor: active
                               ? pillBorder
-                              : isDark
-                              ? 'rgba(255,255,255,0.16)'
-                              : '#E2E8F0',
+                              : getSurfaces(isDark).hairline,
                           }}
                         >
                           <Text
@@ -1702,10 +1653,8 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                               fontSize: 12,
                               fontWeight: active ? '700' : '600',
                               color: active
-                                ? pillTint
-                                : isDark
-                                ? '#E4E4E7'
-                                : '#334155',
+                                ? pillOn
+                                : getSurfaces(isDark).ink,
                             }}
                           >
                             {formatLabel(method)}
@@ -1788,9 +1737,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                   width: 32,
                                   height: 32,
                                   borderRadius: 16,
-                                  backgroundColor: isDark
-                                    ? 'rgba(255,157,67,0.14)'
-                                    : 'rgba(8,72,135,0.09)',
+                                  backgroundColor: getSurfaces(isDark).control,
                                   alignItems: 'center',
                                   justifyContent: 'center',
                                 }}
@@ -1822,7 +1769,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                             style={{
                               borderTopWidth: StyleSheet.hairlineWidth,
                               borderTopColor: hairline,
-                              backgroundColor: isDark ? '#0E0E11' : '#F8FAFD',
+                              backgroundColor: getSurfaces(isDark).card,
                             }}
                           >
                             {allPoolMembers.map((m, idx) => {
@@ -1940,7 +1887,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                     paddingHorizontal: 11,
                                     paddingVertical: 7,
                                     borderRadius: 12,
-                                    backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                    backgroundColor: getSurfaces(isDark).card,
                                     borderWidth: 1,
                                     borderColor: cardBorder,
                                     color: textPrimary,
@@ -2031,7 +1978,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                         style={{
                           borderTopWidth: StyleSheet.hairlineWidth,
                           borderTopColor: hairline,
-                          backgroundColor: isDark ? '#0E0E11' : '#F8FAFD',
+                          backgroundColor: getSurfaces(isDark).card,
                         }}
                       >
                         <View
@@ -2180,7 +2127,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                     </View>
                   </View>
                   {oneWay.iPaid ? (
-                    <View style={{ flexDirection: 'row', padding: 4, borderRadius: 999, backgroundColor: isDark ? '#0D0D10' : '#F1F5FA', gap: 4 }}>
+                    <View style={{ flexDirection: 'row', padding: 4, borderRadius: 999, backgroundColor: getSurfaces(isDark).card, gap: 4 }}>
                       {(
                         [
                           { kind: 'LENT', label: 'Lent money' },
@@ -2207,7 +2154,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                               borderColor: active ? pillBorder : 'transparent',
                             }}
                           >
-                            <Text style={{ fontSize: 13, fontWeight: '700', color: active ? pillTint : textMuted }} numberOfLines={1}>
+                            <Text style={{ fontSize: 13, fontWeight: '700', color: active ? pillOn : textMuted }} numberOfLines={1}>
                               {opt.label}
                             </Text>
                           </TouchableOpacity>
@@ -2278,9 +2225,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                           borderRadius: 999,
                           backgroundColor: active
                             ? pillBg
-                            : isDark
-                              ? '#1E1E22'
-                              : '#F1F5FA',
+                            : getSurfaces(isDark).control,
                           borderWidth: 1,
                           borderColor: active ? pillBorder : 'transparent',
                         }}
@@ -2289,7 +2234,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                           style={{
                             fontSize: 12,
                             fontWeight: '700',
-                            color: active ? pillTint : textMuted,
+                            color: active ? pillOn : textMuted,
                           }}
                         >
                           {SPLIT_METHOD_LABELS[method] ?? formatSplitMethodLabel(method)}
@@ -2384,7 +2329,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                   paddingHorizontal: 9,
                                   paddingVertical: 5,
                                   borderRadius: 999,
-                                  backgroundColor: assigned ? pillBg : isDark ? '#1E1E22' : '#F1F5FA',
+                                  backgroundColor: assigned ? pillBg : getSurfaces(isDark).control,
                                   borderWidth: 1,
                                   borderColor: assigned ? pillBorder : 'transparent',
                                 }}
@@ -2393,7 +2338,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                   style={{
                                     fontSize: 11,
                                     fontWeight: '600',
-                                    color: assigned ? pillTint : textMuted,
+                                    color: assigned ? pillOn : textMuted,
                                   }}
                                 >
                                   {p.displayName}
@@ -2498,7 +2443,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                 paddingHorizontal: 10,
                                 paddingVertical: 6,
                                 borderRadius: 11,
-                                backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                backgroundColor: getSurfaces(isDark).card,
                                 borderWidth: 1,
                                 borderColor: cardBorder,
                                 color: textPrimary,
@@ -2523,7 +2468,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                   paddingHorizontal: 8,
                                   paddingVertical: 6,
                                   borderRadius: 11,
-                                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                  backgroundColor: getSurfaces(isDark).card,
                                   borderWidth: 1,
                                   borderColor: cardBorder,
                                   color: textPrimary,
@@ -2552,7 +2497,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                   paddingHorizontal: 8,
                                   paddingVertical: 6,
                                   borderRadius: 11,
-                                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                  backgroundColor: getSurfaces(isDark).card,
                                   borderWidth: 1,
                                   borderColor: cardBorder,
                                   color: textPrimary,
@@ -2584,7 +2529,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
                                   paddingHorizontal: 8,
                                   paddingVertical: 6,
                                   borderRadius: 11,
-                                  backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                                  backgroundColor: getSurfaces(isDark).card,
                                   borderWidth: 1,
                                   borderColor: cardBorder,
                                   color: textPrimary,
@@ -2682,7 +2627,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
               multiline
               style={{
                 borderRadius: 12,
-                backgroundColor: isDark ? '#0D0D10' : '#F8FAFC',
+                backgroundColor: getSurfaces(isDark).card,
                 borderWidth: 1,
                 borderColor: cardBorder,
                 paddingHorizontal: 12,
@@ -2703,7 +2648,7 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
             paddingBottom: 14,
             borderTopWidth: StyleSheet.hairlineWidth,
             borderTopColor: hairline,
-            backgroundColor: isDark ? '#000000' : '#FAFCFF',
+            backgroundColor: getSurfaces(isDark).page,
             gap: 9,
           }}
         >
@@ -2740,9 +2685,9 @@ export const SharedExpenseModal: React.FC<SharedExpenseModalProps> = ({
             style={[s.primaryBtn, { paddingVertical: 13 }, !canSubmit && { opacity: 0.45 }]}
           >
             {submitting ? (
-              <ActivityIndicator size="small" color={pillTint} />
+              <ActivityIndicator size="small" color={pillOn} />
             ) : (
-              <AppIcon name="Check" size={16} color={pillTint} strokeWidth={2.5} />
+              <AppIcon name="Check" size={16} color={pillOn} strokeWidth={2.5} />
             )}
             <Text style={s.primaryBtnText}>
               {submitting

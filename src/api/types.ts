@@ -214,8 +214,9 @@ export interface TransactionFilters {
   categoryId?: string;
   accountId?: string;
   paymentMethod?: string;
-  minAmount?: number;
-  maxAmount?: number;
+  /** Inclusive, in paise. */
+  minAmountMinor?: string;
+  maxAmountMinor?: string;
   startDate?: string;
   endDate?: string;
   search?: string;

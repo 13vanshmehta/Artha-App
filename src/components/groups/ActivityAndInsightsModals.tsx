@@ -4,20 +4,14 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  FlatList,
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
-import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { formatPaise } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
-import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
 import { groupsApi } from '../../api/groups';
-import { CollaborativeActivityView } from '../../api/groupsTypes';
-import { invalidateAllGroupsFinancialViews, useGroupsActivity } from '../../hooks/useGroupsQueries';
 import { useQuery } from '../../hooks/useQuery';
 import {
-  GroupsEmptyState,
   GroupsErrorState,
   GroupsLoadingBlock,
   GroupsModalHeader,
@@ -25,142 +19,7 @@ import {
 } from './GroupsSharedUI';
 
 // ---------------------------------------------------------------------------
-// 1. Collaborative Activity Modal
-// ---------------------------------------------------------------------------
-
-export const GroupsActivityModal: React.FC<{
-  visible: boolean;
-  onClose: () => void;
-  onOpenGroup: (groupId: string) => void;
-  onOpenExpense: (expenseId: string) => void;
-  onOpenRequests: () => void;
-}> = ({ visible, onClose, onOpenGroup, onOpenExpense, onOpenRequests }) => {
-  const { colors: c, isDark } = useTheme();
-  const s = useMemo(() => makeSharedGroupStyles(c, isDark), [c, isDark]);
-  const { data, isLoading, isError, error, refetch } = useGroupsActivity();
-
-  const handleTapItem = async (item: CollaborativeActivityView) => {
-    if (!item.isRead) {
-      balancesAndSettlementsApi
-        .markActivityRead(item.id)
-        .then(() => invalidateAllGroupsFinancialViews())
-        .catch(() => {});
-    }
-    onClose();
-    if (item.expenseId) {
-      onOpenExpense(item.expenseId);
-    } else if (item.groupId) {
-      onOpenGroup(item.groupId);
-    } else if (item.type === 'CONNECTION_REQUEST' || item.type === 'CONNECTION_ACCEPTED') {
-      onOpenRequests();
-    }
-  };
-
-  const handleMarkAllRead = async () => {
-    try {
-      await balancesAndSettlementsApi.markAllActivityRead();
-      invalidateAllGroupsFinancialViews();
-    } catch {}
-  };
-
-  return (
-    <BottomSheetModal visible={visible} onClose={onClose} height="84%" maxHeight="90%">
-      <View style={{ flex: 1 }}>
-        <GroupsModalHeader
-          title="Activity"
-          subtitle={
-            data?.unreadCount ? `${data.unreadCount} unread updates` : 'All caught up'
-          }
-          onBack={onClose}
-          rightElement={
-            (data?.unreadCount ?? 0) > 0 ? (
-              <TouchableOpacity onPress={handleMarkAllRead} style={{ padding: 8 }} delayPressIn={0}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent }}>
-                  Mark all read
-                </Text>
-              </TouchableOpacity>
-            ) : null
-          }
-        />
-
-        <View style={{ flex: 1, padding: 16 }}>
-          {isLoading ? (
-            <GroupsLoadingBlock label="Loading activity..." />
-          ) : isError ? (
-            <GroupsErrorState
-              message={error?.message || 'Unable to load activity.'}
-              onRetry={() => refetch()}
-            />
-          ) : (data?.items ?? []).length === 0 ? (
-            <GroupsEmptyState
-              icon="Clock"
-              title="No collaborative activity yet"
-              description="Shared expenses, settlements, group invites, and connection updates will appear here."
-            />
-          ) : (
-            <FlatList
-              data={data?.items ?? []}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={{ gap: 10, paddingBottom: 32 }}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  onPress={() => handleTapItem(item)}
-                  style={[
-                    s.card,
-                    {
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 12,
-                      borderColor: item.isRead ? c.border : c.accent,
-                    },
-                  ]}
-                  delayPressIn={0}
-                >
-                  <View
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 18,
-                      backgroundColor: isDark ? c.midnightSubtle : c.bluePale,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <AppIcon name="Bell" size={16} color={c.accent} />
-                  </View>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>
-                      {item.title}
-                    </Text>
-                    <Text style={{ fontSize: 13, color: c.textMuted }}>{item.description}</Text>
-                    <Text style={{ fontSize: 11, color: c.textMuted }}>
-                      {new Date(item.createdAt).toLocaleDateString('en-IN', {
-                        day: 'numeric',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </Text>
-                  </View>
-                  {item.amountMinor && item.currency ? (
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: c.textPrimary }}>
-                      {formatPaise(item.amountMinor, {
-                        currencySymbol: getCurrencySymbol(item.currency),
-                      })}
-                    </Text>
-                  ) : null}
-                </TouchableOpacity>
-              )}
-            />
-          )}
-        </View>
-      </View>
-    </BottomSheetModal>
-  );
-};
-
-// ---------------------------------------------------------------------------
-// 2. Group Spending Insights Modal
+// Group Spending Insights Modal
 // ---------------------------------------------------------------------------
 
 export const GroupInsightsModal: React.FC<{

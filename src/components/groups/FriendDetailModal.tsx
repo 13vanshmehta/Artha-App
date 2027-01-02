@@ -12,7 +12,8 @@ import { AppIcon } from '../icons/AppIcon';
 import { useRequests } from './RequestSheet';
 import { paidForLabel } from '../../utils/paidFor';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
 import { describeApiError } from '../../utils/apiErrors';
@@ -437,13 +438,13 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                   alignItems: 'center',
                   justifyContent: 'center',
                   marginBottom: 12,
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F3F6FC',
+                  backgroundColor: getSurfaces(isDark).card,
                   borderWidth: 1,
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+                  borderColor: getSurfaces(isDark).cardBorder,
                 }}
                 delayPressIn={0}
               >
-                <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
+                <AppIcon name="ChevronLeft" size={20} color={getSurfaces(isDark).ink} />
               </TouchableOpacity>
               <GroupsLoadingBlock variant="profile" />
             </View>
@@ -461,13 +462,13 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                   alignItems: 'center',
                   justifyContent: 'center',
                   marginBottom: 12,
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F3F6FC',
+                  backgroundColor: getSurfaces(isDark).card,
                   borderWidth: 1,
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DCE3F0',
+                  borderColor: getSurfaces(isDark).cardBorder,
                 }}
                 delayPressIn={0}
               >
-                <AppIcon name="ChevronLeft" size={20} color={isDark ? '#FFFFFF' : '#0F172A'} />
+                <AppIcon name="ChevronLeft" size={20} color={getSurfaces(isDark).ink} />
               </TouchableOpacity>
               <GroupsErrorState
                 message={error?.message || 'Unable to load friend details.'}
@@ -713,9 +714,9 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: 12,
-                    backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
+                    backgroundColor: getSurfaces(isDark).card,
                     borderWidth: 1,
-                    borderColor: isDark ? 'rgba(255,255,255,0.10)' : '#E2E8F0',
+                    borderColor: getSurfaces(isDark).cardBorder,
                     opacity: addingGroupId && addingGroupId !== g.id ? 0.5 : 1,
                   }}
                 >
@@ -729,7 +730,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
                   {addingGroupId === g.id ? (
                     <ActivityIndicator color={c.accent} />
                   ) : (
-                    <AppIcon name="Plus" size={18} color={isDark ? '#F9AB55' : '#084887'} strokeWidth={2.4} />
+                    <AppIcon name="Plus" size={18} color={getSurfaces(isDark).ink} strokeWidth={2.4} />
                   )}
                 </TouchableOpacity>
               ))}

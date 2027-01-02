@@ -497,7 +497,7 @@ describe('GroupsScreen Component', () => {
       .map((n) => n.props.children)
       .flat()
       .join(' ');
-    expect(text).toContain('YOUR CIRCLE');
+    expect(text).toContain('Your circle');
     expect(text).toContain('1,250');
     expect(text).toContain('400');
     expect(text).toContain('Goa Trip');

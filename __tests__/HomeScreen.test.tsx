@@ -78,6 +78,8 @@ describe('HomeScreen Component', () => {
           icon: 'Utensils',
           color: '#2563EB',
         },
+        // More came back than was spent
+        { category: 'Gadgets', amount: -151, percentage: 0, icon: 'Tag', color: '#F97316' },
       ],
       recentTransactions: [
         {
@@ -117,9 +119,10 @@ describe('HomeScreen Component', () => {
     expect(allText).toContain('56,600');
     expect(allText).toContain('85,000');
     expect(allText).toContain('28,400');
-    expect(allText).toContain('1,250');
+    expect(allText).toContain('Monthly Spending');
     expect(allText).toContain('Haldiram Express');
     expect(allText).toContain('Food & Dining');
+    expect(allText).not.toContain('Gadgets');
     await act(async () => {
       renderer.unmount();
     });

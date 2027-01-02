@@ -14,10 +14,11 @@ import { pickGroupPhotoDataUrl } from '../../utils/groupPhoto';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { LoadMoreSkeleton } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
-import { getCategoryIconConfig } from '../icons/categoryIcons';
+import { CategoryBadge } from '../icons/CategoryBadge';
 import {useRequests} from './RequestSheet';
 import { paidForLabel } from '../../utils/paidFor';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { formatPaise, toPaiseBigInt } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
 import { sharedExpensesApi } from '../../api/sharedExpenses';
@@ -507,7 +508,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                 return (
               <View
                 style={{
-                  backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                  backgroundColor: getSurfaces(isDark).card,
                   paddingTop: 12,
                   paddingBottom: 20,
                   paddingHorizontal: 18,
@@ -643,15 +644,15 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                           paddingHorizontal: 15,
                           paddingVertical: 8,
                           borderRadius: 999,
-                          backgroundColor: isDark ? '#000000' : '#FAE8FF',
+                          backgroundColor: c.accent,
                           borderWidth: 1,
-                          borderColor: isDark ? 'rgba(232, 121, 249, 0.4)' : '#F0ABFC',
+                          borderColor: c.accent,
                           opacity: savingSettings ? 0.65 : 1,
                         }}
                         delayPressIn={0}
                       >
-                        <AppIcon name="Check" size={14} color={isDark ? '#F5D0FE' : '#86198F'} />
-                        <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#F5D0FE' : '#86198F' }}>
+                        <AppIcon name="Check" size={14} color={c.onAccent} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: c.onAccent }}>
                           {savingSettings ? 'Saving...' : 'Save'}
                         </Text>
                       </TouchableOpacity>
@@ -1277,9 +1278,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                 paddingVertical: 5,
                                 borderRadius: 999,
                                 backgroundColor: !isSimplified
-                                  ? isDark
-                                    ? '#FFFFFF'
-                                    : c.navyPrimary
+                                  ? getSurfaces(isDark).ink
                                   : 'transparent',
                               }}
                               delayPressIn={0}
@@ -1289,9 +1288,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                   fontSize: 12,
                                   fontWeight: '700',
                                   color: !isSimplified
-                                    ? isDark
-                                      ? '#000000'
-                                      : '#FFFFFF'
+                                    ? getSurfaces(isDark).page
                                     : c.textMuted,
                                 }}
                               >
@@ -1966,16 +1963,12 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     height: 46,
                     paddingHorizontal: 18,
                     borderRadius: 999,
-                    backgroundColor: isDark
-                      ? '#000000'
-                      : 'rgba(241, 245, 249, 0.95)',
+                    backgroundColor: getSurfaces(isDark).control,
                     borderWidth: 1,
-                    borderColor: isDark
-                      ? 'rgba(255, 255, 255, 0.2)'
-                      : 'rgba(255, 255, 255, 0.95)',
+                    borderColor: getSurfaces(isDark).cardBorder,
                     shadowColor: isDark ? '#000000' : '#64748B',
                     shadowOffset: { width: 0, height: 4 },
-                    shadowOpacity: isDark ? 0 : 0.14,
+                    shadowOpacity: 0,
                     shadowRadius: 10,
                     elevation: isDark ? 0 : 3,
                     gap: 10,
@@ -1985,7 +1978,7 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                     value={search}
                     onChangeText={setSearch}
                     placeholder="Search expenses in this group..."
-                    placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
+                    placeholderTextColor={getSurfaces(isDark).muted}
                     style={{
                       flex: 1,
                       fontSize: 14,
@@ -1999,13 +1992,13 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       delayPressIn={0}
                     >
-                      <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
+                      <AppIcon name="X" size={16} color={getSurfaces(isDark).muted} />
                     </TouchableOpacity>
                   ) : (
                     <AppIcon
                       name="Search"
                       size={17}
-                      color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#7C8798'}
+                      color={getSurfaces(isDark).muted}
                     />
                   )}
                 </View>
@@ -2120,10 +2113,6 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                               return m?.displayName || 'Member';
                             })
                             .join(', ') || 'Member';
-                        const iconCfg = getCategoryIconConfig(
-                          (exp as any).categoryKey || exp.category || 'Other',
-                          isDark,
-                        );
 
                         return (
                           <TouchableOpacity
@@ -2152,18 +2141,11 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                                 </Text>
                               </View>
 
-                              <View
-                                style={{
-                                  width: 40,
-                                  height: 40,
-                                  borderRadius: 12,
-                                  backgroundColor: isDark ? c.midnightSubtle : c.surfacePaleBlue,
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                }}
-                              >
-                                <AppIcon name={iconCfg.iconName} size={19} color={c.accent} />
-                              </View>
+                              <CategoryBadge
+                                category={(exp as any).categoryKey || exp.category}
+                                isDark={isDark}
+                                size={42}
+                              />
 
                               <View style={{ flex: 1, gap: 2 }}>
                                 <Text
@@ -2248,10 +2230,10 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
                 paddingHorizontal: 18,
                 paddingVertical: 13,
                 borderRadius: 999,
-                backgroundColor: isDark ? '#000000' : '#FAE8FF',
+                backgroundColor: c.accent,
                 borderWidth: 1,
-                borderColor: isDark ? 'rgba(232, 121, 249, 0.4)' : '#F0ABFC',
-                shadowColor: isDark ? '#000000' : '#C026D3',
+                borderColor: c.accent,
+                shadowColor: '#000000',
                 shadowOffset: { width: 0, height: 6 },
                 shadowOpacity: isDark ? 0 : 0.16,
                 shadowRadius: 12,
@@ -2259,8 +2241,8 @@ export const GroupDetailModal: React.FC<GroupDetailModalProps> = React.memo(({
               }}
               delayPressIn={0}
             >
-              <AppIcon name="Receipt" size={17} color={isDark ? '#F5D0FE' : '#86198F'} />
-              <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#F5D0FE' : '#86198F' }}>
+              <AppIcon name="Receipt" size={17} color={c.onAccent} />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: c.onAccent }}>
                 Add expense
               </Text>
             </TouchableOpacity>

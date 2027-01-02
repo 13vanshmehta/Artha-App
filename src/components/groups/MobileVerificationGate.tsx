@@ -19,7 +19,8 @@ import {
   PhoneSession,
 } from '../../api/phoneVerification';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { toast } from '../../context/ToastContext';
 import { invalidateAllSocialViews } from '../../hooks/useGroupsQueries';
 import { normalizePhoneE164 } from '../../services/whatsapp';
@@ -241,7 +242,7 @@ const VerifiedCelebration: React.FC<{
         style={[
           styles.celebrationOverlay,
           {
-            backgroundColor: isDark ? 'rgba(0,0,0,0.94)' : 'rgba(244,247,252,0.97)',
+            backgroundColor: getSurfaces(isDark).page,
             opacity: outerOpacity,
           },
         ]}
@@ -332,7 +333,7 @@ const VerifiedCelebration: React.FC<{
           <Text
             style={[
               styles.celebrationTitle,
-              { color: isDark ? '#F8FAFC' : '#0F172A' },
+              { color: getSurfaces(isDark).ink },
             ]}
           >
             Mobile Verified
@@ -469,7 +470,7 @@ const FailedCelebration: React.FC<{
         style={[
           styles.celebrationOverlay,
           {
-            backgroundColor: isDark ? 'rgba(0,0,0,0.94)' : 'rgba(244,247,252,0.97)',
+            backgroundColor: getSurfaces(isDark).page,
             opacity: outerOpacity,
           },
         ]}
@@ -529,7 +530,7 @@ const FailedCelebration: React.FC<{
           <Text
             style={[
               styles.celebrationTitle,
-              { color: isDark ? '#F8FAFC' : '#0F172A', textAlign: 'center' },
+              { color: getSurfaces(isDark).ink, textAlign: 'center' },
             ]}
           >
             {title}
@@ -538,7 +539,7 @@ const FailedCelebration: React.FC<{
             style={{
               fontSize: 13.5,
               lineHeight: 20,
-              color: isDark ? '#A1A1AA' : '#475569',
+              color: getSurfaces(isDark).muted,
               textAlign: 'center',
             }}
           >
@@ -870,8 +871,8 @@ export function MobileVerificationGate() {
     session: null,
   };
 
-  const fieldBg = isDark ? '#141418' : '#F4F7FC';
-  const fieldBorder = isDark ? 'rgba(255,255,255,0.12)' : '#DCE3F0';
+  const fieldBg = getSurfaces(isDark).card;
+  const fieldBorder = getSurfaces(isDark).cardBorder;
   const accentBg = isDark ? '#2563EB' : '#084887';
   const verifiedBg = isDark ? 'rgba(34,197,94,0.14)' : '#DCFCE7';
   const verifiedColor = isDark ? '#4ADE80' : '#15803D';

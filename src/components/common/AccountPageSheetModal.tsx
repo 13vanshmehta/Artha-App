@@ -341,7 +341,7 @@ export const AccountPageSheetModal: React.FC<AccountPageSheetModalProps> = ({
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             testID={closeButtonTestID}
           >
-            <Icon name="chevronLeft" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+            <Icon name="chevronLeft" size={18} color={isDark ? '#FFFFFF' : '#17181A'} />
           </TouchableOpacity>
 
           <Text style={styles.headerTopLabel} numberOfLines={1}>
@@ -470,7 +470,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     },
     sheetCard: {
       width: '100%',
-      backgroundColor: isDark ? '#000000' : '#FAFCFF',
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
       borderTopLeftRadius: 32,
       borderTopRightRadius: 32,
       borderTopWidth: isDark ? 1 : 0,
@@ -487,7 +487,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     sheetBody: {
       flex: 1,
       minHeight: 0,
-      backgroundColor: isDark ? '#000000' : '#FAFCFF',
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
     },
     animatedContentWrap: {
       flex: 1,
@@ -499,7 +499,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       justifyContent: 'center',
       paddingTop: 12,
       paddingBottom: 10,
-      backgroundColor: isDark ? '#000000' : '#FAFCFF',
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
     },
     grabberPill: {
       width: 44,
@@ -514,7 +514,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     headerWrap: {
       paddingHorizontal: spacing.xl,
       paddingBottom: spacing.sm + 2,
-      backgroundColor: isDark ? '#000000' : '#FAFCFF',
+      backgroundColor: isDark ? '#000000' : '#FFFFFF',
     },
     headerTopBar: {
       flexDirection: 'row',
@@ -525,9 +525,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       width: 36,
       height: 36,
       borderRadius: 18,
-      backgroundColor: isDark ? '#000000' : 'rgba(111, 181, 238, 0.16)',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
+      backgroundColor: isDark ? '#1A1A1D' : '#F2F2F5',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -537,7 +535,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingHorizontal: 10,
       fontSize: 17,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.navyDeep,
+      color: isDark ? '#FFFFFF' : '#17181A',
       letterSpacing: -0.3,
     },
     headerSpacer: {
@@ -551,19 +549,12 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       height: 36,
       paddingHorizontal: 14,
       borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#EDF3FA',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-      shadowColor: isDark ? '#000000' : colors.heroGradientStart,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      backgroundColor: isDark ? '#FFFFFF' : '#242528',
     },
     rightActionText: {
       fontSize: 13.5,
       fontWeight: '700',
-      color: isDark ? '#F9AB55' : colors.heroGradientStart,
+      color: isDark ? '#17181A' : '#FFFFFF',
     },
     rightActionTextDisabled: {
       opacity: 0.45,
@@ -571,13 +562,13 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     headerTitle: {
       fontSize: 21,
       fontWeight: '800',
-      color: isDark ? '#FFFFFF' : colors.navyDeep,
+      color: isDark ? '#FFFFFF' : '#17181A',
       letterSpacing: -0.4,
       marginTop: 2,
     },
     headerSub: {
       fontSize: 13,
-      color: isDark ? 'rgba(255, 255, 255, 0.85)' : colors.textSecondary,
+      color: isDark ? '#A0A2A9' : '#6E7178',
       marginTop: 3,
       lineHeight: 18,
     },

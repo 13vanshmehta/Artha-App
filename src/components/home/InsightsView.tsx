@@ -15,8 +15,6 @@ import Svg, {
   Line,
   LinearGradient,
   Path,
-  RadialGradient,
-  Rect,
   Stop,
 } from 'react-native-svg';
 import {
@@ -29,10 +27,9 @@ import {
   InsightsTrendPoint,
   parseMinorBigInt,
 } from '../../api/insights';
-import { colors } from '../../theme/colors';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
 import { SkeletonBox } from '../common/Skeleton';
-import { getCategoryIconConfig } from '../icons/categoryIcons';
+import { CategoryBadge } from '../icons/CategoryBadge';
 import { useSkeletonTransition } from '../../hooks/useSkeletonTransition';
 import {
   InsightsEvidenceSheet,
@@ -79,96 +76,96 @@ interface TracePoint {
 function getThemeTokens(isDark: boolean) {
   return isDark
     ? {
-        cardBg: '#141416',
-        heroBorder: '#36302D',
-        heroGradStart: '#1D1918',
-        heroGradEnd: '#141416',
-        heroGlow: '#4A2C19',
-        border: '#29292C',
+        cardBg: '#131315',
+        heroBorder: '#1F1F23',
+        heroGradStart: '#131315',
+        heroGradEnd: '#131315',
+        heroGlow: '#131315',
+        border: '#1F1F23',
         hairline: 'rgba(255,255,255,0.08)',
-        text: '#F8F8FA',
-        muted: '#B9B9C1',
-        quiet: '#8F8F9A',
-        accent: '#FF9D43',
-        accentText: '#FF9D43',
-        accentSoft: 'rgba(255,157,67,0.14)',
-        accentOnBg: '#160D00',
-        chipActiveBg: '#FF9D43',
-        chipActiveText: '#160D00',
-        chipBorder: '#353539',
+        text: '#FFFFFF',
+        muted: '#A0A2A9',
+        quiet: '#8F9198',
+        accent: '#F47F70',
+        accentText: '#F79A8D',
+        accentSoft: 'rgba(244,127,112,0.15)',
+        accentOnBg: '#17181A',
+        chipActiveBg: '#FFFFFF',
+        chipActiveText: '#17181A',
+        chipBorder: '#2B2B30',
         chipText: '#CECED5',
-        green: '#6BDFB9',
-        greenSoft: 'rgba(107,223,185,0.14)',
-        red: '#FB7185',
+        green: '#34C86B',
+        greenSoft: 'rgba(52,200,107,0.15)',
+        red: '#F79A8D',
         indigo: '#B8B9FC',
         indigoSoft: '#2B293D',
         indigoText: '#C7C6FF',
         priorLine: '#AAA6E8',
-        segTrack: '#09090B',
-        segActive: '#303034',
+        segTrack: '#1D1D20',
+        segActive: '#35353A',
         segText: '#B9B9C1',
         segTextActive: '#F8F8FA',
-        stepperBg: 'rgba(255,255,255,0.06)',
-        stepperBorder: 'rgba(255,255,255,0.12)',
-        barTrack: '#212124',
-        barFill: '#985C2C',
-        barActiveTrack: '#463223',
-        barActiveFill: '#FF9D43',
-        heatRamp: ['#222225', '#4D311E', '#80451E', '#DE8030', '#FFB060'] as const,
+        stepperBg: '#1D1D20',
+        stepperBorder: '#1D1D20',
+        barTrack: '#1D1D20',
+        barFill: '#8B4A42',
+        barActiveTrack: '#3A2421',
+        barActiveFill: '#F47F70',
+        heatRamp: ['#222225', '#47251F', '#7D3B31', '#D96A5B', '#F8A195'] as const,
         heatDarkTextAt: 3,
         heatOutline: '#FFFFFF',
         heatDisabledBorder: '#434346',
         dotStroke: '#151517',
         gridLine: 'rgba(255,255,255,0.11)',
         cursorLine: 'rgba(255,255,255,0.42)',
-        catPalette: ['#FF9D43', '#A6A3FF', '#51C9F2', '#E997BC', '#6BDFB9', '#F0D667'] as const,
-        accPalette: ['#72DDB5', '#AAABFF', '#FFB269', '#51C9F2'] as const,
+        catPalette: ['#34C86B', '#F7CE5B', '#74BFE8', '#F47F70', '#A99AE8', '#D0B38F'] as const,
+        accPalette: ['#34C86B', '#74BFE8', '#F7CE5B', '#F47F70'] as const,
       }
     : {
-        cardBg: '#FFFFFF',
-        heroBorder: '#DCE3F0',
-        heroGradStart: '#FFFFFF',
-        heroGradEnd: '#F7FAFE',
-        heroGlow: '#FFEAD1',
-        border: '#DCE3F0',
-        hairline: 'rgba(3,29,68,0.08)',
-        text: '#031D44',
-        muted: '#475569',
-        quiet: '#64748B',
-        accent: '#F58A07',
-        accentText: '#B45309',
-        accentSoft: 'rgba(245,138,7,0.13)',
+        cardBg: '#F6F6F9',
+        heroBorder: '#F0F0F4',
+        heroGradStart: '#F6F6F9',
+        heroGradEnd: '#F6F6F9',
+        heroGlow: '#F6F6F9',
+        border: '#F0F0F4',
+        hairline: 'rgba(23,24,26,0.08)',
+        text: '#17181A',
+        muted: '#5F626A',
+        quiet: '#6E7178',
+        accent: '#EE6B5B',
+        accentText: '#B93F30',
+        accentSoft: 'rgba(238,107,91,0.13)',
         accentOnBg: '#FFFFFF',
-        chipActiveBg: colors.navyPrimary,
+        chipActiveBg: '#242528',
         chipActiveText: '#FFFFFF',
-        chipBorder: '#CFD9EA',
-        chipText: '#475569',
-        green: '#059669',
-        greenSoft: 'rgba(5,150,105,0.11)',
-        red: '#E11D48',
+        chipBorder: '#E3E4E9',
+        chipText: '#4A4D54',
+        green: '#0E8A3C',
+        greenSoft: 'rgba(20,164,74,0.12)',
+        red: '#C23B2C',
         indigo: '#4338CA',
         indigoSoft: '#EEF0FF',
         indigoText: '#4338CA',
         priorLine: '#6366F1',
-        segTrack: '#EDF2F8',
+        segTrack: '#ECECF1',
         segActive: '#FFFFFF',
-        segText: '#64748B',
-        segTextActive: '#031D44',
-        stepperBg: '#F1F5FA',
-        stepperBorder: '#DCE3F0',
-        barTrack: '#EDF2F8',
-        barFill: '#93B0D1',
-        barActiveTrack: '#FFF1DE',
-        barActiveFill: '#F58A07',
-        heatRamp: ['#F1F5F9', '#FDE7CC', '#F9C480', '#F58A07', '#A64B00'] as const,
+        segText: '#6E7178',
+        segTextActive: '#17181A',
+        stepperBg: '#FFFFFF',
+        stepperBorder: '#FFFFFF',
+        barTrack: '#E9E9EE',
+        barFill: '#F3B3AA',
+        barActiveTrack: '#FBE3DF',
+        barActiveFill: '#EE6B5B',
+        heatRamp: ['#E9E9EE', '#FADCD7', '#F4AFA5', '#EE6B5B', '#A93627'] as const,
         heatDarkTextAt: 4,
-        heatOutline: '#031D44',
+        heatOutline: '#17181A',
         heatDisabledBorder: '#CBD5E1',
-        dotStroke: '#FFFFFF',
-        gridLine: 'rgba(3,29,68,0.10)',
-        cursorLine: 'rgba(3,29,68,0.38)',
-        catPalette: ['#E67E00', '#4F46E5', '#0284C7', '#DB2777', '#059669', '#CA8A04'] as const,
-        accPalette: ['#059669', '#4F46E5', '#E67E00', '#0284C7'] as const,
+        dotStroke: '#F6F6F9',
+        gridLine: 'rgba(23,24,26,0.08)',
+        cursorLine: 'rgba(23,24,26,0.38)',
+        catPalette: ['#14A44A', '#F5C443', '#5FB0DC', '#EE6B5B', '#9B8AE0', '#C2A27C'] as const,
+        accPalette: ['#14A44A', '#5FB0DC', '#F5C443', '#EE6B5B'] as const,
       };
 }
 
@@ -1234,34 +1231,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
   const renderHeroCard = () => (
     <View style={styles.heroCard}>
-      {/* Background SVG subtle glow matching reference HTML (clipped safely on Android & iOS) */}
-      <View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
-      >
-        <Svg
-          style={StyleSheet.absoluteFill}
-          width="100%"
-          height="100%"
-          preserveAspectRatio="none"
-          viewBox="0 0 100 100"
-        >
-          <Defs>
-            <LinearGradient id="heroBaseGrad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={t.heroGradStart} stopOpacity="1" />
-              <Stop offset="0.72" stopColor={t.heroGradEnd} stopOpacity="1" />
-              <Stop offset="1" stopColor={t.heroGradEnd} stopOpacity="1" />
-            </LinearGradient>
-            <RadialGradient id="heroCornerGlow" cx="98" cy="0" r="80" fx="98" fy="0" gradientUnits="userSpaceOnUse">
-              <Stop offset="0" stopColor={t.heroGlow} stopOpacity={isDark ? '0.62' : '0.78'} />
-              <Stop offset="1" stopColor={t.heroGradStart} stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100" height="100" fill="url(#heroBaseGrad)" />
-          <Rect x="0" y="0" width="100" height="100" fill="url(#heroCornerGlow)" />
-        </Svg>
-      </View>
-
       {/* Top Row: Compact Period Picker + Range Chip + Steppers */}
       {renderHeroHeader()}
 
@@ -1702,8 +1671,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 </Text>
                 <Text style={styles.ctrlSub} numberOfLines={1}>
                   {isActiveRefundOnly
-                    ? 'Refund received'
-                    : `${activeTrendPoint.totals.purchaseCount} ${activeTrendPoint.totals.purchaseCount === 1 ? 'purchase' : 'purchases'}${parseMinorBigInt(activeTrendPoint.totals.refundsMinor) > 0n ? ` · ${formatMinorINR(activeTrendPoint.totals.refundsMinor, { currency })} refunded` : ''}`}
+                    ? 'Money back'
+                    : `${activeTrendPoint.totals.purchaseCount} ${activeTrendPoint.totals.purchaseCount === 1 ? 'purchase' : 'purchases'}${parseMinorBigInt(activeTrendPoint.totals.refundsMinor) > 0n ? ` · ${formatMinorINR(activeTrendPoint.totals.refundsMinor, { currency })} came back` : ''}`}
                 </Text>
               </View>
               <AppIcon name="ChevronRight" size={16} color={t.accentText} />
@@ -1949,7 +1918,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 const amt = parseMinorBigInt(
                   effectiveCatBasis === 'NET' ? cat.netSpendMinor : cat.purchasesMinor,
                 );
-                const catCfg = getCategoryIconConfig(cat.label, isDark);
                 const catColor =
                   catColorMap.get(cat.key) ?? t.catPalette[idx % t.catPalette.length];
 
@@ -1969,14 +1937,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       })
                     }
                   >
-                    <View
-                      style={[
-                        styles.rowIconBox,
-                        { backgroundColor: withAlpha(catColor, isDark ? 0.16 : 0.13) },
-                      ]}
-                    >
-                      <AppIcon name={catCfg.iconName} size={18} color={catColor} />
-                    </View>
+                    <CategoryBadge category={cat.label} isDark={isDark} size={40} color={catColor} />
                     <Text style={styles.rowTitle} numberOfLines={1}>
                       {cat.label}
                     </Text>
@@ -2203,7 +2164,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       {acc.distinctTransactionCount}{' '}
                       {acc.distinctTransactionCount === 1 ? 'entry' : 'entries'}
                       {ref > 0n
-                        ? ` · ${formatMinorINR(ref, { currency })} refunded`
+                        ? ` · ${formatMinorINR(ref, { currency })} came back`
                         : ''}
                     </Text>
                   </View>
@@ -2287,7 +2248,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
     },
     card: {
       backgroundColor: t.cardBg,
-      borderRadius: 24,
+      borderRadius: 28,
       borderWidth: 1,
       borderColor: t.border,
       padding: 19,
@@ -2295,7 +2256,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
     },
     heroCard: {
       backgroundColor: t.heroGradEnd,
-      borderRadius: 24,
+      borderRadius: 28,
       borderWidth: 1,
       borderColor: t.heroBorder,
       paddingHorizontal: 19,
@@ -2331,10 +2292,10 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
       gap: 5,
       height: 34,
       paddingHorizontal: 10,
-      borderRadius: 11,
-      backgroundColor: isDark ? '#202024' : '#F1F5FA',
+      borderRadius: 17,
+      backgroundColor: isDark ? '#1D1D20' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? '#343439' : '#DCE3F0',
+      borderColor: isDark ? '#1D1D20' : '#FFFFFF',
     },
     rangeChipText: {
       fontSize: 12.5,
@@ -2350,7 +2311,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
       borderRadius: 16,
       backgroundColor: isDark ? '#202023' : '#FFFFFF',
       borderWidth: 1,
-      borderColor: isDark ? '#3E3E43' : '#DCE3F0',
+      borderColor: isDark ? '#3E3E43' : '#E9E9EE',
       shadowColor: '#000000',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: isDark ? 0.5 : 0.14,
@@ -2368,7 +2329,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
       borderRadius: 10,
     },
     rangeMenuItemActive: {
-      backgroundColor: isDark ? '#38291F' : '#FFF4E6',
+      backgroundColor: isDark ? '#3A2421' : '#FBE9E6',
     },
     rangeMenuItemText: {
       fontSize: 14,
@@ -2440,7 +2401,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
     heroFraction: {
       fontSize: 27,
       fontWeight: '700',
-      color: isDark ? '#D8D6DA' : '#475569',
+      color: isDark ? '#D8D6DA' : '#4A4D54',
       letterSpacing: -0.8,
     },
     compareCol: {
@@ -3019,9 +2980,9 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
       paddingVertical: 12,
     },
     rowIconBox: {
-      width: 36,
-      height: 36,
-      borderRadius: 12,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -3042,7 +3003,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
       fontVariant: ['tabular-nums'],
     },
     rowShare: {
-      width: 44,
+      minWidth: 50,
       textAlign: 'right',
       fontSize: 12.5,
       color: t.muted,
@@ -3062,7 +3023,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
     chip: {
       paddingHorizontal: 15,
       paddingVertical: 7,
-      borderRadius: 24,
+      borderRadius: 28,
       borderWidth: 1,
       borderColor: t.chipBorder,
     },
@@ -3103,7 +3064,7 @@ const createStyles = (t: ReturnType<typeof getThemeTokens>, isDark: boolean) =>
     },
     stateCard: {
       backgroundColor: t.cardBg,
-      borderRadius: 24,
+      borderRadius: 28,
       borderWidth: 1,
       borderColor: t.border,
       padding: 24,

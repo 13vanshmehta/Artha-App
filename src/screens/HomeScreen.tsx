@@ -1,6 +1,5 @@
 import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import {
-  Image,
   View,
   Text,
   StyleSheet,
@@ -11,20 +10,17 @@ import {
   NativeScrollEvent,
   Animated,
   useWindowDimensions,
-  Platform,
 } from 'react-native';
-import { transactionMetaLine, transactionQuietBadges } from '../utils/refunds';
 import { BottomSheetModal } from '../components/common/BottomSheetModal';
 import { AppIcon } from '../components/icons/AppIcon';
-import { getCategoryIconConfig } from '../components/icons/categoryIcons';
 import { colors } from '../theme/colors';
 import { AuthContext } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { HeaderButton, ScreenHeader } from '../components/common/ScreenHeader';
 import { OverviewSkeleton } from '../components/common/OverviewSkeleton';
-import { InsightsSkeleton } from '../components/common/Skeleton';
+import { InsightsSkeleton, StillSkeletons } from '../components/common/Skeleton';
 import { AccountsModal } from '../components/finance/AccountsModal';
 import { TransactionActionMenuModal } from '../components/finance/TransactionActionMenuModal';
-import { getAccountEmoji } from '../components/finance/TransactionModal';
 import {
   NotificationsModal,
   NotificationItem,
@@ -33,7 +29,6 @@ import { HistoryScreen } from './HistoryScreen';
 import { notificationService } from '../services/notificationService';
 import {
   Account,
-  AccountType,
   AnalyticsChartsData,
   HomeDashboardData,
   Transaction,
@@ -51,12 +46,20 @@ import {
 import { queryClient } from '../state/queryClient';
 import { toast } from '../context/ToastContext';
 import { describeApiError } from '../utils/apiErrors';
-import { BalanceOverviewCard } from '../components/home/BalanceOverviewCard';
+import { BalanceOverviewCard, SegmentBar } from '../components/home/BalanceOverviewCard';
+import { MonthSpendCard } from '../components/home/MonthSpendCard';
+import { HomeMoreSheet } from '../components/home/HomeMoreSheet';
+import { SearchAction, SearchPanel } from '../components/home/SearchPanel';
+import { TRANSACTION_ROW_GAP, TransactionRow } from '../components/finance/TransactionRow';
+import { MASKED_AMOUNT, useBalancesHidden } from '../services/balancePrivacy';
+import { formatINR } from '../utils/rupees';
+import { accountCardTint, getSegmentColors, getSurfaces } from '../theme/surfaces';
 import { SpendGoalModal } from '../components/home/SpendGoalModal';
 import { RecentActivityModal } from '../components/home/RecentActivityModal';
 import { InsightsView } from '../components/home/InsightsView';
 import { QrScannerModal } from '../components/groups/SocialScreens';
 import {
+  formatCurrentHeaderDate,
   startOfLocalDay,
   toLocalDateKey,
 } from '../utils/date';
@@ -70,12 +73,13 @@ interface HomeScreenProps {
   onScrollingChange?: (isScrolling: boolean) => void;
   onHorizontalScrollLock?: (locked: boolean) => void;
   onNavigateToTab?: (tab: 'Home' | 'PE Tracker' | 'Groups' | 'Account') => void;
-  onOpenAddTransaction?: (type?: TransactionType) => void;
+  onOpenAddTransaction?: (type?: TransactionType, date?: Date, accountId?: string) => void;
   /** Opens the screen a notification is about. Returns false if it has no destination. */
   onOpenNotificationActivity?: (payload: Record<string, unknown> | undefined) => boolean;
   onEditTransaction?: (transaction: Transaction) => void;
   onOpenCollaborativeSource?: (transaction: Transaction) => void;
   onOpenUserProfile?: (userId: string) => void;
+  onOpenGroup?: (groupId: string) => void;
 }
 
 type HomeViewMode = 'overview' | 'insights';
@@ -85,9 +89,7 @@ const SWITCHER_WIDTH = 224;
 const SWITCHER_PADDING = 3.5;
 const SWITCHER_TAB_WIDTH = (SWITCHER_WIDTH - SWITCHER_PADDING * 2) / 2;
 
-/** Whole rupees with Indian digit grouping, e.g. 125000.4 → "1,25,000". */
-const formatRupees = (amount: number): string =>
-  Math.round(amount).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const EMPTY_TRANSACTIONS: Transaction[] = [];
 
 export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   userName,
@@ -103,6 +105,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   onEditTransaction,
   onOpenCollaborativeSource,
   onOpenUserProfile,
+  onOpenGroup,
 }) => {
   const authContext = React.useContext(AuthContext);
   const isPhoneUnverified = Boolean(
@@ -112,13 +115,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   );
   // Header photo: the signed-in user's avatar (initial if none or it fails to load).
   const headerAvatarUrl = _userAvatarUrl || authContext?.user?.avatarUrl || null;
-  const [avatarFailed, setAvatarFailed] = useState(false);
-  useEffect(() => setAvatarFailed(false), [headerAvatarUrl]);
-  const { isDark, colors: themeColors } = useTheme();
-  const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
+  const { isDark } = useTheme();
+  const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const surfaces = getSurfaces(isDark);
+  const segmentColors = getSegmentColors(isDark);
 
   const [viewMode, setViewMode] = useState<HomeViewMode>('overview');
   const [pageHeights, setPageHeights] = useState<{ overview?: number; insights?: number }>({});
+  const overviewHeightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (overviewHeightTimer.current) clearTimeout(overviewHeightTimer.current);
+    },
+    [],
+  );
   const [timeRange, setTimeRange] = useState<TimeRange>('month');
   const todayDate = useMemo(() => startOfLocalDay(), []);
   const minJoinDate = useMemo(() => {
@@ -142,6 +152,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   const [hasOpenedInsights, setHasOpenedInsights] = useState(false);
   const [spendGoalModalVisible, setSpendGoalModalVisible] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [moreSheetVisible, setMoreSheetVisible] = useState(false);
+  const [balancesHidden] = useBalancesHidden();
+  const openAccounts = useCallback(() => setAccountsModalVisible(true), []);
+  /** Set while the All Transactions sheet is opened from one account's card. */
+  const [historyAccountId, setHistoryAccountId] = useState<string | undefined>(undefined);
+  const [historySearch, setHistorySearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const openAccountHistory = useCallback((account: { id: string }) => {
+    setHistoryAccountId(account.id);
+    setHistorySearch('');
+    setAllExpensesModalVisible(true);
+  }, []);
+  const openHistorySearch = useCallback((text: string) => {
+    setHistoryAccountId(undefined);
+    setHistorySearch(text);
+    setAllExpensesModalVisible(true);
+  }, []);
+  const openAllTransactions = useCallback(() => openHistorySearch(''), [openHistorySearch]);
+  const closeAllTransactions = useCallback(() => {
+    setAllExpensesModalVisible(false);
+  }, []);
+  const openInsights = useCallback(() => {
+    setHasOpenedInsights(true);
+    setViewMode('insights');
+  }, []);
   const [actionMenuTx, setActionMenuTx] = useState<Transaction | null>(null);
   const [allExpensesModalVisible, setAllExpensesModalVisible] = useState(false);
   const [recentActivityModalVisible, setRecentActivityModalVisible] = useState(false);
@@ -338,6 +373,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
     notificationService.clearAll();
   }, []);
 
+  const searchActions: SearchAction[] = [
+    { label: 'Add expense', icon: 'Plus', keywords: 'new spend payment record transaction', run: () => onOpenAddTransaction?.(TransactionType.EXPENSE) },
+    { label: 'Scan QR code', icon: 'QrCode', keywords: 'friend camera', run: () => setQrScannerOpen(true) },
+    { label: 'Insights', icon: 'BarChart3', keywords: 'analytics charts reports categories', run: openInsights },
+    { label: 'All transactions', icon: 'ReceiptText', keywords: 'history list', run: openAllTransactions },
+    { label: 'Add income', icon: 'ArrowDownLeft', keywords: 'new salary received', run: () => onOpenAddTransaction?.(TransactionType.INCOME) },
+    { label: 'Transfer between accounts', icon: 'ArrowLeftRight', keywords: 'move money self', run: () => onOpenAddTransaction?.(TransactionType.TRANSFER) },
+    { label: 'Accounts', icon: 'Wallet', keywords: 'bank cash balance cards', run: openAccounts },
+    { label: 'Monthly spend goal', icon: 'Flag', keywords: 'budget limit target', run: () => setSpendGoalModalVisible(true) },
+    { label: 'Notifications', icon: 'Bell', keywords: 'alerts', run: () => setNotificationsModalVisible(true) },
+    { label: 'PE Tracker', icon: 'Calendar', keywords: 'personal expense calendar day', run: () => onNavigateToTab?.('PE Tracker') },
+    { label: 'Groups', icon: 'Users', keywords: 'split friends shared settle', run: () => onNavigateToTab?.('Groups') },
+    { label: 'Settings', icon: 'Settings', keywords: 'account profile theme dark security', run: () => onNavigateToTab?.('Account') },
+  ];
+
   const { width: windowWidth } = useWindowDimensions();
 
   // Smooth sliding indicator animation matching BottomTabBar
@@ -381,6 +431,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
     const cached = queryClient.getEntry<AnalyticsChartsData>(['home-month-spend']);
     return Array.isArray(cached?.data?.spendingTrend) ? cached.data.spendingTrend : [];
   });
+  // Last month's, drawn behind it to compare
+  const [lastMonthTrend, setLastMonthTrend] = useState<Array<{ label: string; amount: number }>>(() => {
+    const cached = queryClient.getEntry<AnalyticsChartsData>(['home-last-month-spend']);
+    return Array.isArray(cached?.data?.spendingTrend) ? cached.data.spendingTrend : [];
+  });
 
   const isMountedRef = useRef(true);
   useEffect(() => {
@@ -417,6 +472,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       .then((charts) => {
         if (isMountedRef.current && Array.isArray(charts?.spendingTrend)) {
           setMonthSpendTrend(charts.spendingTrend);
+        }
+      })
+      .catch(() => {});
+    queryClient
+      .fetchQuery<AnalyticsChartsData>(
+        ['home-last-month-spend'],
+        () => analyticsApi.getCharts({ period: 'LAST_MONTH' }),
+        { staleTime: 60_000, force },
+      )
+      .then((charts) => {
+        if (isMountedRef.current && Array.isArray(charts?.spendingTrend)) {
+          setLastMonthTrend(charts.spendingTrend);
         }
       })
       .catch(() => {});
@@ -582,14 +649,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
     lastOffsetY.current = currentY;
   };
 
-  // Contextual Greeting
-  const greeting = useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  }, []);
-
   const displayName = useMemo(() => {
     const raw = userName ?? authContext?.user?.displayName;
     if (!raw || !raw.trim()) return 'Friend';
@@ -601,7 +660,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   const totalExpenses = homeData?.thisMonth?.expenses ?? 0;
   const netBalance = homeData?.accountSummary?.totalBalance ?? (totalIncome - totalExpenses);
   const accountCount = homeData?.accountSummary?.accountCount ?? 0;
-  const todaySpent = homeData?.today?.spent ?? 0;
   const spendGoalAnalysis = homeData?.spendGoal ?? null;
 
   const handleSaveSpendGoal = useCallback(
@@ -643,36 +701,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
     },
     [],
   );
-  const elapsedDaysThisMonth = Math.max(1, new Date().getDate());
-  const dailyPace = Math.round(totalExpenses / elapsedDaysThisMonth);
-  const monthlyNetFlow = totalIncome - totalExpenses;
   const monthlySavingsRate =
     totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : 0;
-  const spentOfIncomePercent =
-    totalIncome > 0 ? Math.min(100, Math.round((totalExpenses / totalIncome) * 100)) : 0;
-  const balanceParts = useMemo(() => {
-    const [whole, fraction] = Math.abs(netBalance)
-      .toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      .split('.');
-    return { sign: netBalance < 0 ? '−' : '', whole, fraction: fraction ?? '00' };
-  }, [netBalance]);
-
-
   const currentMonthShort = useMemo(() => {
     return new Intl.DateTimeFormat('en-US', { month: 'short' }).format(new Date());
   }, []);
 
   // Top Category Breakdowns from real backend data
   const categorySummary = useMemo(() => {
-    if (homeData?.topCategories && homeData.topCategories.length > 0) {
-      return homeData.topCategories.map((c) => ({
+    // Only where money went: a category that got back more than it cost is left out.
+    return (homeData?.topCategories ?? [])
+      .filter((c) => Math.round(c.amount) > 0)
+      .map((c) => ({
         category: c.category,
         amount: c.amount,
         percentage: c.percentage,
         color: c.color,
       }));
-    }
-    return [];
   }, [homeData?.topCategories]);
 
   // Recent Activity from real backend data
@@ -711,47 +756,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
         {/* ======================================================== */}
         {/* 1. TOP HEADER: GREETING & NOTIFICATION                   */}
         {/* ======================================================== */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <TouchableOpacity
-              style={styles.logoCircle}
-              delayPressIn={0}
-              activeOpacity={0.85}
-              onPress={() => onNavigateToTab?.('Account')}
-              accessibilityLabel="Your profile"
-              testID="home-header-avatar"
-            >
-              {headerAvatarUrl && !avatarFailed ? (
-                <Image
-                  source={{ uri: headerAvatarUrl }}
-                  style={styles.headerAvatarImage}
-                  resizeMode="cover"
-                  onError={() => setAvatarFailed(true)}
-                />
-              ) : (
-                <Text style={styles.headerAvatarInitial}>
-                  {(displayName.trim()[0] || 'A').toUpperCase()}
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            <View style={styles.greetingBox}>
-              <Text style={styles.greetingText}>{greeting}</Text>
-              <Text style={styles.userNameText}>{displayName}</Text>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            style={styles.notificationBtn}
-            delayPressIn={0}
-            activeOpacity={0.8}
-            onPress={() => setNotificationsModalVisible(true)}
-            accessibilityLabel="Notifications"
+          <ScreenHeader
+            style={styles.header}
+            title={`Hi, ${displayName}`}
+            eyebrow={formatCurrentHeaderDate()}
+            avatar={{ url: headerAvatarUrl, name: displayName, onPress: () => onNavigateToTab?.('Account') }}
           >
-            <AppIcon name="Bell" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
-            {unreadCount > 0 && <View style={styles.notificationDot} />}
-          </TouchableOpacity>
-        </View>
+            <HeaderButton icon="Search" label="Search" onPress={() => setSearchOpen(true)} />
+            <HeaderButton
+              icon="Bell"
+              label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+              badge={unreadCount}
+              onPress={() => setNotificationsModalVisible(true)}
+            />
+          </ScreenHeader>
 
         {/* ======================================================== */}
         {/* 2. TOP VIEW SWITCHER: OVERVIEW | INSIGHTS                */}
@@ -843,9 +861,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               style={[styles.slidingPageItem, { width: windowWidth }]}
               onLayout={(e) => {
                 const h = Math.ceil(e.nativeEvent.layout.height);
-                if (h > 0 && h !== pageHeights.overview) {
-                  setPageHeights((prev) => ({ ...prev, overview: h }));
-                }
+                if (overviewHeightTimer.current) clearTimeout(overviewHeightTimer.current);
+                if (h <= 0 || h === pageHeights.overview) return;
+                const apply = () => setPageHeights((prev) => ({ ...prev, overview: h }));
+                // The wallet changes height while it opens: re-render once, when it settles.
+                if (pageHeights.overview === undefined) apply();
+                else overviewHeightTimer.current = setTimeout(apply, 70);
               }}
             >
               {(isLoading && !homeData) || refreshing || isPhoneUnverified ? (
@@ -879,156 +900,119 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                       </Text>
                     </TouchableOpacity>
                   )}
-                  {/* B. UNIFIED HERO OVERVIEW CARD (Gradient + Flow Graph + Goals + Data Footer) */}
                   <BalanceOverviewCard
                     totalBalance={netBalance}
                     accountCount={accountCount}
                     accounts={accounts}
-                    recentTransactions={homeData?.recentTransactions ?? []}
-                    monthSpendTrend={monthSpendTrend}
-                    spendGoalAnalysis={spendGoalAnalysis}
-                    monthLabel={currentMonthShort}
+                    segments={categorySummary}
                     income={totalIncome}
                     expenses={totalExpenses}
-                    netFlow={monthlyNetFlow}
-                    todaySpent={todaySpent}
-                    dailyPace={dailyPace}
                     savingsRatePercent={monthlySavingsRate}
                     isDark={isDark}
                     replayKey={tabVisitCount + pullRefreshTick}
-                    onPressAccounts={() => setAccountsModalVisible(true)}
-                    onPressSpent={() => setViewMode('insights')}
-                    onPressIncome={() => onOpenAddTransaction?.(TransactionType.INCOME)}
-                    onPressGoal={() => setSpendGoalModalVisible(true)}
-                    onPressRefresh={() => loadHome(true, true)}
+                    onPressAccounts={openAccounts}
+                    onOpenAccountHistory={openAccountHistory}
+                    onPressAddExpense={(accountId) =>
+                      onOpenAddTransaction?.(TransactionType.EXPENSE, undefined, accountId)
+                    }
+                    onPressAddIncome={(accountId) =>
+                      onOpenAddTransaction?.(TransactionType.INCOME, undefined, accountId)
+                    }
+                    onPressMore={() => setMoreSheetVisible(true)}
+                    onPressSpent={openInsights}
+                    onPressIncome={openInsights}
                   />
 
-                  {/* C. 4 CIRCULAR ACTION BUTTONS DIRECTLY BELOW CARD */}
-                  {/* C1. 4 FLOATING CIRCULAR QUICK ACTIONS (polished contrast, full-column tap targets) */}
-                  <View style={styles.actionCirclesRow}>
-                    {/* Action 1: Record */}
-                    <TouchableOpacity
-                      style={styles.actionCircleItem}
-                      delayPressIn={0}
-                      activeOpacity={0.78}
-                      onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
-                      accessibilityRole="button"
-                      accessibilityLabel="Add transaction"
-                    >
-                      <View style={[styles.actionCircleBtn, styles.actionCirclePrimary]}>
-                        <AppIcon
-                          name="Plus"
-                          size={22}
-                          color={isDark ? '#000000' : '#FFFFFF'}
-                          strokeWidth={2.6}
-                        />
-                      </View>
-                      <Text
-                        style={[styles.actionCircleLabel, styles.actionCircleLabelPrimary]}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.85}
-                      >
-                        Record
+                  {/* First-run card when there is nothing to show yet */}
+                  {!hasFinancialData && (
+                    <View style={styles.emptyJourneyCard}>
+                      <AppIcon name="ReceiptText" size={36} color={surfaces.ink} />
+                      <Text style={styles.emptyJourneyTitle}>Your financial journey starts here</Text>
+                      <Text style={styles.emptyJourneySubtitle}>
+                        Add your first transaction to begin tracking your money, categories, and monthly flow.
                       </Text>
-                    </TouchableOpacity>
-
-                    {/* Action 2: Transactions */}
-                    <TouchableOpacity
-                      style={styles.actionCircleItem}
-                      delayPressIn={0}
-                      activeOpacity={0.78}
-                      onPress={() => setAllExpensesModalVisible(true)}
-                      accessibilityRole="button"
-                      accessibilityLabel="All Transactions"
-                    >
-                      <View style={[styles.actionCircleBtn, styles.actionCircleSecondary]}>
-                        <AppIcon
-                          name="ListChecks"
-                          size={20}
-                          color={isDark ? '#38BDF8' : colors.navyPrimary}
-                          strokeWidth={2.2}
-                        />
-                      </View>
-                      <Text
-                        style={styles.actionCircleLabel}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.82}
-                      >
-                        Transactions
-                      </Text>
-                    </TouchableOpacity>
-
-                    {/* Action 3: Tracker */}
-                    <TouchableOpacity
-                      style={styles.actionCircleItem}
-                      delayPressIn={0}
-                      activeOpacity={0.78}
-                      onPress={() => onNavigateToTab?.('PE Tracker')}
-                      accessibilityRole="button"
-                      accessibilityLabel="Open Tracker"
-                    >
-                      <View style={[styles.actionCircleBtn, styles.actionCircleSecondary]}>
-                        <AppIcon
-                          name="BarChart3"
-                          size={20}
-                          color={isDark ? '#34D399' : '#059669'}
-                          strokeWidth={2.2}
-                        />
-                      </View>
-                      <Text
-                        style={styles.actionCircleLabel}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.85}
-                      >
-                        Tracker
-                      </Text>
-                    </TouchableOpacity>
-
-                    {/* Action 4: Scan QR */}
-                    <TouchableOpacity
-                      style={styles.actionCircleItem}
-                      delayPressIn={0}
-                      activeOpacity={0.78}
-                      onPress={() => setQrScannerOpen(true)}
-                      accessibilityRole="button"
-                      accessibilityLabel="Scan QR code"
-                    >
-                      <View style={[styles.actionCircleBtn, styles.actionCircleSecondary]}>
-                        <AppIcon
-                          name="QrCode"
-                          size={20}
-                          color={isDark ? '#F9AB55' : '#D97706'}
-                          strokeWidth={2.2}
-                        />
-                      </View>
-                      <Text
-                        style={styles.actionCircleLabel}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.85}
-                      >
-                        Scan QR
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* C2. ACCOUNTS & WALLETS SNAPSHOT STRIP */}
-                  <View style={styles.cardContainer}>
-                    <View style={styles.cardHeaderRow}>
-                      <Text style={styles.cardSectionTitle}>Your Accounts</Text>
                       <TouchableOpacity
-                        activeOpacity={0.7}
-                        onPress={() => setAccountsModalVisible(true)}
+                        style={styles.firstTxBtn}
+                        onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
+                        activeOpacity={0.85}
                         delayPressIn={0}
                       >
-                        <Text style={styles.cardActionLink}>Manage →</Text>
+                        <AppIcon name="Plus" size={17} color={surfaces.onSolid} strokeWidth={2.5} />
+                        <Text style={styles.firstTxBtnText}>Record First Transaction</Text>
                       </TouchableOpacity>
                     </View>
+                  )}
 
-                    {accounts.length > 0 ? (
+                  <MonthSpendCard
+                    monthLabel={currentMonthShort}
+                    expenses={totalExpenses}
+                    monthSpendTrend={monthSpendTrend}
+                    lastMonthTrend={lastMonthTrend}
+                    recentTransactions={homeData?.recentTransactions ?? EMPTY_TRANSACTIONS}
+                    spendGoalAnalysis={spendGoalAnalysis}
+                    isDark={isDark}
+                    onPressGoal={() => setSpendGoalModalVisible(true)}
+                  />
+
+                  {/* Where the money went: one bar and its legend */}
+                  <TouchableOpacity
+                    style={styles.cardContainer}
+                    activeOpacity={0.85}
+                    delayPressIn={0}
+                    onPress={openInsights}
+                    accessibilityRole="button"
+                    accessibilityLabel="Spending by category, open insights"
+                  >
+                    <View style={styles.cardHeaderRow}>
+                      <Text style={styles.cardSectionTitle}>Where it went</Text>
+                      <AppIcon name="ChevronRight" size={18} color={surfaces.muted} />
+                    </View>
+                    {categorySummary.length > 0 ? (
+                      <>
+                        <SegmentBar segments={categorySummary} isDark={isDark} height={22} />
+                        <View style={styles.legend}>
+                          {categorySummary.map((cat, idx) => (
+                            <View key={cat.category} style={styles.legendRow}>
+                              <View
+                                style={[
+                                  styles.legendDot,
+                                  { backgroundColor: segmentColors[idx % segmentColors.length] },
+                                ]}
+                              />
+                              <Text style={styles.legendName} numberOfLines={1}>
+                                {cat.category}
+                              </Text>
+                              <Text style={styles.legendPercent}>{Math.round(cat.percentage)}%</Text>
+                              <Text style={styles.legendAmount}>₹{formatINR(cat.amount)}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      </>
+                    ) : (
+                      <View style={styles.emptySectionBox}>
+                        <AppIcon name="BarChart3" size={28} color={surfaces.muted} />
+                        <Text style={styles.emptySectionText}>No category spending yet</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+
+                  {/* Every account with its balance */}
+                  {accounts.length > 0 ? (
+                    <View style={[styles.cardContainer, styles.accountsCard]}>
+                      <View style={[styles.cardHeaderRow, styles.accountsHeader]}>
+                        <Text style={styles.cardSectionTitle}>Your Accounts</Text>
+                        <TouchableOpacity
+                          style={styles.cardPill}
+                          activeOpacity={0.7}
+                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          onPress={openAccounts}
+                          delayPressIn={0}
+                          accessibilityRole="button"
+                          accessibilityLabel="Manage accounts"
+                        >
+                          <Text style={styles.cardPillText}>Manage</Text>
+                        </TouchableOpacity>
+                      </View>
                       <ScrollView
                         horizontal
                         nestedScrollEnabled={true}
@@ -1042,266 +1026,62 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                         onScrollEndDrag={() => onHorizontalScrollLock?.(false)}
                         onMomentumScrollEnd={() => onHorizontalScrollLock?.(false)}
                       >
-                        {accounts.map((acc) => {
-                          const accentColor =
-                            acc.type === AccountType.CASH
-                              ? '#10B981'
-                              : acc.type === AccountType.WALLET
-                              ? '#F59E0B'
-                              : acc.type === AccountType.CREDIT_CARD
-                              ? '#8B5CF6'
-                              : colors.bluePrimary;
-
-                          return (
-                            <TouchableOpacity
-                              key={acc.id}
-                              style={[
-                                styles.accountMiniCard,
-                                { borderTopColor: accentColor, borderTopWidth: 3 },
-                              ]}
-                              activeOpacity={0.8}
-                              onPress={() => setAccountsModalVisible(true)}
-                              delayPressIn={0}
+                        {accounts.map((acc, idx) => (
+                          <TouchableOpacity
+                            key={acc.id}
+                            style={[styles.accountMiniCard, { backgroundColor: accountCardTint(idx).from }]}
+                            activeOpacity={0.85}
+                            onPress={openAccounts}
+                            delayPressIn={0}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${acc.name}, manage accounts`}
+                          >
+                            <Text style={[styles.accountMiniName, { color: accountCardTint(idx).ink }]} numberOfLines={2}>
+                              {acc.name}
+                            </Text>
+                            <Text
+                              style={[styles.accountMiniBalance, { color: accountCardTint(idx).ink }]}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
                             >
-                              <View style={styles.accountMiniTop}>
-                                <View
-                                  style={[
-                                    styles.accountMiniIconWrap,
-                                    { backgroundColor: `${accentColor}1A` },
-                                  ]}
-                                >
-                                  <Text style={styles.accountMiniEmoji}>
-                                    {getAccountEmoji(acc.type)}
-                                  </Text>
-                                </View>
-                                <Text style={styles.accountMiniType} numberOfLines={1}>
-                                  {acc.type.replace('_', ' ')}
-                                </Text>
-                              </View>
-                              <Text style={styles.accountMiniName} numberOfLines={1}>
-                                {acc.name}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.accountMiniBalance,
-                                  acc.balance < 0 && { color: '#EF4444' },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {`₹${acc.balance.toLocaleString('en-IN')}`}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
+                              {balancesHidden
+                                ? MASKED_AMOUNT
+                                : `${acc.balance < 0 ? '−' : ''}₹${Math.abs(acc.balance).toLocaleString('en-IN')}`}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
                       </ScrollView>
-                    ) : (
-                      <TouchableOpacity
-                        style={styles.emptyAccountsBtn}
-                        onPress={() => setAccountsModalVisible(true)}
-                        activeOpacity={0.8}
-                        delayPressIn={0}
-                      >
-                        <AppIcon name="Plus" size={16} color={colors.bluePrimary} />
-                        <Text style={styles.emptyAccountsBtnText}>
-                          Add Cash, Bank, or Wallet Account
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  {/* Meaningful Empty State Card when user has zero transactions */}
-                  {!hasFinancialData && (
-                    <View style={styles.emptyJourneyCard}>
-                      <AppIcon name="ReceiptText" size={40} color={colors.bluePrimary} />
-                      <Text style={styles.emptyJourneyTitle}>Your financial journey starts here</Text>
-                      <Text style={styles.emptyJourneySubtitle}>
-                        Add your first transaction to begin tracking your money, categories, and monthly flow.
-                      </Text>
-                      <TouchableOpacity
-                        style={styles.firstTxBtn}
-                        onPress={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
-                        activeOpacity={0.85}
-                        delayPressIn={0}
-                      >
-                        <AppIcon name="Plus" size={17} color="#FFFFFF" strokeWidth={2.5} />
-                        <Text style={styles.firstTxBtnText}>Record First Transaction</Text>
-                      </TouchableOpacity>
                     </View>
-                  )}
+                  ) : null}
 
-                  {/* E. SPENDING BY CATEGORY (SEGMENTED BAR + CATEGORY CARDS) */}
-                  <View style={styles.cardContainer}>
-                    <View style={styles.cardHeaderRow}>
-                      <Text style={styles.cardSectionTitle}>Spending by category</Text>
+                  {/* Recent transactions: each one is its own bar, so no card around them */}
+                  <View style={styles.recentSection}>
+                    <View style={[styles.cardHeaderRow, styles.recentHeader]}>
+                      <Text style={styles.cardSectionTitle}>Recent Transactions</Text>
                       <TouchableOpacity
-                        style={styles.dropdownBadge}
-                        activeOpacity={0.7}
-                        onPress={() => {
-                          setHasOpenedInsights(true);
-                          setViewMode('insights');
-                        }}
-                        delayPressIn={0}
-                      >
-                        <Text style={styles.dropdownBadgeText}>This month ▾</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    {categorySummary.length > 0 ? (
-                      <>
-                        {/* Segmented Horizontal Progress Bar */}
-                        <View style={styles.segmentedBarTrack}>
-                          {categorySummary.map((cat, idx) => (
-                            <View
-                              key={cat.category}
-                              style={[
-                                styles.segmentedBarSegment,
-                                {
-                                  width: `${cat.percentage}%`,
-                                  backgroundColor: cat.color,
-                                  borderTopLeftRadius: idx === 0 ? 5 : 0,
-                                  borderBottomLeftRadius: idx === 0 ? 5 : 0,
-                                  borderTopRightRadius:
-                                    idx === categorySummary.length - 1 ? 5 : 0,
-                                  borderBottomRightRadius:
-                                    idx === categorySummary.length - 1 ? 5 : 0,
-                                },
-                              ]}
-                            />
-                          ))}
-                        </View>
-
-                        {/* Category Cards below bar */}
-                        <View style={styles.categoryCardRow}>
-                          {categorySummary.slice(0, 2).map((cat) => (
-                            <TouchableOpacity
-                              key={cat.category}
-                              style={styles.categoryCard}
-                              activeOpacity={0.7}
-                              onPress={() => {
-                                setHasOpenedInsights(true);
-                                setViewMode('insights');
-                              }}
-                              delayPressIn={0}
-                            >
-                              <View style={styles.categoryCardTop}>
-                                <View
-                                  style={[styles.categoryDot, { backgroundColor: cat.color }]}
-                                />
-                                <Text style={styles.categoryCardTitle} numberOfLines={1}>
-                                  {cat.category}
-                                </Text>
-                              </View>
-                              <Text style={styles.categoryCardAmount}>
-                                ₹{cat.amount.toLocaleString('en-IN')}
-                              </Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-                      </>
-                    ) : (
-                      <View style={styles.emptySectionBox}>
-                        <AppIcon name="BarChart3" size={28} color={isDark ? '#52525B' : '#94A3B8'} />
-                        <Text style={styles.emptySectionText}>No category spending yet</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* F. RECENT ACTIVITY LIST */}
-                  <View style={styles.cardContainer}>
-                    <View style={styles.cardHeaderRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={styles.cardSectionTitle}>Recent Activity</Text>
-                        {todaySpent > 0 && (
-                          <Text style={styles.budgetSubInfo}>
-                            · Today ₹{todaySpent.toLocaleString('en-IN')}
-                          </Text>
-                        )}
-                      </View>
-                      <TouchableOpacity
+                        style={[styles.cardPill, { backgroundColor: surfaces.control }]}
                         delayPressIn={0}
                         activeOpacity={0.7}
+                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                         onPress={() => setRecentActivityModalVisible(true)}
+                        accessibilityRole="button"
+                        accessibilityLabel="View all recent transactions"
                       >
-                        <Text style={styles.cardActionLink}>View All</Text>
+                        <Text style={styles.cardPillText}>View all</Text>
                       </TouchableOpacity>
                     </View>
-
                     {recentTransactions.length > 0 ? (
-                      <View style={styles.activityList}>
-                        {recentTransactions.map((tx, idx) => {
-                          // Money in: income, and refunds coming back.
-                          const isIncome =
-                            tx.type === TransactionType.INCOME ||
-                            tx.type === TransactionType.REFUND ||
-                            tx.type === TransactionType.REIMBURSEMENT ||
-                            tx.type === TransactionType.CASHBACK;
-                          const catConfig = getCategoryIconConfig(tx.category || '', isDark);
-
-                          return (
-                            <TouchableOpacity
-                              key={tx.id || idx}
-                              activeOpacity={0.85}
-                              onLongPress={() => setActionMenuTx(tx)}
-                              delayLongPress={300}
-                              style={[
-                                styles.activityRow,
-                                idx < recentTransactions.length - 1 && styles.activityRowDivider,
-                              ]}
-                              delayPressIn={0}
-                            >
-                              <View style={styles.activityLeft}>
-                                <View
-                                  style={[
-                                    styles.activityIconCircle,
-                                    { backgroundColor: catConfig.backgroundColor },
-                                  ]}
-                                >
-                                  <AppIcon
-                                    name={catConfig.iconName}
-                                    size={16}
-                                    color={catConfig.iconColor}
-                                  />
-                                </View>
-                                <View style={styles.activityTextCol}>
-                                  <Text style={styles.activityMerchantText} numberOfLines={1}>
-                                    {tx.merchant || tx.category}
-                                  </Text>
-                                  <Text style={styles.activityMetaText} numberOfLines={1}>
-                                    {transactionMetaLine(tx, { title: tx.merchant || tx.category })}
-                                  </Text>
-                                  {transactionQuietBadges(tx).length > 0 ? (
-                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
-                                      {transactionQuietBadges(tx).map((badge) => (
-                                        <View key={badge} style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F7', borderWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#CBD5E1' }}>
-                                          <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? 'rgba(255,255,255,0.78)' : '#475569' }} numberOfLines={1}>{badge}</Text>
-                                        </View>
-                                      ))}
-                                    </View>
-                                  ) : null}
-                                </View>
-                              </View>
-
-                              <Text
-                                style={[
-                                  styles.activityAmountText,
-                                  {
-                                    color: isIncome
-                                      ? '#16A34A'
-                                      : isDark
-                                      ? '#FFFFFF'
-                                      : '#0F172A',
-                                  },
-                                ]}
-                              >
-                                {isIncome ? '+' : '-'}₹{tx.amount.toLocaleString('en-IN')}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
+                      recentTransactions.map((tx, idx) => (
+                        <TransactionRow
+                          key={tx.id || idx}
+                          transaction={tx}
+                          isDark={isDark}
+                          onPress={setActionMenuTx}
+                        />
+                      ))
                     ) : (
                       <View style={styles.emptySectionBox}>
-                        <AppIcon name="ReceiptText" size={28} color={isDark ? '#52525B' : '#94A3B8'} />
+                        <AppIcon name="ReceiptText" size={28} color={surfaces.muted} />
                         <Text style={styles.emptySectionText}>No transactions recorded</Text>
                       </View>
                     )}
@@ -1322,7 +1102,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               }}
             >
               {!hasOpenedInsights && viewMode !== 'insights' ? (
-                <InsightsSkeleton period={timeRange} />
+                <StillSkeletons.Provider value>
+                  <InsightsSkeleton period={timeRange} />
+                </StillSkeletons.Provider>
               ) : (
                 <>
               {/* ======================================================== */}
@@ -1341,7 +1123,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   onRetry={() => loadInsights(true)}
                   onRefreshInsights={() => loadInsights(true)}
                   onOpenAddExpense={() => onOpenAddTransaction?.(TransactionType.EXPENSE)}
-                  onOpenAllTransactions={() => setAllExpensesModalVisible(true)}
+                  onOpenAllTransactions={openAllTransactions}
                   onGoPrevPeriod={handlePrevPeriod}
                   onGoNextPeriod={handleNextPeriod}
                   canGoPrevPeriod={insightsPeriodInfo.canGoPrev}
@@ -1455,21 +1237,40 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       {/* ======================================================== */}
       <BottomSheetModal
         visible={allExpensesModalVisible}
-        onClose={() => setAllExpensesModalVisible(false)}
+        onClose={closeAllTransactions}
         height="88%"
         maxHeight="90%"
       >
         <HistoryScreen
+          key={`${historyAccountId ?? 'all'}:${historySearch}`}
+          initialAccountId={historyAccountId}
+          initialSearch={historySearch}
           selectedDate={todayDate}
           embeddedInSheet
           initialShowAllDates
-          onClose={() => setAllExpensesModalVisible(false)}
+          onClose={closeAllTransactions}
           onEditTransaction={(tx) => {
-            setAllExpensesModalVisible(false);
+            closeAllTransactions();
             onEditTransaction?.(tx);
           }}
         />
       </BottomSheetModal>
+
+      {searchOpen ? (
+        <SearchPanel
+          isDark={isDark}
+          userId={activeUserId}
+          accounts={accounts}
+          categories={homeData?.topCategories?.map((c) => c.category) ?? []}
+          actions={searchActions}
+          onClose={() => setSearchOpen(false)}
+          onOpenTransaction={setActionMenuTx}
+          onOpenAccount={openAccountHistory}
+          onOpenGroup={onOpenGroup}
+          onOpenPerson={onOpenUserProfile}
+          onSeeAll={openHistorySearch}
+        />
+      ) : null}
 
       {/* ======================================================== */}
       {/* NOTIFICATIONS FULL-SCREEN MODAL (lazy-mounted)           */}
@@ -1490,6 +1291,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
         }}
       />
       ) : null}
+
+      <HomeMoreSheet
+        visible={moreSheetVisible}
+        isDark={isDark}
+        onClose={() => setMoreSheetVisible(false)}
+        actions={[
+          {
+            label: 'Transfer money',
+            hint: 'Move money between your accounts',
+            icon: 'ArrowLeftRight',
+            onPress: () => onOpenAddTransaction?.(TransactionType.TRANSFER),
+          },
+          {
+            label: 'Scan QR code',
+            hint: 'Add a friend from their Artha code',
+            icon: 'QrCode',
+            onPress: () => setQrScannerOpen(true),
+          },
+          {
+            label: 'Accounts',
+            hint: 'Add, rename or check balances',
+            icon: 'Wallet',
+            onPress: openAccounts,
+          },
+          {
+            label: 'Refresh',
+            hint: 'Get the latest numbers',
+            icon: 'RotateCcw',
+            onPress: handleRefresh,
+          },
+        ]}
+      />
 
       {/* Monthly Spend Goal Bottom Sheet Modal (persisted & analyzed on backend) */}
       <SpendGoalModal
@@ -1524,1346 +1357,163 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
   );
 });
 
-const createStyles = (themeColors: typeof colors, isDark: boolean) =>
-  StyleSheet.create({
-    screen: {
-      flex: 1,
-      backgroundColor: isDark ? '#000000' : '#F2F3F7',
-    },
-    scrollContent: {
-      paddingTop: 12,
-      paddingHorizontal: 0,
-      paddingBottom: 40,
-    },
-    slidingPagesTrack: {
-      flexDirection: 'row',
-    },
-    slidingPageItem: {
-      paddingHorizontal: 16,
-    },
-    bottomSpacer: {
-      height: 96,
-    },
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: t.page },
+    scrollContent: { paddingTop: 12, paddingBottom: 40 },
+    slidingPagesTrack: { flexDirection: 'row' },
+    slidingPageItem: { paddingHorizontal: 16 },
+    bottomSpacer: { height: 96 },
 
-    // Loading / Error
-    loadingContainer: {
-      paddingVertical: 60,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    loadingText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginTop: 12,
-    },
-    errorContainer: {
-      backgroundColor: isDark ? '#1C1917' : '#FEF2F2',
-      borderRadius: 18,
-      padding: 24,
-      alignItems: 'center',
-      borderWidth: 1,
-      borderColor: isDark ? '#7F1D1D' : '#FCA5A5',
-      marginBottom: 20,
-    },
-    errorTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: '#EF4444',
-      marginTop: 8,
-      marginBottom: 4,
-    },
-    errorSubtitle: {
-      fontSize: 13,
-      color: isDark ? '#A1A1AA' : '#64748B',
-      textAlign: 'center',
-      marginBottom: 16,
-    },
-    retryBtn: {
-      backgroundColor: colors.bluePrimary,
-      paddingVertical: 10,
-      paddingHorizontal: 20,
-      borderRadius: 12,
-    },
-    retryBtnText: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-      fontSize: 13.5,
-    },
-    staleBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#FCD34D',
-      borderRadius: 12,
-      paddingVertical: 8,
-      paddingHorizontal: 12,
-      marginBottom: 12,
-    },
-    staleBannerText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: isDark ? '#FBBF24' : '#92400E',
-    },
+    // Header
+    header: { paddingHorizontal: 16, marginBottom: 16 },
 
-    // Empty Journey Card
-    emptyJourneyCard: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderRadius: 24,
-      padding: 22,
-      marginBottom: 16,
-      alignItems: 'center',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#334155',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 18,
-      elevation: isDark ? 0 : 4,
-    },
-    emptyJourneyTitle: {
-      fontSize: 17,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      marginTop: 10,
-      marginBottom: 6,
-      textAlign: 'center',
-    },
-    emptyJourneySubtitle: {
-      fontSize: 13,
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-      textAlign: 'center',
-      lineHeight: 19,
-      marginBottom: 16,
-      paddingHorizontal: 8,
-    },
-    firstTxBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      backgroundColor: colors.bluePrimary,
-      paddingVertical: 12,
-      paddingHorizontal: 20,
-      borderRadius: 14,
-    },
-    firstTxBtnText: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: '#FFFFFF',
-    },
-    emptySectionBox: {
-      paddingVertical: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-    },
-    emptySectionText: {
-      fontSize: 13,
-      fontWeight: '500',
-      color: isDark ? 'rgba(255, 255, 255, 0.42)' : '#94A3B8',
-    },
-
-    // Top Segmented Switcher (Overview | Insights)
-    topSwitcherWrapper: {
-      alignItems: 'center',
-      marginBottom: 14,
-      paddingHorizontal: 16,
-    },
+    // Overview | Insights
+    topSwitcherWrapper: { alignItems: 'center', marginBottom: 14, paddingHorizontal: 16 },
     topSwitcherPill: {
       flexDirection: 'row',
-      backgroundColor: isDark ? '#000000' : '#E2E8F0',
-      borderRadius: 22,
-      position: 'relative',
-      height: 40,
       alignItems: 'center',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: t.control,
     },
     sliderIndicatorPill: {
       position: 'absolute',
       left: SWITCHER_PADDING,
       top: SWITCHER_PADDING,
       bottom: SWITCHER_PADDING,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#FFFFFF',
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.9)',
-      shadowColor: '#000000',
+      borderRadius: 19,
+      backgroundColor: isDark ? '#35353A' : '#FFFFFF',
+      shadowColor: '#17181A',
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.12,
+      shadowOpacity: isDark ? 0 : 0.1,
       shadowRadius: 5,
-      elevation: isDark ? 0 : 3,
-    },
-    switcherOption: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      height: '100%',
-      zIndex: 2,
-    },
-    switcherOptionText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.42)' : '#64748B',
-    },
-    switcherOptionTextActive: {
-      color: isDark ? '#FFFFFF' : colors.textPrimary,
-      fontWeight: '700',
-    },
-
-    // Header
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 16,
-      paddingHorizontal: 16,
-      paddingTop: 2,
-    },
-    headerLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flex: 1,
-      marginRight: 12,
-    },
-    headerAvatarImage: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
-    },
-    headerAvatarInitial: {
-      fontSize: 19,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#031D44',
-    },
-    logoCircle: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      overflow: 'hidden',
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 12,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
-      shadowColor: '#031D44',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.06,
-      shadowRadius: 6,
       elevation: isDark ? 0 : 2,
     },
-    greetingBox: {
-      justifyContent: 'center',
-      flex: 1,
-    },
-    greetingText: {
-      fontFamily: Platform.select({
-        ios: 'AvenirNextCondensed-Heavy',
-        android: 'sans-serif-condensed',
-        default: 'System',
-      }),
-      fontSize: 18,
-      fontWeight: '900',
-      color: isDark ? '#F58A07' : '#084887',
-      letterSpacing: 0.5,
-      textTransform: 'uppercase',
-      marginBottom: 1,
-    },
-    userNameText: {
-      fontFamily: Platform.select({
-        ios: 'AvenirNext-Heavy',
-        android: 'sans-serif-black',
-        default: 'System',
-      }),
-      fontSize: 20,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      letterSpacing: -0.4,
-      textTransform: 'uppercase',
-      lineHeight: 28,
-    },
-    notificationBtn: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
-      alignItems: 'center',
-      justifyContent: 'center',
-      shadowColor: '#031D44',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0 : 0.05,
-      shadowRadius: 6,
-      elevation: isDark ? 0 : 1,
-    },
-    notificationDot: {
-      position: 'absolute',
-      top: 11,
-      right: 12,
-      width: 7,
-      height: 7,
-      borderRadius: 3.5,
-      backgroundColor: '#EF4444',
-    },
+    switcherOption: { alignItems: 'center', justifyContent: 'center', height: '100%', zIndex: 2 },
+    switcherOptionText: { fontSize: 14, fontWeight: '600', color: t.muted },
+    switcherOptionTextActive: { color: t.ink, fontWeight: '700' },
 
-    // Total Balance Card
-    balanceCard: {
-      backgroundColor: isDark ? '#000000' : colors.navyDeep,
-      borderRadius: 24,
-      padding: 20,
-      marginBottom: 20,
-      overflow: 'hidden',
-      borderWidth: 1,
-      borderColor: isDark ? '#F58A07' : colors.liquidGlassPill,
-      shadowColor: '#01151E',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.35,
-      shadowRadius: 16,
-      elevation: isDark ? 0 : 8,
-    },
-    accentCircleOuter: {
-      position: 'absolute',
-      top: -30,
-      right: -30,
-      width: 110,
-      height: 110,
-      borderRadius: 55,
-      backgroundColor: isDark ? 'rgba(245, 138, 7, 0.25)' : colors.bluePrimary,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    accentCircleInner: {
-      width: 70,
-      height: 70,
-      borderRadius: 35,
-      backgroundColor: isDark ? '#000000' : colors.navyDeep,
-    },
-    balanceTopRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 4,
-    },
-    balanceLabel: {
-      fontSize: 11.5,
-      color: 'rgba(255, 255, 255, 0.7)',
-      fontWeight: '700',
-      letterSpacing: 1.2,
-    },
-    eyeBtn: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: 'rgba(255, 255, 255, 0.12)',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    balanceAmount: {
-      fontSize: 36,
-      fontWeight: '800',
-      color: '#FFFFFF',
-      letterSpacing: -0.8,
-      fontVariant: ['tabular-nums'],
-    },
-    balanceCurrency: {
-      fontSize: 24,
-      fontWeight: '700',
-      color: 'rgba(255, 255, 255, 0.85)',
-    },
-    balanceFraction: {
-      fontSize: 20,
-      fontWeight: '700',
-      color: 'rgba(255, 255, 255, 0.55)',
-    },
-    heroAccountsPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 3,
-      backgroundColor: 'rgba(255, 255, 255, 0.12)',
-      borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.20)',
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 12,
-    },
-    heroAccountsPillText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: '#FFFFFF',
-    },
-    heroPulseRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginTop: 6,
-      gap: 8,
-    },
-    heroPulseText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.72)',
-      flexShrink: 1,
-    },
-    heroDivider: {
-      height: 1,
-      backgroundColor: 'rgba(255, 255, 255, 0.1)',
-      marginTop: 16,
-      marginBottom: 14,
-    },
-    accountsLink: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 2,
-      paddingVertical: 2,
-      flexShrink: 1,
-    },
-    todayChip: {
-      backgroundColor: 'rgba(255, 255, 255, 0.1)',
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: 10,
-    },
-    todayChipText: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.85)',
-    },
-    accountsLinkText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.72)',
-    },
-    monthPanel: {
-      backgroundColor: 'rgba(255, 255, 255, 0.07)',
-      borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.16)',
-      borderRadius: 18,
-      padding: 14,
-    },
-    monthPanelHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 10,
-    },
-    monthTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      flexShrink: 1,
-    },
-    monthPaceInline: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.6)',
-    },
-    monthTopSpendRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      marginTop: 10,
-      paddingTop: 9,
-      borderTopWidth: 1,
-      borderTopColor: 'rgba(255, 255, 255, 0.16)',
-    },
-    monthTopSpendDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-    },
-    monthTopSpendText: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.78)',
-      flex: 1,
-    },
-    monthPanelTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: '#FFFFFF',
-    },
-    monthPanelHint: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.65)',
-    },
-    monthBadge: {
-      backgroundColor: 'rgba(16, 185, 129, 0.18)',
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: 10,
-    },
-    monthBadgeWarn: {
-      backgroundColor: 'rgba(239, 68, 68, 0.2)',
-    },
-    monthBadgeText: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: '#34D399',
-    },
-    monthBadgeTextWarn: {
-      color: '#F87171',
-    },
-    monthTrack: {
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: 'rgba(255, 255, 255, 0.12)',
-      overflow: 'hidden',
-      marginBottom: 14,
-    },
-    monthTrackFill: {
-      height: '100%',
-      borderRadius: 3,
-      backgroundColor: isDark ? '#F58A07' : '#60A5FA',
-    },
-    monthTrackFillWarn: {
-      backgroundColor: '#F87171',
-    },
-    monthStatsRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
-    monthStat: {
-      flex: 1,
-    },
-    monthStatDivider: {
-      width: 1,
-      height: 28,
-      marginHorizontal: 10,
-      backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    },
-    monthStatLabelRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      marginBottom: 3,
-    },
-    monthStatDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-    },
-    monthStatDotIn: {
-      backgroundColor: '#34D399',
-    },
-    monthStatDotOut: {
-      backgroundColor: '#F87171',
-    },
-    monthStatDotNet: {
-      backgroundColor: isDark ? '#F58A07' : '#60A5FA',
-    },
-    monthStatLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.65)',
-    },
-    monthStatValue: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: '#FFFFFF',
-      fontVariant: ['tabular-nums'],
-    },
-    monthStatValueWarn: {
-      color: '#F87171',
-    },
-
-    // 4 Circular Action Buttons
-    actionCirclesRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      marginBottom: 18,
-      paddingHorizontal: 6,
-      gap: 10,
-    },
-    actionCircleItem: {
-      flex: 1,
-      alignItems: 'center',
-    },
-    actionCircleBtn: {
-      width: 58,
-      height: 58,
-      borderRadius: 29,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 7,
-    },
-    actionCirclePrimary: {
-      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.2)',
-      shadowColor: isDark ? '#F58A07' : colors.navyPrimary,
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: isDark ? 0.3 : 0.3,
-      shadowRadius: 12,
-      elevation: isDark ? 0 : 5,
-    },
-    actionCircleSecondary: {
-      backgroundColor: isDark ? '#0F0F12' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#031D44',
-      shadowOffset: { width: 0, height: 5 },
-      shadowOpacity: isDark ? 0 : 0.08,
-      shadowRadius: 10,
-      elevation: isDark ? 0 : 3,
-    },
-    actionCircleLabel: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: isDark ? 'rgba(255, 255, 255, 0.84)' : '#334155',
-      textAlign: 'center',
-    },
-    actionCircleLabelPrimary: {
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#031D44',
-    },
-
-    // Card Containers
+    // Cards
     cardContainer: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderRadius: 24,
-      padding: 18,
-      marginBottom: 16,
+      backgroundColor: t.card,
+      borderRadius: 28,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#334155',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 18,
-      elevation: isDark ? 0 : 4,
+      borderColor: t.cardBorder,
+      padding: 18,
+      marginBottom: 14,
     },
+    recentSection: { gap: TRANSACTION_ROW_GAP, marginTop: 6, marginBottom: 14 },
+    recentHeader: { paddingHorizontal: 4, marginBottom: 2 },
     cardHeaderRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 12,
-    },
-    cardSectionTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.2,
-    },
-    cardActionLink: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: isDark ? '#F58A07' : colors.bluePrimary,
-    },
-    dropdownBadge: {
-      backgroundColor: isDark ? '#000000' : '#F1F5F9',
-      borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: 12,
-    },
-    dropdownBadgeText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#475569',
-    },
-
-    // Budget Card Elements
-    budgetRow: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      marginBottom: 10,
-    },
-    budgetText: {
-      marginBottom: 10,
-    },
-    budgetBold: {
-      fontSize: 20,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    budgetRegular: {
-      fontSize: 15,
-      fontWeight: '500',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    progressBarTrack: {
-      height: 8,
-      backgroundColor: isDark ? '#262626' : '#E2E8F0',
-      borderRadius: 4,
-      overflow: 'hidden',
+      minHeight: 34,
       marginBottom: 8,
     },
-    progressBarFill: {
-      height: '100%',
-      borderRadius: 4,
-    },
-    budgetSubInfo: {
-      fontSize: 12,
-      color: isDark ? '#71717A' : '#64748B',
-      fontWeight: '500',
-    },
-
-    // Segmented Bar Track
-    segmentedBarTrack: {
-      flexDirection: 'row',
-      height: 10,
-      borderRadius: 5,
-      overflow: 'hidden',
-      marginBottom: 14,
-    },
-    segmentedBarSegment: {
-      height: '100%',
-    },
-    categoryCardRow: {
-      flexDirection: 'row',
-      gap: 12,
-    },
-    categoryCard: {
-      flex: 1,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 18,
-      padding: 12,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
-    },
-    categoryCardTop: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 6,
-      gap: 6,
-    },
-    categoryDot: {
-      width: 8,
-      height: 8,
-      borderRadius: 4,
-    },
-    categoryCardTitle: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#475569',
-    },
-    categoryCardAmount: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-
-    // Recent Activity
-    activityList: {
-      marginTop: 2,
-    },
-    activityRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingVertical: 10,
-    },
-    activityRowDivider: {
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? '#1E1E1E' : '#F1F5F9',
-    },
-    activityLeft: {
-      flex: 1,
-      minWidth: 0,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      marginRight: 12,
-    },
-    activityTextCol: {
-      flex: 1,
-      minWidth: 0,
-    },
-    activityIconCircle: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      alignItems: 'center',
+    cardSectionTitle: { fontSize: 18, fontWeight: '700', color: t.ink, letterSpacing: -0.4 },
+    cardPill: {
+      height: 34,
+      borderRadius: 17,
+      paddingHorizontal: 14,
       justifyContent: 'center',
+      backgroundColor: t.panel,
     },
-    activityMerchantText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    activityMetaText: {
-      fontSize: 11.5,
-      color: isDark ? '#71717A' : '#64748B',
-      marginTop: 2,
-    },
-    activityAmountText: {
-      fontSize: 14.5,
-      fontWeight: '700',
-      flexShrink: 0,
-    },
+    cardPillText: { fontSize: 13.5, fontWeight: '600', color: t.ink },
+    emptySectionBox: { paddingVertical: 18, alignItems: 'center', gap: 6 },
+    emptySectionText: { fontSize: 14, color: t.muted },
 
-    // ========================================================
-    // INSIGHTS VIEW STYLES
-    // ========================================================
-    insightsHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 16,
-      paddingHorizontal: 4,
-    },
-    insightsTitle: {
-      fontSize: 26,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.4,
-    },
-    insightsSubtitle: {
-      fontSize: 13,
-      color: isDark ? '#A1A1AA' : '#64748B',
-      fontWeight: '500',
-      marginTop: 2,
-    },
-    filterBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    timeRangePillContainer: {
-      flexDirection: 'row',
-      backgroundColor: isDark ? '#000000' : '#F1F5F9',
-      borderWidth: isDark ? 1 : 0,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
-      borderRadius: 14,
-      padding: 4,
-      marginBottom: 16,
-    },
-    timeRangeTab: {
-      flex: 1,
-      paddingVertical: 8,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: 10,
-    },
-    timeRangeTabActive: {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#FFFFFF',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 3,
-      elevation: isDark ? 0 : 2,
-    },
-    timeRangeTabText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.42)' : '#64748B',
-    },
-    timeRangeTabTextActive: {
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      fontWeight: '700',
-    },
-    monthPaginationRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 16,
-      paddingHorizontal: 8,
-    },
-    monthNavArrow: {
-      padding: 6,
-    },
-    monthPaginationText: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    totalSpentCard: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderRadius: 24,
-      padding: 22,
-      marginBottom: 18,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
-      shadowColor: isDark ? '#000000' : '#334155',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.1,
-      shadowRadius: 18,
-      elevation: isDark ? 0 : 4,
-    },
-    totalSpentCaption: {
-      fontSize: 13,
-      color: isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B',
-      fontWeight: '600',
-      marginBottom: 6,
-    },
-    totalSpentAmount: {
-      fontSize: 34,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.5,
-      marginBottom: 12,
-    },
-    trendBadge: {
-      alignSelf: 'flex-start',
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: isDark ? 'rgba(74, 222, 128, 0.12)' : 'rgba(16, 185, 129, 0.12)',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(74, 222, 128, 0.22)' : 'rgba(16, 185, 129, 0.22)',
-      borderRadius: 999,
-      paddingHorizontal: 11,
-      paddingVertical: 5,
-      gap: 4,
-      marginBottom: 14,
-    },
-    trendBadgeText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#4ADE80' : '#059669',
-    },
-    dailyAverageText: {
-      fontSize: 12,
-      color: isDark ? 'rgba(255, 255, 255, 0.6)' : '#64748B',
-      fontWeight: '500',
-    },
-
-    // Donut Section
-    donutSectionRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 16,
-      paddingVertical: 6,
-    },
-    donutChartWrapper: {
-      width: 112,
-      height: 112,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    donutCenterHole: {
-      position: 'absolute',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    donutCenterCount: {
-      fontSize: 20,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    donutCenterLabel: {
-      fontSize: 9.5,
-      fontWeight: '500',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    donutLegendList: {
-      flex: 1,
-      gap: 8,
-    },
-    donutLegendItem: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-    },
-    donutLegendLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      flex: 1,
-    },
-    donutLegendName: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: isDark ? '#D4D4D8' : '#334155',
-    },
-    donutLegendPercent: {
-      fontSize: 12.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-
-    // Insights List View
-    insightsCategoryList: {
-      gap: 10,
-      paddingVertical: 4,
-    },
-    insightsCategoryListItem: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingVertical: 6,
-    },
-    insightsCatLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    insightsCatName: {
-      fontSize: 13.5,
-      fontWeight: '600',
-      color: isDark ? '#D4D4D8' : '#1E293B',
-    },
-    insightsCatRight: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-    },
-    insightsCatAmount: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    insightsCatPercent: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      width: 32,
+    // Category legend
+    legend: { marginTop: 10 },
+    legendRow: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 34 },
+    legendDot: { width: 11, height: 11, borderRadius: 6 },
+    legendName: { flex: 1, fontSize: 15, color: t.ink },
+    legendPercent: { fontSize: 14, color: t.muted, fontVariant: ['tabular-nums'] },
+    legendAmount: {
+      minWidth: 78,
       textAlign: 'right',
+      fontSize: 15,
+      fontWeight: '600',
+      color: t.ink,
+      fontVariant: ['tabular-nums'],
     },
 
-    // Drilldown Modal
-    modalBackdrop: {
-      flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.6)',
-      justifyContent: 'flex-end',
-    },
-    drilldownSheet: {
-      paddingHorizontal: 22,
-      paddingTop: 8,
-      paddingBottom: 28,
-    },
-    modalHeaderRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 16,
-    },
-    modalCloseBtn: {
-      padding: 6,
-    },
-    drilldownSheetTitle: {
-      fontSize: 17,
+    // Accounts
+    accountsCard: { paddingHorizontal: 0 },
+    accountsHeader: { paddingHorizontal: 18 },
+    accountsStripScroll: { gap: 10, paddingHorizontal: 18 },
+    accountMiniCard: { width: 152, height: 100, borderRadius: 20, padding: 14, justifyContent: 'space-between' },
+    accountMiniName: { fontSize: 13.5, lineHeight: 18, fontWeight: '600', color: '#FFFFFF' },
+    accountMiniBalance: {
+      fontSize: 18,
       fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      letterSpacing: -0.3,
+      color: '#FFFFFF',
+      fontVariant: ['tabular-nums'],
     },
-    drilldownHero: {
+
+    // First run
+    emptyJourneyCard: {
+      backgroundColor: t.card,
+      borderRadius: 28,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      padding: 22,
+      marginBottom: 14,
+      alignItems: 'center',
+    },
+    emptyJourneyTitle: {
+      fontSize: 18,
+      fontWeight: '700',
+      letterSpacing: -0.4,
+      color: t.ink,
+      marginTop: 10,
+      marginBottom: 6,
+      textAlign: 'center',
+    },
+    emptyJourneySubtitle: { fontSize: 14, lineHeight: 20, color: t.muted, textAlign: 'center', marginBottom: 16 },
+    firstTxBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      height: 50,
+      borderRadius: 25,
+      paddingHorizontal: 22,
+      backgroundColor: t.solid,
+    },
+    firstTxBtnText: { fontSize: 15, fontWeight: '700', color: t.onSolid },
+
+    // Errors
+    errorContainer: {
+      backgroundColor: t.card,
+      borderRadius: 28,
+      padding: 24,
       alignItems: 'center',
       marginBottom: 20,
     },
-    drilldownIconSquare: {
-      width: 52,
-      height: 52,
-      borderRadius: 16,
+    errorTitle: { fontSize: 16, fontWeight: '700', color: t.ink, marginTop: 8, marginBottom: 4 },
+    errorSubtitle: { fontSize: 14, color: t.muted, textAlign: 'center', marginBottom: 16 },
+    retryBtn: {
+      height: 46,
+      borderRadius: 23,
+      paddingHorizontal: 24,
+      justifyContent: 'center',
+      backgroundColor: t.solid,
+    },
+    retryBtnText: { color: t.onSolid, fontWeight: '700', fontSize: 15 },
+    staleBanner: {
+      flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      gap: 6,
+      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.16)' : '#FEF3C7',
+      borderRadius: 18,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
       marginBottom: 12,
     },
-    drilldownAmount: {
-      fontSize: 30,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      marginBottom: 4,
-    },
-    drilldownTrend: {
-      fontSize: 13,
-      color: '#EA580C',
-      fontWeight: '600',
-    },
-    drilldownBudgetCard: {
-      backgroundColor: isDark ? '#000000' : '#F8FAFC',
-      borderRadius: 16,
-      padding: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#E2E8F0',
-      marginBottom: 16,
-    },
-    drilldownBudgetTitle: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    drilldownDoneBtn: {
-      backgroundColor: isDark ? '#F58A07' : colors.bluePrimary,
-      borderRadius: 16,
-      paddingVertical: 14,
-      alignItems: 'center',
-    },
-    drilldownDoneBtnText: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: isDark ? '#000000' : '#FFFFFF',
-    },
-
-    // Goals Modal
-    goalsSheet: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderRadius: 24,
-      padding: 24,
-      marginHorizontal: 24,
-      alignSelf: 'center',
-      marginTop: 'auto',
-      marginBottom: 'auto',
-      width: '88%',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
-    },
-    goalsTitle: {
-      fontSize: 18,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      marginBottom: 10,
-    },
-    goalsSubtitle: {
-      fontSize: 13.5,
-      color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#475569',
-      lineHeight: 20,
-      marginBottom: 20,
-    },
-    balanceInsightStrip: {
-      marginTop: 12,
-      paddingTop: 10,
-      borderTopWidth: 1,
-      borderTopColor: 'rgba(255, 255, 255, 0.20)',
-    },
-    balanceInsightText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: 'rgba(255, 255, 255, 0.88)',
-    },
-    actionCircleDisabled: {
-      opacity: 0.45,
-    },
-    filterActiveDot: {
-      position: 'absolute',
-      top: 7,
-      right: 7,
-      width: 7,
-      height: 7,
-      borderRadius: 4,
-      backgroundColor: colors.bluePrimary,
-    },
-    monthNavArrowDisabled: {
-      opacity: 0.45,
-    },
-    insightsHighlightPill: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: colors.bluePrimary,
-    },
-    insightsKpiRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingTop: 4,
-    },
-    insightsKpiCol: {
-      flex: 1,
-      alignItems: 'center',
-    },
-    insightsKpiLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginBottom: 4,
-    },
-    insightsKpiValue: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    insightsKpiDivider: {
-      width: 1,
-      height: 28,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
-    },
-    takeawaysList: {
-      gap: 10,
-      marginTop: 4,
-    },
-    takeawayRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-    },
-    takeawayIconBox: {
-      width: 30,
-      height: 30,
-      borderRadius: 9,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    takeawayText: {
-      flex: 1,
-      fontSize: 12.5,
-      lineHeight: 18,
-      fontWeight: '500',
-      color: isDark ? '#E4E4E7' : '#334155',
-    },
-    trendBarsRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      justifyContent: 'space-between',
-      gap: 6,
-      height: 112,
-      paddingTop: 8,
-    },
-    trendBarCol: {
-      flex: 1,
-      alignItems: 'center',
-      height: '100%',
-      justifyContent: 'flex-end',
-      gap: 6,
-    },
-    trendBarTrack: {
-      flex: 1,
-      width: '70%',
-      maxWidth: 18,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9',
-      borderRadius: 6,
-      justifyContent: 'flex-end',
-      overflow: 'hidden',
-    },
-    trendBarFill: {
-      width: '100%',
-      borderRadius: 6,
-    },
-    trendBarLabel: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    filterGroupLabel: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginTop: 10,
-      marginBottom: 8,
-    },
-    filterChipRow: {
-      gap: 8,
-      paddingBottom: 6,
-    },
-    filterChipWrap: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      marginBottom: 8,
-    },
-    filterChip: {
-      paddingHorizontal: 13,
-      paddingVertical: 8,
-      borderRadius: 14,
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E2E8F0',
-    },
-    filterChipActive: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
-    },
-    filterChipText: {
-      fontSize: 12.5,
-      fontWeight: '700',
-      color: isDark ? '#E4E4E7' : '#334155',
-    },
-    filterChipTextActive: {
-      color: '#FFFFFF',
-    },
-    accountsHeaderActions: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-    },
-    transferMiniPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: 12,
-      backgroundColor: isDark ? 'rgba(37, 99, 235, 0.16)' : '#EFF6FF',
-    },
-    transferMiniPillText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: colors.bluePrimary,
-    },
-    accountsStripScroll: {
-      gap: 10,
-      paddingTop: 10,
-      paddingBottom: 2,
-    },
-    accountMiniCard: {
-      width: 146,
-      padding: 13,
-      borderRadius: 20,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
-    },
-    accountMiniTop: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 8,
-    },
-    accountMiniIconWrap: {
-      width: 30,
-      height: 30,
-      borderRadius: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    accountMiniEmoji: {
-      fontSize: 15,
-    },
-    accountMiniType: {
-      fontSize: 9.5,
-      fontWeight: '700',
-      color: isDark ? '#71717A' : '#94A3B8',
-      textTransform: 'uppercase',
-    },
-    accountMiniName: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    accountMiniBalance: {
-      fontSize: 15,
-      fontWeight: '800',
-      color: isDark ? '#F8FAFC' : '#0F172A',
-      marginTop: 4,
-    },
-    accountMiniAddCard: {
-      width: 78,
-      borderRadius: 16,
-      borderWidth: 1.5,
-      borderStyle: 'dashed',
-      borderColor: isDark ? 'rgba(59, 130, 246, 0.5)' : '#93C5FD',
-      backgroundColor: isDark ? 'rgba(37, 99, 235, 0.08)' : '#EFF6FF',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-    },
-    accountMiniAddText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.bluePrimary,
-    },
-    emptyAccountsBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      marginTop: 10,
-      paddingVertical: 12,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderStyle: 'dashed',
-      borderColor: colors.bluePrimary,
-    },
-    emptyAccountsBtnText: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.bluePrimary,
-    },
+    staleBannerText: { fontSize: 13, fontWeight: '600', color: isDark ? '#FBBF24' : '#92400E' },
   });
+};

@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { formatPaise, decimalInputToPaiseMinor, paiseMinorToDecimal } from '../../utils/money';
 import { getCurrencySymbol } from '../../utils/splitCalculator';
 import {

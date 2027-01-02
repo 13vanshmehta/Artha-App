@@ -16,7 +16,8 @@ import {
   PhoneSession,
 } from '../../api/phoneVerification';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { invalidateAllSocialViews } from '../../hooks/useGroupsQueries';
 import { normalizePhoneE164 } from '../../services/whatsapp';
 import { BottomSheetModal } from '../common/BottomSheetModal';
@@ -258,8 +259,8 @@ export function MobileVerification() {
       {error}
     </Text>
   );
-  const fieldBg = isDark ? '#141418' : '#F4F7FC';
-  const fieldBorder = isDark ? 'rgba(255,255,255,0.12)' : '#DCE3F0';
+  const fieldBg = getSurfaces(isDark).card;
+  const fieldBorder = getSurfaces(isDark).cardBorder;
   const verifiedColor = isDark ? '#4ADE80' : '#15803D';
   const verifiedBg = isDark ? 'rgba(34,197,94,0.14)' : '#DCFCE7';
 

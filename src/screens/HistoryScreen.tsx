@@ -14,16 +14,15 @@ import {
 } from 'react-native';
 import { transactionTypeLabel } from '../utils/transactionLabels';
 import { describeApiError } from '../utils/apiErrors';
-import { transactionMetaLine, transactionQuietBadges } from '../utils/refunds';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/icons/AppIcon';
 import { HistorySkeleton, LoadMoreSkeleton } from '../components/common/Skeleton';
 import { StaggerReveal } from '../components/common/StaggerReveal';
 import { useSkeletonTransition } from '../hooks/useSkeletonTransition';
-import { getCategoryIconConfig } from '../components/icons/categoryIcons';
+import { TRANSACTION_ROW_GAP, TransactionRow } from '../components/finance/TransactionRow';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
-import { colors } from '../theme/colors';
+import { getSurfaces } from '../theme/surfaces';
 import { toast } from '../context/ToastContext';
 import { alert } from '../context/AlertContext';
 import {
@@ -39,6 +38,7 @@ import { accountsApi } from '../api/accounts';
 import { queryClient } from '../state/queryClient';
 import {
   formatCurrentHeaderDate,
+  describeTransactionDay,
   isSameLocalDay,
   startOfLocalDay,
   toLocalDateKey,
@@ -50,6 +50,10 @@ interface HistoryScreenProps {
   selectedDate?: Date;
   embeddedInSheet?: boolean;
   initialShowAllDates?: boolean;
+  /** Opens already filtered to this account. */
+  initialAccountId?: string;
+  /** Words to search for as soon as it opens. */
+  initialSearch?: string;
   onDateChange?: (date: Date) => void;
   onClose?: () => void;
   onEditTransaction?: (transaction: Transaction) => void;
@@ -64,6 +68,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   selectedDate,
   embeddedInSheet = false,
   initialShowAllDates = true,
+  initialAccountId,
+  initialSearch = '',
   onDateChange,
   onClose,
   onEditTransaction,
@@ -71,9 +77,10 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   onDeleteTransaction,
   onOpenCollaborativeSource,
 }) => {
-  const { isDark, colors: themeColors } = useTheme();
+  const { isDark } = useTheme();
+  const surfaces = getSurfaces(isDark);
   const { user } = useAuth();
-  const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
+  const styles = useMemo(() => createStyles(isDark), [isDark]);
   const insets = useContext(SafeAreaInsetsContext);
   const topPadding = Math.max(insets?.top ?? 0, Platform.OS === 'ios' ? 44 : 24);
   const bottomMargin = Math.max(insets?.bottom ?? 0, 12) + 8;
@@ -120,12 +127,12 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   const [rangeMode, setRangeMode] = useState<RangeMode>(() =>
     initialShowAllDates ? 'all' : 'day',
   );
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
   const [selectedType, setSelectedType] = useState<TransactionType | undefined>(undefined);
   const [selectedSourceType, setSelectedSourceType] = useState<TransactionSourceType | undefined>(undefined);
   const [selectedAccountType, setSelectedAccountType] = useState<AccountType | undefined>(undefined);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(initialAccountId);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string | undefined>(undefined);
   const [selectedSort, setSelectedSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
@@ -500,6 +507,9 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     });
   }, [transactions, selectedAccountType, accountTypeMap]);
 
+  // Sorted by amount, neighbouring rows are from unrelated days: one card, date on each row.
+  const groupByDay = selectedSort === 'date_desc' || selectedSort === 'date_asc';
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
@@ -547,7 +557,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               <TextInput
                 style={styles.searchInput}
                 placeholder={rangeInfo.searchPlaceholder}
-                placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.55)' : '#8E99A9'}
+                placeholderTextColor={surfaces.muted}
                 value={searchQuery}
                 onChangeText={handleSearchChange}
               />
@@ -557,13 +567,13 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   delayPressIn={0}
                 >
-                  <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
+                  <AppIcon name="X" size={16} color={surfaces.ink} />
                 </TouchableOpacity>
               ) : (
                 <AppIcon
                   name="Search"
                   size={17}
-                  color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#7C8798'}
+                  color={surfaces.muted}
                 />
               )}
             </View>
@@ -580,13 +590,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 name="SlidersHorizontal"
                 size={18}
                 color={
-                  showFilterDrawer || activeFilterChips.length > 0
-                    ? isDark
-                      ? '#000000'
-                      : '#FFFFFF'
-                    : isDark
-                      ? '#FFFFFF'
-                      : '#0F172A'
+                  showFilterDrawer || activeFilterChips.length > 0 ? surfaces.onSolid : surfaces.ink
                 }
               />
             </TouchableOpacity>
@@ -717,7 +721,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 <View key={chip.id} style={styles.removableChip}>
                   <Text style={styles.removableChipText}>{chip.label}</Text>
                   <TouchableOpacity onPress={chip.onRemove} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} delayPressIn={0}>
-                    <AppIcon name="X" size={12} color="#FFFFFF" />
+                    <AppIcon name="X" size={12} color={surfaces.onSolid} />
                   </TouchableOpacity>
                 </View>
               ))}
@@ -754,7 +758,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             </View>
           ) : visibleTransactions.length === 0 ? (
             <View style={styles.centerContainer}>
-              <AppIcon name="ReceiptText" size={42} color={isDark ? '#3F3F46' : '#CBD5E1'} />
+              <AppIcon name="ReceiptText" size={42} color={surfaces.muted} />
               <Text style={styles.emptyTitle}>No transactions found</Text>
               <Text style={styles.emptySubtitle}>
                 {debouncedSearch || selectedType || selectedAccountType || selectedAccountId
@@ -777,93 +781,21 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 <RefreshControl
                   refreshing={isRefreshing}
                   onRefresh={() => fetchTransactionsList(true)}
-                  colors={[isDark ? '#F58A07' : colors.navyPrimary, colors.bluePrimary]}
-                  tintColor={isDark ? '#F58A07' : colors.navyPrimary}
-                  progressBackgroundColor={isDark ? '#000000' : '#FFFFFF'}
+                  colors={[surfaces.ink]}
+                  tintColor={surfaces.ink}
+                  progressBackgroundColor={surfaces.panel}
                 />
               }
               renderItem={({ item: tx, index: txIdx }) => {
-                const iconCfg = getCategoryIconConfig(tx.category, isDark);
-                const isIncome = tx.type === TransactionType.INCOME || tx.type === TransactionType.REFUND || tx.type === TransactionType.REIMBURSEMENT || tx.type === TransactionType.CASHBACK;
-                const isTransfer = tx.type === TransactionType.TRANSFER;
-
+                const startsDay = txIdx === 0 || (groupByDay && !sameDay(tx, visibleTransactions[txIdx - 1]));
                 return (
                   <StaggerReveal index={txIdx}>
-                    <TouchableOpacity
-                      style={styles.txCard}
-                      activeOpacity={0.85}
-                      delayPressIn={0}
-                      onLongPress={() => setActionMenuTx(tx)}
-                      delayLongPress={320}
-                    >
-                      <View style={[styles.catIconCircle, { backgroundColor: iconCfg.backgroundColor }]}>
-                        <AppIcon name={iconCfg.iconName} size={18} color={iconCfg.iconColor} />
-                      </View>
-
-                      <View style={styles.txInfo}>
-                        <Text style={styles.txMerchant} numberOfLines={1}>
-                          {tx.merchant || tx.category}
-                        </Text>
-                        <Text style={styles.txMeta} numberOfLines={1}>
-                          {transactionMetaLine(tx, {
-                            title: tx.merchant || tx.category,
-                            showAccount: true,
-                            showNotes: true,
-                          })}
-                        </Text>
-                        {(() => {
-                          const badges = transactionQuietBadges(tx);
-                          if (badges.length === 0) return null;
-                          return (
-                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
-                              {badges.map((badge) => (
-                                <View
-                                  key={badge}
-                                  style={{
-                                    paddingHorizontal: 7,
-                                    paddingVertical: 2,
-                                    borderRadius: 999,
-                                    backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F7',
-                                    borderWidth: StyleSheet.hairlineWidth,
-                                    borderColor: isDark ? 'rgba(255,255,255,0.20)' : '#CBD5E1',
-                                  }}
-                                >
-                                  <Text
-                                    style={{
-                                      fontSize: 11,
-                                      fontWeight: '600',
-                                      color: isDark ? 'rgba(255,255,255,0.78)' : '#475569',
-                                    }}
-                                    numberOfLines={1}
-                                  >
-                                    {badge}
-                                  </Text>
-                                </View>
-                              ))}
-                            </View>
-                          );
-                        })()}
-                      </View>
-
-                      <View style={styles.txRight}>
-                        <Text
-                          style={[
-                            styles.txAmount,
-                            isIncome
-                              ? styles.txAmountIncome
-                              : isTransfer
-                              ? styles.txAmountTransfer
-                              : styles.txAmountExpense,
-                          ]}
-                        >
-                          {isIncome
-                            ? `+₹${tx.amount.toLocaleString('en-IN')}`
-                            : isTransfer
-                            ? `₹${tx.amount.toLocaleString('en-IN')}`
-                            : `-₹${tx.amount.toLocaleString('en-IN')}`}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
+                    {groupByDay && startsDay ? (
+                      <Text style={styles.dayHeading}>{dayHeading(tx.incurredAt)}</Text>
+                    ) : null}
+                    <View style={styles.txGap}>
+                      <TransactionRow transaction={tx} isDark={isDark} onPress={setActionMenuTx} timeOnly={groupByDay} />
+                    </View>
                   </StaggerReveal>
                 );
               }}
@@ -905,15 +837,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <AppIcon
               name="ChevronLeft"
               size={18}
-              color={
-                rangeInfo.canGoPrev
-                  ? isDark
-                    ? '#FFFFFF'
-                    : colors.navyDeep
-                  : isDark
-                  ? '#3F3F46'
-                  : '#CBD5E1'
-              }
+              color={rangeInfo.canGoPrev ? surfaces.ink : surfaces.muted}
             />
           </TouchableOpacity>
 
@@ -927,7 +851,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <AppIcon
               name="Calendar"
               size={15}
-              color={isDark ? '#F58A07' : colors.navyPrimary}
+              color={surfaces.ink}
             />
             <Text style={styles.bottomNavDateText} numberOfLines={1}>
               {rangeInfo.navLabel}
@@ -935,7 +859,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <AppIcon
               name="ChevronUp"
               size={14}
-              color={isDark ? '#A1A1AA' : colors.textSecondary}
+              color={surfaces.muted}
             />
           </TouchableOpacity>
 
@@ -951,15 +875,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             <AppIcon
               name="ChevronRight"
               size={18}
-              color={
-                rangeInfo.canGoNext
-                  ? isDark
-                    ? '#FFFFFF'
-                    : colors.navyDeep
-                  : isDark
-                  ? '#3F3F46'
-                  : '#CBD5E1'
-              }
+              color={rangeInfo.canGoNext ? surfaces.ink : surfaces.muted}
             />
           </TouchableOpacity>
         </View>
@@ -988,35 +904,44 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   );
 };
 
-const createStyles = (themeColors: typeof colors, isDark: boolean) =>
-  StyleSheet.create({
+const sameDay = (a: Transaction, b: Transaction) =>
+  isSameLocalDay(new Date(a.incurredAt), new Date(b.incurredAt));
+
+/** "Today", "Yesterday" or "Mon, 1 Dec". */
+const dayHeading = (iso: string) => {
+  const day = describeTransactionDay(iso).replace(/^on /, '');
+  return day.charAt(0).toUpperCase() + day.slice(1);
+};
+
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: isDark ? '#000000' : '#F2F3F7',
+      backgroundColor: t.page,
     },
     header: {
       paddingHorizontal: 20,
       paddingBottom: 12,
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      backgroundColor: t.page,
     },
     sheetHeader: {
       paddingTop: 6,
       paddingHorizontal: 20,
-      paddingBottom: 10,
-      backgroundColor: isDark ? '#000000' : '#FAFCFF',
+      paddingBottom: 6,
+      backgroundColor: t.page,
     },
     sheetTopLabel: {
-      fontSize: 10.5,
-      fontWeight: '800',
-      letterSpacing: 1.2,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-      marginBottom: 2,
+      fontSize: 13,
+      fontWeight: '500',
+      color: t.muted,
+      marginBottom: 3,
     },
     sheetTitle: {
-      fontSize: 26,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      letterSpacing: -0.6,
+      fontSize: 27,
+      fontWeight: '700',
+      color: t.ink,
+      letterSpacing: -0.8,
     },
     topNavRow: {
       flexDirection: 'row',
@@ -1029,76 +954,25 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 10,
       flex: 1,
     },
-    backBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#EDF3FA',
-    },
-    closeBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-      marginLeft: 10,
-    },
     headerTitleBlock: {
       flex: 1,
     },
     headerCaption: {
-      fontSize: 10.5,
-      fontWeight: '700',
-      color: isDark ? '#A1A1AA' : colors.textSecondary,
-      letterSpacing: 1.1,
-      marginBottom: 2,
+      fontSize: 13,
+      fontWeight: '500',
+      color: t.muted,
+      marginBottom: 3,
     },
     headerTitle: {
-      fontSize: 22,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      letterSpacing: -0.5,
-    },
-    tabSwitcher: {
-      flexDirection: 'row',
-      backgroundColor: isDark ? '#1C1C1E' : '#F1F5F9',
-      borderRadius: 12,
-      padding: 3,
-      gap: 4,
-    },
-    tabBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: 8,
-      borderRadius: 10,
-      gap: 6,
-    },
-    tabBtnActive: {
-      backgroundColor: isDark ? '#27272A' : '#FFFFFF',
-      shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: isDark ? 0.2 : 0.06,
-      shadowRadius: 3,
-      elevation: 2,
-    },
-    tabBtnText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    tabBtnTextActive: {
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      fontSize: 27,
       fontWeight: '700',
+      color: t.ink,
+      letterSpacing: -0.8,
     },
     searchRow: {
       flexDirection: 'row',
-      paddingHorizontal: 20,
-      paddingTop: 14,
+      paddingHorizontal: 16,
+      paddingTop: 10,
       gap: 10,
       marginBottom: 10,
     },
@@ -1106,40 +980,28 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      height: 48,
-      backgroundColor: isDark ? '#000000' : 'rgba(241, 245, 249, 0.95)',
-      borderRadius: 999,
+      height: 50,
+      backgroundColor: t.control,
+      borderRadius: 25,
       paddingHorizontal: 18,
       gap: 10,
-      borderWidth: 1,
-      borderColor: isDark
-        ? 'rgba(255, 255, 255, 0.2)'
-        : 'rgba(255, 255, 255, 0.95)',
-      shadowColor: isDark ? '#000000' : '#64748B',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: isDark ? 0 : 0.14,
-      shadowRadius: 10,
-      elevation: isDark ? 0 : 3,
     },
     searchInput: {
       flex: 1,
-      fontSize: 13.5,
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      fontSize: 15,
+      color: t.ink,
       padding: 0,
     },
     filterToggleBtn: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      width: 50,
+      height: 50,
+      borderRadius: 25,
+      backgroundColor: t.control,
       alignItems: 'center',
       justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
     },
     filterToggleBtnActive: {
-      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
-      borderColor: isDark ? '#F58A07' : colors.navyPrimary,
+      backgroundColor: t.solid,
     },
     accountPillsContent: {
       flexGrow: 1,
@@ -1151,40 +1013,37 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       gap: 8,
     },
     accountPill: {
-      paddingHorizontal: 16,
-      paddingVertical: 7,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
       borderRadius: 999,
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
+      backgroundColor: t.control,
     },
     accountPillActive: {
-      backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
-      borderColor: isDark ? '#F58A07' : colors.navyPrimary,
+      backgroundColor: t.solid,
     },
     accountPillText: {
-      fontSize: 12.5,
+      fontSize: 14,
       fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.78)' : '#475569',
+      color: t.ink,
     },
     accountPillTextActive: {
-      fontWeight: '700',
-      color: isDark ? '#000000' : '#FFFFFF',
+      color: t.onSolid,
     },
     filterDrawer: {
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      marginHorizontal: 20,
-      padding: 14,
-      borderRadius: 16,
+      backgroundColor: t.card,
+      marginHorizontal: 16,
+      padding: 16,
+      paddingBottom: 6,
+      borderRadius: 28,
       marginBottom: 10,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
+      borderColor: t.cardBorder,
     },
     drawerSectionTitle: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginBottom: 6,
+      fontSize: 13,
+      fontWeight: '600',
+      color: t.muted,
+      marginBottom: 8,
     },
     drawerChipsRow: {
       flexDirection: 'row',
@@ -1193,22 +1052,21 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       marginBottom: 12,
     },
     drawerChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 10,
-      backgroundColor: isDark ? '#27272A' : '#F1F5F9',
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: t.panel,
     },
     drawerChipActive: {
-      backgroundColor: colors.bluePrimary,
+      backgroundColor: t.solid,
     },
     drawerChipText: {
-      fontSize: 11.5,
+      fontSize: 13,
       fontWeight: '600',
-      color: isDark ? '#D4D4D8' : '#334155',
+      color: t.ink,
     },
     drawerChipTextActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
+      color: t.onSolid,
     },
     activeChipsWrap: {
       flexDirection: 'row',
@@ -1222,98 +1080,47 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      backgroundColor: colors.bluePrimary,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 10,
+      backgroundColor: t.solid,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
     },
     removableChipText: {
-      fontSize: 11,
+      fontSize: 12.5,
       fontWeight: '600',
-      color: '#FFFFFF',
+      color: t.onSolid,
     },
     clearAllText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: colors.bluePrimary,
+      fontSize: 13,
+      fontWeight: '600',
+      color: t.ink,
       marginLeft: 4,
     },
     listContent: {
-      paddingHorizontal: 20,
-      paddingTop: 4,
+      paddingHorizontal: 16,
+      paddingTop: 2,
     },
-    txCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 16,
-      padding: 12,
-      marginBottom: 8,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#F1F5F9',
-    },
-    catIconCircle: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 12,
-    },
-    txInfo: {
-      flex: 1,
-      minWidth: 0,
-      justifyContent: 'center',
-    },
-    txMerchant: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      marginBottom: 2,
-    },
-    txMeta: {
-      fontSize: 11.5,
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    txRight: {
-      alignItems: 'flex-end',
-      marginLeft: 8,
-      flexShrink: 0,
-    },
-    txAmount: {
-      fontSize: 14.5,
-      fontWeight: '800',
-      marginBottom: 4,
-    },
-    txAmountExpense: {
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    txAmountIncome: {
-      color: '#16A34A',
-    },
-    txAmountTransfer: {
-      color: colors.bluePrimary,
-    },
-    txActionsRow: {
-      flexDirection: 'row',
-      gap: 8,
-    },
-    actionBtn: {
-      padding: 3,
+    txGap: { marginBottom: TRANSACTION_ROW_GAP },
+    dayHeading: {
+      fontSize: 16,
+      fontWeight: '500',
+      color: t.ink,
+      paddingHorizontal: 4,
+      paddingTop: 10,
+      paddingBottom: 8,
     },
     loadMoreBtn: {
-      paddingVertical: 12,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
+      height: 50,
+      borderRadius: 25,
+      backgroundColor: t.control,
       alignItems: 'center',
+      justifyContent: 'center',
       marginTop: 8,
     },
     loadMoreBtnText: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.bluePrimary,
+      fontSize: 15,
+      fontWeight: '600',
+      color: t.ink,
     },
     centerContainer: {
       flex: 1,
@@ -1322,204 +1129,42 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       paddingHorizontal: 32,
       paddingVertical: 60,
     },
-    loadingText: {
-      marginTop: 12,
-      fontSize: 13,
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
     errorTitle: {
-      fontSize: 16,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      fontSize: 18,
+      fontWeight: '700',
+      color: t.ink,
       marginTop: 12,
       marginBottom: 4,
     },
     errorSubtitle: {
-      fontSize: 12.5,
-      color: isDark ? '#A1A1AA' : '#64748B',
+      fontSize: 14,
+      color: t.muted,
       textAlign: 'center',
       marginBottom: 16,
     },
     retryBtn: {
-      backgroundColor: colors.bluePrimary,
-      paddingHorizontal: 18,
-      paddingVertical: 9,
-      borderRadius: 12,
+      backgroundColor: t.solid,
+      paddingHorizontal: 22,
+      paddingVertical: 12,
+      borderRadius: 999,
     },
     retryBtnText: {
-      color: '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '700',
+      color: t.onSolid,
+      fontSize: 15,
+      fontWeight: '600',
     },
     emptyTitle: {
-      fontSize: 16,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
+      fontSize: 18,
+      fontWeight: '700',
+      color: t.ink,
       marginTop: 12,
       marginBottom: 4,
     },
     emptySubtitle: {
-      fontSize: 12.5,
-      color: isDark ? '#A1A1AA' : '#64748B',
+      fontSize: 14,
+      color: t.muted,
       textAlign: 'center',
-      lineHeight: 18,
-    },
-    insightsScroll: {
-      paddingHorizontal: 20,
-      paddingTop: 14,
-    },
-    periodTabsScroll: {
-      flexDirection: 'row',
-      gap: 8,
-      marginBottom: 14,
-    },
-    periodTab: {
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 12,
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
-    },
-    periodTabActive: {
-      backgroundColor: colors.bluePrimary,
-      borderColor: colors.bluePrimary,
-    },
-    periodTabText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    periodTabTextActive: {
-      color: '#FFFFFF',
-      fontWeight: '700',
-    },
-    periodNavigator: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 16,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      marginBottom: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
-    },
-    navArrow: {
-      padding: 6,
-    },
-    periodNavigatorText: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    fySubtext: {
-      fontSize: 10,
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginTop: 2,
-    },
-    summaryGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 10,
-      marginBottom: 16,
-    },
-    summaryCard: {
-      width: '48%',
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 16,
-      padding: 14,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
-    },
-    summaryLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-      marginBottom: 6,
-    },
-    summaryAmount: {
-      fontSize: 16,
-      fontWeight: '900',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    chartCard: {
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
-      borderRadius: 18,
-      padding: 16,
-      marginBottom: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#E2E8F0',
-    },
-    chartTitle: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-      marginBottom: 14,
-    },
-    barItem: {
-      marginBottom: 12,
-    },
-    barLabelRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginBottom: 4,
-    },
-    barCategoryName: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    barAmount: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    barTrack: {
-      height: 8,
-      borderRadius: 4,
-      backgroundColor: isDark ? '#27272A' : '#F1F5F9',
-      overflow: 'hidden',
-    },
-    barFill: {
-      height: 8,
-      borderRadius: 4,
-    },
-    trendList: {
-      gap: 10,
-    },
-    trendRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-    },
-    trendLabel: {
-      width: 50,
-      fontSize: 11,
-      fontWeight: '600',
-      color: isDark ? '#A1A1AA' : '#64748B',
-    },
-    trendBarFill: {
-      flex: 1,
-      height: 6,
-      backgroundColor: isDark ? '#27272A' : '#F1F5F9',
-      borderRadius: 3,
-    },
-    trendValue: {
-      width: 60,
-      textAlign: 'right',
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#0F172A',
-    },
-    chartEmpty: {
-      paddingVertical: 24,
-      alignItems: 'center',
-    },
-    chartEmptyText: {
-      fontSize: 12.5,
-      color: isDark ? '#A1A1AA' : '#64748B',
+      lineHeight: 20,
     },
     bottomNavWrapper: {
       position: 'absolute',
@@ -1532,27 +1177,27 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.96)' : 'rgba(255, 255, 255, 0.94)',
-      borderRadius: 36,
-      height: 58,
-      paddingHorizontal: 10,
+      backgroundColor: t.page,
+      borderRadius: 32,
+      height: 62,
+      paddingHorizontal: 8,
       minWidth: 270,
       maxWidth: 340,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(226, 232, 240, 0.95)',
+      borderColor: t.hairline,
       shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 10 },
-      shadowOpacity: 0.14,
-      shadowRadius: 22,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.12,
+      shadowRadius: 20,
       elevation: 10,
     },
     bottomNavArrow: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+      width: 46,
+      height: 46,
+      borderRadius: 23,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+      backgroundColor: t.control,
     },
     bottomNavArrowDisabled: {
       opacity: 0.45,
@@ -1568,8 +1213,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
       borderRadius: 20,
     },
     bottomNavDateText: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : colors.navyDeep,
+      fontSize: 15,
+      fontWeight: '600',
+      color: t.ink,
     },
   });
+};

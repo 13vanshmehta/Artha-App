@@ -1,4 +1,5 @@
 import { apiClient } from '../services/apiClient';
+import { daySpendTotals } from '../utils/daySpend';
 import { decimalInputToPaiseMinor, paiseMinorToDecimal } from '../utils/money';
 import {
   CreateTransactionDto,
@@ -26,6 +27,28 @@ function buildQueryString(params: Record<string, unknown>): string {
  * Rows without an entryGroupId remain individual entries. The first row is the
  * representative so existing screens can keep using their current fields.
  */
+const MONEY_BACK_FIELDS = [
+  'refundedMinor',
+  'refundableMinor',
+  'reimbursedMinor',
+  'cashbackMinor',
+  'expectedReimbursementMinor',
+  'pendingReimbursementMinor',
+  'netCostMinor',
+] as const;
+
+/** Adds up what came back across every part of a purchase. */
+function sumMoneyBack(rows: Transaction[]): Partial<Transaction> {
+  const out: Partial<Transaction> = {};
+  for (const field of MONEY_BACK_FIELDS) {
+    const values = rows.map((row) => row[field]).filter((v): v is string => v != null);
+    if (values.length > 0) {
+      out[field] = values.reduce((sum, v) => sum + BigInt(v), 0n).toString();
+    }
+  }
+  return out;
+}
+
 export function groupTransactionsByEntry(items: Transaction[]): Transaction[] {
   const grouped = new Map<string, Transaction>();
   const order: string[] = [];
@@ -42,6 +65,7 @@ export function groupTransactionsByEntry(items: Transaction[]): Transaction[] {
     const total = nextRows.reduce((sum, row) => sum + BigInt(row.amountMinor ?? '0'), 0n);
     grouped.set(key, {
       ...existing,
+      ...sumMoneyBack(nextRows),
       amountMinor: total.toString(),
       amount: paiseMinorToDecimal(total.toString()),
       entryRows: nextRows,
@@ -215,13 +239,7 @@ export const transactionsApi = {
 
       // If backend didn't compute totals, compute from normalized items
       if (spentTotal === 0 && incomeTotal === 0 && normalizedTx.length > 0) {
-        normalizedTx.forEach((tx: Transaction) => {
-          // Refunds reduce what was spent; they are not income.
-          if (tx.type === TransactionType.EXPENSE) spentTotal += tx.amount;
-          else if (tx.type === TransactionType.REFUND) spentTotal -= tx.amount;
-          else if (tx.type === TransactionType.INCOME) incomeTotal += tx.amount;
-        });
-        spentTotal = Math.max(0, Math.round(spentTotal * 100) / 100);
+        ({ spentTotal, incomeTotal } = daySpendTotals(normalizedTx));
       }
 
       let dateLabel = day.dateLabel || day.label || 'Recent';
@@ -267,6 +285,8 @@ export const transactionsApi = {
       paymentMethod: filters.paymentMethod,
       from: filters.startDate,
       to: filters.endDate,
+      minAmount: filters.minAmountMinor,
+      maxAmount: filters.maxAmountMinor,
       sort: sortParam || filters.sort,
     };
 
@@ -290,6 +310,18 @@ export const transactionsApi = {
       { method: 'GET' },
     );
     return normalizeTransaction(res.transaction);
+  },
+
+  /**
+   * Every part of a purchase paid from several accounts, as one transaction.
+   * Lists can hold only some parts (a filter, a page edge, the home feed), and
+   * an edit replaces all of them, so load the full entry before editing.
+   */
+  async getFullEntry(tx: Transaction): Promise<Transaction> {
+    if (!tx.id || !tx.entryGroupId) return tx;
+    const full = await transactionsApi.getTransaction(tx.id);
+    const rows = (full.entryRows ?? []).filter((row) => !row.deletedAt);
+    return rows.length > 1 ? groupTransactionsByEntry(rows)[0] : full;
   },
 
   async createTransaction(dto: CreateTransactionDto): Promise<Transaction> {
@@ -385,7 +417,7 @@ export const transactionsApi = {
       ...(!isTransfer && !isAdjustment && dto.category !== undefined ? { category: dto.category } : {}),
       ...(dto.merchant !== undefined ? { payee: dto.merchant, merchant: dto.merchant } : {}),
       ...(dto.notes !== undefined || dto.reason !== undefined
-        ? { note: dto.notes || dto.reason, notes: dto.notes || dto.reason, reason: dto.reason || dto.notes }
+        ? { note: dto.notes || dto.reason || '' } // '' clears the note
         : {}),
       ...((isExpense || isMoneyIn) && dto.paymentMethod !== undefined ? { paymentMethod: dto.paymentMethod } : {}),
       ...((dto.relatedTransactionId !== undefined || dto.originalTransactionId !== undefined)

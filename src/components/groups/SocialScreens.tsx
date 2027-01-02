@@ -18,12 +18,13 @@ import {
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { BottomSheetModal } from '../common/BottomSheetModal';
 import { FriendsListSkeleton, FriendsScreenSkeleton, SkeletonBox } from '../common/Skeleton';
 import { AppIcon } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { TRANSACTION_BAR, TRANSACTION_ROW_GAP } from '../finance/TransactionRow';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import {normalizePhoneE164,openFriendInvitation,shareMessage,buildFriendInvitationMessage} from '../../services/whatsapp';
 import {paymentRequestsApi} from '../../api/paymentRequests';
 import { useAuth } from '../../context/AuthContext';
@@ -146,11 +147,11 @@ const FriendsRadialFab: React.FC<FriendsRadialFabProps> = React.memo(
       }
     }, [visible, anim]);
 
-    const rose = isDark ? '#FB7185' : '#E11D48';
-    const fabBg = isDark ? '#000000' : '#EDF3FA';
-    const fabBorder = isDark ? 'rgba(245, 138, 7, 0.45)' : '#CFE0F2';
-    const fabTint = isDark ? '#F9AB55' : '#084887';
-    const badgeBorder = isDark ? '#000000' : '#F2F3F7';
+    const rose = getSurfaces(isDark).coral;
+    const fabBg = getSurfaces(isDark).solid;
+    const fabBorder = getSurfaces(isDark).solid;
+    const fabTint = getSurfaces(isDark).onSolid;
+    const badgeBorder = getSurfaces(isDark).page;
 
     const items = useMemo(
       () => [
@@ -272,7 +273,7 @@ const FriendsRadialFab: React.FC<FriendsRadialFabProps> = React.memo(
                   borderColor: fabBorder,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  shadowColor: isDark ? '#000000' : '#084887',
+                  shadowColor: '#000000',
                   shadowOffset: { width: 0, height: 4 },
                   shadowOpacity: isDark ? 0.3 : 0.14,
                   shadowRadius: 8,
@@ -329,7 +330,7 @@ const FriendsRadialFab: React.FC<FriendsRadialFabProps> = React.memo(
               borderColor: fabBorder,
               alignItems: 'center',
               justifyContent: 'center',
-              shadowColor: isDark ? '#000000' : '#084887',
+              shadowColor: '#000000',
               shadowOffset: { width: 0, height: 5 },
               shadowOpacity: isDark ? 0.34 : 0.16,
               shadowRadius: 10,
@@ -419,6 +420,135 @@ const FriendsRadialFab: React.FC<FriendsRadialFabProps> = React.memo(
   },
 );
 
+const FriendGap: React.FC = () => <View style={{ height: TRANSACTION_ROW_GAP }} />;
+
+/** One friend, in the same bar as transactions and groups. */
+const FriendRow: React.FC<{
+  item: EnrichedFriendItem;
+  isDark: boolean;
+  onSelect: (userId: string) => void;
+}> = React.memo(({ item, isDark, onSelect }) => {
+  const s = getSurfaces(isDark);
+  const { connection, status } = item;
+  const details = [
+    connection.username ? `@${connection.username}` : '',
+    item.sharedContextLabel || (connection.username ? '' : formatConnectedSince(connection.connectedAt)),
+  ].filter(Boolean);
+  const color = status === 'OWES_YOU' ? s.green : s.coral;
+
+  return (
+    <TouchableOpacity
+      testID={`friend-row-${connection.userId}`}
+      delayPressIn={0}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      onPress={() => onSelect(connection.userId)}
+      style={[TRANSACTION_BAR, { backgroundColor: s.card, borderColor: s.cardBorder }]}
+    >
+      <Avatar name={connection.displayName} avatarUrl={connection.avatarUrl} size={46} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ fontSize: 16, fontWeight: '600', letterSpacing: -0.2, color: s.ink }} numberOfLines={1}>
+          {connection.displayName}
+        </Text>
+        <Text style={{ fontSize: 13, marginTop: 3, color: s.muted }} numberOfLines={1}>
+          {details.join('  •  ')}
+        </Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {status === 'SETTLED' ? (
+          <>
+            <AppIcon name="CheckCircle2" size={14} color={s.muted} />
+            <Text style={{ fontSize: 12.5, fontWeight: '600', color: s.muted }}>Settled up</Text>
+          </>
+        ) : (
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={{ fontSize: 11, fontWeight: '600', color }}>
+              {status === 'OWES_YOU' ? 'Owes you' : 'You owe'}
+            </Text>
+            <Text style={{ fontSize: 15, fontWeight: '700', color, fontVariant: ['tabular-nums'] }}>
+              {formatPaise(item.absNetMinor.toString(), {
+                currencySymbol: getCurrencySymbol(item.primaryCurrency),
+              })}
+            </Text>
+            {item.otherCurrencies.length > 0 ? (
+              <Text style={{ fontSize: 10.5, color: s.muted }}>+{item.otherCurrencies.join(', ')}</Text>
+            ) : null}
+          </View>
+        )}
+        <AppIcon name="ChevronRight" size={15} color={s.muted} />
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const friendStyles = StyleSheet.create({
+  hero: { borderRadius: 28, padding: 18, borderWidth: 1, gap: 14 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  heroCount: { fontSize: 30, lineHeight: 38, fontWeight: '700', letterSpacing: -1 },
+  more: {
+    marginLeft: -12,
+    minWidth: 42,
+    height: 42,
+    borderRadius: 21,
+    paddingHorizontal: 6,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  side: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 20,
+  },
+  sideIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  sideAmount: { fontSize: 16.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 1,
+    paddingHorizontal: 18,
+    gap: 10,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 38,
+    borderRadius: 19,
+    paddingHorizontal: 12,
+  },
+  listHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginTop: 4,
+  },
+  empty: { borderRadius: 28, borderWidth: 1, padding: 22, alignItems: 'center', gap: 8 },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyAction: {
+    height: 50,
+    borderRadius: 25,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+});
+
 export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProps> = ({
   visible,
   onClose,
@@ -427,7 +557,7 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
   onOpenRequests,
   onSelectFriend,
 }) => {
-  const { colors: c, isDark } = useTheme();
+  const { isDark } = useTheme();
   const { user } = useAuth();
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -634,17 +764,8 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
     });
   }, [enrichedFriends, filter, search, sortMode]);
 
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const heroBg = isDark ? '#141416' : '#FFFFFF';
-  const cardBorder = isDark ? '#29292C' : '#DCE3F0';
-  const heroBorder = isDark ? '#36302D' : '#DCE3F0';
-  const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(3,29,68,0.08)';
-  const textPrimary = isDark ? '#F8F8FA' : '#031D44';
-  const textMuted = isDark ? '#8F8F9A' : '#64748B';
-  const accent = isDark ? '#FF9D43' : '#084887';
-  const green = isDark ? '#6BDFB9' : '#059669';
-  const rose = isDark ? '#FB7185' : '#E11D48';
-  const periwinkle = isDark ? '#B8B9FC' : '#4338CA';
+  const s = getSurfaces(isDark);
+  const { green, coral } = s;
   const sym = getCurrencySymbol(primaryCircleCurrency);
 
   const bothBalanceSides = circleStats.totalOwedToYou > 0n && circleStats.totalYouOwe > 0n;
@@ -677,86 +798,15 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
   const hasActiveFilter = search.trim().length > 0 || filter !== 'ALL';
 
   const headerNode = (
-    <View style={{ gap: 14, paddingBottom: 10 }}>
-      {/* 1. Friends Overview Hero Card */}
-      <View
-        style={{
-          borderRadius: 24,
-          paddingHorizontal: 18,
-          paddingVertical: 16,
-          backgroundColor: heroBg,
-          borderWidth: 1,
-          borderColor: heroBorder,
-          gap: 13,
-        }}
-      >
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { borderRadius: 23, overflow: 'hidden' }]}
-        >
-          <Svg
-            style={StyleSheet.absoluteFill}
-            width="100%"
-            height="100%"
-            preserveAspectRatio="none"
-            viewBox="0 0 100 100"
-          >
-            <Defs>
-              <LinearGradient id="friendsHeroGrad" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="1" />
-                <Stop offset="1" stopColor={isDark ? '#141416' : '#F7FAFE'} stopOpacity="1" />
-              </LinearGradient>
-              <RadialGradient
-                id="friendsHeroGlow"
-                cx="98"
-                cy="0"
-                r="82"
-                fx="98"
-                fy="0"
-                gradientUnits="userSpaceOnUse"
-              >
-                <Stop
-                  offset="0"
-                  stopColor={isDark ? '#4A2C19' : '#FFEAD1'}
-                  stopOpacity={isDark ? '0.62' : '0.78'}
-                />
-                <Stop offset="1" stopColor={isDark ? '#1D1918' : '#FFFFFF'} stopOpacity="0" />
-              </RadialGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100" height="100" fill="url(#friendsHeroGrad)" />
-            <Rect x="0" y="0" width="100" height="100" fill="url(#friendsHeroGlow)" />
-          </Svg>
-        </View>
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <View style={{ gap: 2 }}>
-            <Text
-              style={{
-                fontSize: 10.5,
-                fontWeight: '700',
-                letterSpacing: 0.9,
-                color: textMuted,
-              }}
-            >
-              YOUR CIRCLE
+    <View style={{ gap: 16, paddingBottom: 12 }}>
+      {/* 1. Who is in your circle, and what is open with them */}
+      <View style={[friendStyles.hero, { backgroundColor: s.card, borderColor: s.cardBorder }]}>
+        <View style={friendStyles.heroTop}>
+          <View style={{ flexShrink: 1 }}>
+            <Text style={{ fontSize: 15, fontWeight: '500', color: s.muted }}>Your circle</Text>
+            <Text style={[friendStyles.heroCount, { color: s.ink }]} numberOfLines={1}>
+              {`${rawConnections.length} ${rawConnections.length === 1 ? 'friend' : 'friends'}`}
             </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
-              <Text
-                style={{
-                  fontSize: 32,
-                  fontWeight: '800',
-                  color: textPrimary,
-                  letterSpacing: -1.1,
-                  includeFontPadding: false,
-                  fontVariant: ['tabular-nums'],
-                }}
-              >
-                {rawConnections.length}
-              </Text>
-              <Text style={{ fontSize: 14, fontWeight: '600', color: textMuted }}>
-                {rawConnections.length === 1 ? 'friend' : 'friends'}
-              </Text>
-            </View>
           </View>
 
           {previewAvatars.length > 0 ? (
@@ -765,177 +815,84 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
                 <View
                   key={item.userId}
                   style={{
-                    marginLeft: idx === 0 ? 0 : -11,
-                    borderRadius: 20,
+                    marginLeft: idx === 0 ? 0 : -12,
+                    borderRadius: 21,
                     borderWidth: 2,
-                    borderColor: isDark ? '#1A1716' : '#FFFFFF',
+                    borderColor: s.card,
                   }}
                 >
-                  <Avatar name={item.displayName} avatarUrl={item.avatarUrl} size={34} />
+                  <Avatar name={item.displayName} avatarUrl={item.avatarUrl} size={38} />
                 </View>
               ))}
               {overflowCount > 0 ? (
-                <View
-                  style={{
-                    marginLeft: -10,
-                    minWidth: 34,
-                    height: 34,
-                    borderRadius: 17,
-                    paddingHorizontal: 7,
-                    borderWidth: 2,
-                    borderColor: isDark ? '#1A1716' : '#FFFFFF',
-                    backgroundColor: isDark ? '#2B1F17' : '#EAF1FA',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '800',
-                      color: isDark ? '#FFB774' : '#031D44',
-                    }}
-                  >
-                    +{overflowCount}
-                  </Text>
+                <View style={[friendStyles.more, { borderColor: s.card, backgroundColor: s.solid }]}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: s.onSolid }}>+{overflowCount}</Text>
                 </View>
               ) : null}
             </View>
-          ) : (
-            <View
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 15,
-                backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <AppIcon name="Users" size={21} color={accent} />
-            </View>
-          )}
+          ) : null}
         </View>
 
         {bothBalanceSides ? (
-          <View
-            style={{
-              flexDirection: 'row',
-              height: 5,
-              borderRadius: 3,
-              gap: 3,
-              overflow: 'hidden',
-            }}
-          >
-            <View style={{ flex: owedFlex, backgroundColor: green, borderRadius: 2 }} />
-            <View style={{ flex: 100 - owedFlex, backgroundColor: rose, borderRadius: 2 }} />
+          <View style={{ flexDirection: 'row', height: 10, gap: 3 }}>
+            <View style={{ flex: owedFlex, backgroundColor: green, borderRadius: 5 }} />
+            <View style={{ flex: 100 - owedFlex, backgroundColor: coral, borderRadius: 5 }} />
           </View>
         ) : null}
 
-        <View
-          style={{
-            flexDirection: 'row',
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: hairline,
-            paddingTop: 12,
-          }}
-        >
-          <View style={{ flex: 1, paddingRight: 8, gap: 2 }}>
-            <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>Get back</Text>
-            <Text
-              style={{
-                fontSize: 15.5,
-                fontWeight: '800',
-                color: circleStats.totalOwedToYou > 0n ? green : textPrimary,
-                fontVariant: ['tabular-nums'],
-              }}
-              numberOfLines={1}
-            >
-              {formatPaise(circleStats.totalOwedToYou.toString(), { currencySymbol: sym })}
-            </Text>
+        {rawConnections.length > 0 ? (
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {(
+              [
+                { label: 'Receivable', icon: 'ArrowDownLeft', minor: circleStats.totalOwedToYou, color: green },
+                { label: 'Payable', icon: 'ArrowUpRight', minor: circleStats.totalYouOwe, color: coral },
+              ] as const
+            ).map((side) => (
+              <View key={side.label} style={[friendStyles.side, { backgroundColor: s.panel }]}>
+                <View style={[friendStyles.sideIcon, { backgroundColor: `${side.color}22` }]}>
+                  <AppIcon name={side.icon} size={16} color={side.color} strokeWidth={2.2} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontSize: 11.5, color: s.muted }}>{side.label}</Text>
+                  <Text
+                    style={[friendStyles.sideAmount, { color: side.minor > 0n ? side.color : s.ink }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    {formatPaise(side.minor.toString(), { currencySymbol: sym })}
+                  </Text>
+                </View>
+              </View>
+            ))}
           </View>
-          <View
-            style={{
-              flex: 1,
-              paddingHorizontal: 10,
-              borderLeftWidth: StyleSheet.hairlineWidth,
-              borderLeftColor: hairline,
-              gap: 2,
-            }}
-          >
-            <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>Need to pay</Text>
-            <Text
-              style={{
-                fontSize: 15.5,
-                fontWeight: '800',
-                color: circleStats.totalYouOwe > 0n ? rose : textPrimary,
-                fontVariant: ['tabular-nums'],
-              }}
-              numberOfLines={1}
-            >
-              {formatPaise(circleStats.totalYouOwe.toString(), { currencySymbol: sym })}
-            </Text>
-          </View>
-          <View
-            style={{
-              flex: 0.78,
-              paddingLeft: 10,
-              borderLeftWidth: StyleSheet.hairlineWidth,
-              borderLeftColor: hairline,
-              gap: 2,
-            }}
-          >
-            <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>Settled</Text>
-            <Text
-              style={{
-                fontSize: 15.5,
-                fontWeight: '800',
-                color: textPrimary,
-                fontVariant: ['tabular-nums'],
-              }}
-              numberOfLines={1}
-            >
-              {circleStats.settledCount}
-              <Text style={{ fontSize: 12, fontWeight: '600', color: textMuted }}>
-                /{rawConnections.length}
-              </Text>
-            </Text>
-          </View>
-        </View>
+        ) : null}
 
         {circleStats.otherCurrenciesCount > 0 ? (
-          <Text style={{ fontSize: 11, color: textMuted }}>
+          <Text style={{ fontSize: 11.5, color: s.muted }}>
             +{circleStats.otherCurrenciesCount} other{' '}
             {circleStats.otherCurrenciesCount === 1 ? 'currency' : 'currencies'} across friends
           </Text>
         ) : null}
       </View>
 
-      {/* 2. Search Pill + Compact Filter Chips */}
+      {/* 2. Search, filters and the list heading */}
       {rawConnections.length > 0 ? (
-        <View style={{ gap: 10 }}>
+        <View style={{ gap: 12 }}>
           <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              height: 44,
-              paddingHorizontal: 15,
-              borderRadius: 999,
-              backgroundColor: cardBg,
-              borderWidth: 1,
-              borderColor: searchFocused ? accent : cardBorder,
-              gap: 9,
-            }}
+            style={[
+              friendStyles.search,
+              { backgroundColor: s.control, borderColor: searchFocused ? s.ink : s.control },
+            ]}
           >
-            <AppIcon name="Search" size={16} color={searchFocused ? accent : textMuted} />
             <TextInput
               value={search}
               onChangeText={setSearch}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setSearchFocused(false)}
               placeholder="Search by name"
-              placeholderTextColor={isDark ? 'rgba(255,255,255,0.42)' : '#8E99A9'}
-              style={{ flex: 1, fontSize: 13.5, color: textPrimary, paddingVertical: 0 }}
+              placeholderTextColor={s.muted}
+              style={{ flex: 1, minWidth: 0, fontSize: 15, color: s.ink, padding: 0 }}
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="search"
@@ -944,40 +901,30 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
               <TouchableOpacity
                 delayPressIn={0}
                 onPress={() => setSearch('')}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityRole="button"
                 accessibilityLabel="Clear search"
               >
-                <AppIcon name="X" size={15} color={textMuted} />
+                <AppIcon name="X" size={18} color={s.muted} />
               </TouchableOpacity>
-            ) : null}
+            ) : (
+              <AppIcon name="Search" size={18} color={s.muted} />
+            )}
           </View>
 
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 7, paddingRight: 4 }}
+            keyboardShouldPersistTaps="handled"
+            style={{ marginHorizontal: -16 }}
+            contentContainerStyle={{ gap: 6, paddingHorizontal: 16 }}
           >
             {(
               [
-                { key: 'ALL', label: 'All', count: rawConnections.length, dot: null },
-                {
-                  key: 'OWES_YOU',
-                  label: 'Owes you',
-                  count: circleStats.owesYouCount,
-                  dot: green,
-                },
-                {
-                  key: 'YOU_OWE',
-                  label: 'You owe',
-                  count: circleStats.youOweCount,
-                  dot: rose,
-                },
-                {
-                  key: 'SETTLED',
-                  label: 'Settled',
-                  count: circleStats.settledCount,
-                  dot: null,
-                },
+                { key: 'ALL', label: 'All', count: rawConnections.length },
+                { key: 'OWES_YOU', label: 'Owes you', count: circleStats.owesYouCount },
+                { key: 'YOU_OWE', label: 'You owe', count: circleStats.youOweCount },
+                { key: 'SETTLED', label: 'Settled', count: circleStats.settledCount },
               ] as const
             ).map((chip) => {
               const active = filter === chip.key;
@@ -987,50 +934,23 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
                   testID={`friends-filter-${chip.key}`}
                   delayPressIn={0}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                   onPress={() => {
                     if (chip.key === filter) return;
                     listTransition.trigger(() => setFilter(chip.key));
                   }}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 5,
-                    paddingHorizontal: 11,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor: active
-                      ? isDark
-                        ? 'rgba(255,157,67,0.16)'
-                        : 'rgba(8,72,135,0.10)'
-                      : cardBg,
-                    borderWidth: 1,
-                    borderColor: active ? accent : cardBorder,
-                  }}
+                  style={[friendStyles.chip, { backgroundColor: active ? s.solid : s.control }]}
                 >
-                  {chip.dot ? (
-                    <View
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: 3,
-                        backgroundColor: chip.dot,
-                      }}
-                    />
-                  ) : null}
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: active ? '700' : '600',
-                      color: active ? (isDark ? '#FFB774' : accent) : textPrimary,
-                    }}
-                  >
+                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: active ? s.onSolid : s.ink }}>
                     {chip.label}
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11,
-                      fontWeight: '700',
-                      color: active ? (isDark ? '#FF9D43' : accent) : textMuted,
+                      fontSize: 13,
+                      fontWeight: '600',
+                      color: active ? s.onSolid : s.muted,
+                      opacity: active ? 0.7 : 1,
                       fontVariant: ['tabular-nums'],
                     }}
                   >
@@ -1041,63 +961,24 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
             })}
           </ScrollView>
 
-          {/* 5. Section Header + Instant Sort Toggle */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingHorizontal: 2,
-              marginTop: 2,
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
-              <Text
-                style={{
-                  fontSize: 18,
-                  fontWeight: '700',
-                  color: textPrimary,
-                  letterSpacing: -0.35,
-                }}
-              >
-                Your Friends
-              </Text>
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: '600',
-                  color: textMuted,
-                  fontVariant: ['tabular-nums'],
-                }}
-              >
-                {filteredFriends.length}
-              </Text>
-            </View>
-
+          <View style={friendStyles.listHeading}>
+            <Text style={{ fontSize: 19, fontWeight: '700', color: s.ink, letterSpacing: -0.4 }}>Your Friends</Text>
             <TouchableOpacity
               testID="friends-sort-toggle"
               delayPressIn={0}
-              activeOpacity={0.8}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={sortMode === 'BALANCE' ? 'Sorted by balance' : 'Sorted by name'}
+              accessibilityHint="Changes the order of the list"
               onPress={() =>
-                listTransition.trigger(() =>
-                  setSortMode((prev) => (prev === 'BALANCE' ? 'NAME' : 'BALANCE')),
-                )
+                listTransition.trigger(() => setSortMode((prev) => (prev === 'BALANCE' ? 'NAME' : 'BALANCE')))
               }
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: 999,
-                backgroundColor: cardBg,
-                borderWidth: 1,
-                borderColor: cardBorder,
-              }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
             >
-              <AppIcon name="ArrowUpDown" size={12} color={textMuted} />
-              <Text style={{ fontSize: 11.5, fontWeight: '600', color: textMuted }}>
-                {sortMode === 'BALANCE' ? 'By balance' : 'A–Z'}
+              <AppIcon name="ArrowUpDown" size={14} color={s.muted} />
+              <Text style={{ fontSize: 13, fontWeight: '600', color: s.muted }}>
+                {sortMode === 'BALANCE' ? 'By balance' : 'By name'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1146,9 +1027,9 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
             <RefreshControl
               refreshing={refreshing}
               onRefresh={handleRefresh}
-              colors={[accent, green]}
-              tintColor={accent}
-              progressBackgroundColor={isDark ? '#141416' : '#FFFFFF'}
+              colors={[s.ink, green]}
+              tintColor={s.ink}
+              progressBackgroundColor={s.card}
             />
           }
           ListHeaderComponent={headerNode}
@@ -1158,295 +1039,67 @@ export const FriendsAndConnectionsModal: React.FC<FriendsAndConnectionsModalProp
             ) : rawConnections.length === 0 ? (
               <View
                 testID="friends-empty-state"
-                style={{
-                  backgroundColor: cardBg,
-                  borderRadius: 23,
-                  borderWidth: 1,
-                  borderColor: cardBorder,
-                  paddingVertical: 28,
-                  paddingHorizontal: 22,
-                  alignItems: 'center',
-                  gap: 10,
-                }}
+                style={[friendStyles.empty, { backgroundColor: s.card, borderColor: s.cardBorder }]}
               >
-                <View
-                  style={{
-                    width: 54,
-                    height: 54,
-                    borderRadius: 18,
-                    backgroundColor: isDark ? 'rgba(255,157,67,0.14)' : 'rgba(8,72,135,0.09)',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <AppIcon name="Users" size={26} color={accent} />
+                <View style={[friendStyles.emptyIcon, { backgroundColor: s.panel }]}>
+                  <AppIcon name="Users" size={26} color={s.ink} />
                 </View>
-                <Text style={{ fontSize: 17, fontWeight: '800', color: textPrimary }}>
+                <Text style={{ fontSize: 18, fontWeight: '700', letterSpacing: -0.3, color: s.ink }}>
                   Your circle starts here
                 </Text>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    color: textMuted,
-                    textAlign: 'center',
-                    lineHeight: 19,
-                  }}
-                >
+                <Text style={{ fontSize: 14, color: s.muted, textAlign: 'center', lineHeight: 20 }}>
                   Find friends from your contacts or scan their Artha QR code to split expenses and track balances.
                 </Text>
-                <View style={{ flexDirection: 'row', gap: 9, marginTop: 6, width: '100%' }}>
-                  <TouchableOpacity
-                    delayPressIn={0}
-                    activeOpacity={0.78}
-                    onPress={onOpenDiscover}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 11,
-                      borderRadius: 999,
-                      backgroundColor: isDark ? '#000000' : '#EDF3FA',
-                      borderWidth: 1,
-                      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexDirection: 'row',
-                      gap: 6,
-                    }}
-                  >
-                    <AppIcon
-                      name="Users"
-                      size={15}
-                      color={isDark ? '#F9AB55' : '#084887'}
-                    />
-                    <Text
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: '700',
-                        color: isDark ? '#F9AB55' : '#084887',
-                      }}
+                <View style={{ gap: 10, marginTop: 8, alignSelf: 'stretch' }}>
+                  {(
+                    [
+                      { label: 'Find from contacts', icon: 'ContactRound', solid: true, onPress: onOpenDiscover },
+                      { label: 'Scan QR code', icon: 'QrCode', solid: false, onPress: onOpenQrScanner },
+                    ] as const
+                  ).map((action) => (
+                    <TouchableOpacity
+                      key={action.label}
+                      delayPressIn={0}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      onPress={action.onPress}
+                      style={[friendStyles.emptyAction, { backgroundColor: action.solid ? s.solid : s.panel }]}
                     >
-                      Find contacts
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    delayPressIn={0}
-                    activeOpacity={0.78}
-                    onPress={onOpenQrScanner}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 11,
-                      borderRadius: 999,
-                      backgroundColor: isDark ? '#000000' : '#FFFFFF',
-                      borderWidth: 1,
-                      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexDirection: 'row',
-                      gap: 6,
-                    }}
-                  >
-                    <AppIcon name="QrCode" size={15} color={textPrimary} />
-                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: textPrimary }}>
-                      Scan QR
-                    </Text>
-                  </TouchableOpacity>
+                      <AppIcon name={action.icon} size={18} color={action.solid ? s.onSolid : s.ink} />
+                      <Text style={{ fontSize: 15, fontWeight: '600', color: action.solid ? s.onSolid : s.ink }}>
+                        {action.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
               </View>
             ) : (
-              <View
-                style={{
-                  backgroundColor: cardBg,
-                  borderRadius: 23,
-                  borderWidth: 1,
-                  borderColor: cardBorder,
-                  paddingVertical: 24,
-                  paddingHorizontal: 20,
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <AppIcon name="Search" size={24} color={textMuted} />
-                <Text style={{ fontSize: 15.5, fontWeight: '700', color: textPrimary }}>
-                  No matching friends
-                </Text>
-                <Text style={{ fontSize: 12.5, color: textMuted, textAlign: 'center' }}>
-                  Try another name, @username, or clear your filter.
+              <View style={[friendStyles.empty, { backgroundColor: s.card, borderColor: s.cardBorder }]}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: s.ink }}>No matching friends</Text>
+                <Text style={{ fontSize: 13.5, color: s.muted, textAlign: 'center' }}>
+                  {search.trim() ? 'Try another name or clear the search.' : 'Nobody is in this list right now.'}
                 </Text>
                 {hasActiveFilter ? (
                   <TouchableOpacity
                     delayPressIn={0}
-                    activeOpacity={0.85}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
                     onPress={() =>
                       listTransition.trigger(() => {
                         setSearch('');
                         setFilter('ALL');
                       })
                     }
-                    style={{
-                      marginTop: 4,
-                      paddingHorizontal: 14,
-                      paddingVertical: 8,
-                      borderRadius: 999,
-                      backgroundColor: isDark ? 'rgba(255,157,67,0.16)' : 'rgba(8,72,135,0.10)',
-                      borderWidth: 1,
-                      borderColor: accent,
-                    }}
+                    style={[friendStyles.chip, { marginTop: 6, backgroundColor: s.solid }]}
                   >
-                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: accent }}>
-                      Reset filters
-                    </Text>
+                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: s.onSolid }}>Show all friends</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
             )
           }
-          renderItem={({ item, index }) => {
-            const isFirst = index === 0;
-            const isLast = index === filteredFriends.length - 1;
-            const metaParts: string[] = [];
-            if (item.connection.username) metaParts.push(`@${item.connection.username}`);
-            if (item.sharedContextLabel) metaParts.push(item.sharedContextLabel);
-            else if (!item.connection.username) {
-              metaParts.push(formatConnectedSince(item.connection.connectedAt));
-            }
-            const metaLine = metaParts.join(' · ');
-            const rowColor =
-              item.status === 'OWES_YOU' ? green : item.status === 'YOU_OWE' ? rose : textMuted;
-            const rowSym = getCurrencySymbol(item.primaryCurrency);
-
-            return (
-              <TouchableOpacity
-                testID={`friend-row-${item.connection.userId}`}
-                delayPressIn={0}
-                activeOpacity={0.78}
-                onPress={() => onSelectFriend(item.connection.userId)}
-                style={{
-                  backgroundColor: cardBg,
-                  borderLeftWidth: 1,
-                  borderRightWidth: 1,
-                  borderColor: cardBorder,
-                  paddingHorizontal: 16,
-                  ...(isFirst
-                    ? {
-                        borderTopWidth: 1,
-                        borderTopLeftRadius: 23,
-                        borderTopRightRadius: 23,
-                      }
-                    : {}),
-                  ...(isLast
-                    ? {
-                        borderBottomWidth: 1,
-                        borderBottomLeftRadius: 23,
-                        borderBottomRightRadius: 23,
-                      }
-                    : {}),
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 12,
-                    paddingVertical: 13,
-                    ...(isFirst
-                      ? {}
-                      : {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: hairline,
-                        }),
-                  }}
-                >
-                  <View style={{ position: 'relative' }}>
-                    <Avatar
-                      name={item.connection.displayName}
-                      avatarUrl={item.connection.avatarUrl}
-                      size={44}
-                    />
-                    {item.status !== 'SETTLED' ? (
-                      <View
-                        style={{
-                          position: 'absolute',
-                          bottom: -1,
-                          right: -1,
-                          width: 12,
-                          height: 12,
-                          borderRadius: 6,
-                          backgroundColor: rowColor,
-                          borderWidth: 2,
-                          borderColor: cardBg,
-                        }}
-                      />
-                    ) : null}
-                  </View>
-
-                  <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        fontSize: 15,
-                        fontWeight: '700',
-                        color: textPrimary,
-                        letterSpacing: -0.2,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {item.connection.displayName}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: textMuted }} numberOfLines={1}>
-                      {metaLine}
-                    </Text>
-                  </View>
-
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {item.status === 'SETTLED' ? (
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 4,
-                          paddingHorizontal: 8,
-                          paddingVertical: 4,
-                          borderRadius: 999,
-                          backgroundColor: isDark
-                            ? 'rgba(255,255,255,0.06)'
-                            : '#F1F5FA',
-                        }}
-                      >
-                        <AppIcon name="CheckCircle2" size={11} color={textMuted} />
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>
-                          Settled
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={{ alignItems: 'flex-end', gap: 1 }}>
-                        <Text style={{ fontSize: 10.5, fontWeight: '600', color: rowColor }}>
-                          {item.status === 'OWES_YOU' ? 'Owes you' : 'You owe'}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 14.5,
-                            fontWeight: '800',
-                            color: rowColor,
-                            fontVariant: ['tabular-nums'],
-                          }}
-                        >
-                          {formatPaise(item.absNetMinor.toString(), { currencySymbol: rowSym })}
-                        </Text>
-                        {item.otherCurrencies.length > 0 ? (
-                          <Text style={{ fontSize: 10, color: textMuted }}>
-                            +{item.otherCurrencies.join(', ')}
-                          </Text>
-                        ) : null}
-                      </View>
-                    )}
-                    <AppIcon
-                      name="ChevronRight"
-                      size={15}
-                      color={isDark ? '#71717A' : '#94A3B8'}
-                    />
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          }}
+          ItemSeparatorComponent={FriendGap}
+          renderItem={({ item }) => <FriendRow item={item} isDark={isDark} onSelect={onSelectFriend} />}
         />
       )}
 
@@ -1903,7 +1556,7 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                 value={query}
                 onChangeText={setQuery}
                 placeholder="Name or mobile number"
-                placeholderTextColor={isDark ? 'rgba(255, 255, 255, 0.5)' : '#8E99A9'}
+                placeholderTextColor={getSurfaces(isDark).muted}
                 style={{ flex: 1, fontSize: 14, color: c.textPrimary, paddingVertical: 0 }}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1915,10 +1568,10 @@ export const DiscoverPeopleModal: React.FC<DiscoverPeopleModalProps> = ({
                   accessibilityLabel="Clear search"
                   delayPressIn={0}
                 >
-                  <AppIcon name="X" size={16} color={isDark ? 'rgba(255, 255, 255, 0.65)' : '#64748B'} />
+                  <AppIcon name="X" size={16} color={getSurfaces(isDark).muted} />
                 </TouchableOpacity>
               ) : (
-                <AppIcon name="Search" size={17} color={isDark ? 'rgba(255, 255, 255, 0.6)' : '#7C8798'} />
+                <AppIcon name="Search" size={17} color={getSurfaces(isDark).muted} />
               )}
             </View>
 
@@ -2468,7 +2121,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             <View
               style={{
                 borderRadius: 20,
-                backgroundColor: isDark ? c.navyCardDark : c.navyDeep,
+                backgroundColor: isDark ? getSurfaces(isDark).panel : c.navyDeep,
                 padding: cameraOpen ? 8 : 22,
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -2756,9 +2409,9 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
             onLayout={(e) => setSwitcherWidth(e.nativeEvent.layout.width)}
             style={{
               flexDirection: 'row',
-              backgroundColor: isDark ? '#000000' : '#F3F6FC',
+              backgroundColor: getSurfaces(isDark).card,
               borderWidth: 1,
-              borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+              borderColor: getSurfaces(isDark).cardBorder,
               borderRadius: 999,
               padding: 4,
               position: 'relative',
@@ -2778,9 +2431,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                     ? 'rgba(255, 255, 255, 0.14)'
                     : '#FFFFFF',
                   borderWidth: 1,
-                  borderColor: isDark
-                    ? 'rgba(255, 255, 255, 0.18)'
-                    : '#E2E8F0',
+                  borderColor: getSurfaces(isDark).hairline,
                   transform: [
                     {
                       translateX: slideAnim.interpolate({
@@ -2817,12 +2468,8 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                       fontWeight: active ? '800' : '600',
                       fontSize: 13.5,
                       color: active
-                        ? isDark
-                          ? '#FFFFFF'
-                          : '#0F172A'
-                        : isDark
-                          ? 'rgba(255, 255, 255, 0.52)'
-                          : '#64748B',
+                        ? getSurfaces(isDark).ink
+                        : getSurfaces(isDark).muted,
                     }}
                   >
                     {t === 'incoming' ? 'Requests' : 'Sent'}
@@ -2839,9 +2486,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                         backgroundColor:
                           t === 'incoming'
                             ? '#EF4444'
-                            : isDark
-                              ? 'rgba(255, 255, 255, 0.16)'
-                              : '#E2E8F0',
+                            : getSurfaces(isDark).hairline,
                       }}
                     >
                       <Text
@@ -2851,9 +2496,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                           color:
                             t === 'incoming'
                               ? '#FFFFFF'
-                              : isDark
-                                ? '#FFFFFF'
-                                : '#334155',
+                              : getSurfaces(isDark).ink,
                         }}
                       >
                         {count > 99 ? '99+' : count}
@@ -2899,9 +2542,9 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                 <RefreshControl
                   refreshing={isLoading}
                   onRefresh={() => { refetch(); }}
-                  tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
-                  colors={['#4F46E5']}
-                  progressBackgroundColor={isDark ? '#000000' : '#FFFFFF'}
+                  tintColor={c.textPrimary}
+                  colors={[c.textPrimary]}
+                  progressBackgroundColor={getSurfaces(isDark).page}
                 />
               }
               renderItem={({ item }) => {
@@ -2911,9 +2554,9 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                 return (
                   <View
                     style={{
-                      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+                      backgroundColor: getSurfaces(isDark).card,
                       borderWidth: 1,
-                      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#DCE3F0',
+                      borderColor: getSurfaces(isDark).cardBorder,
                       borderRadius: 22,
                       padding: 14,
                       gap: 12,
@@ -2931,7 +2574,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                           style={{
                             fontSize: 15.5,
                             fontWeight: '800',
-                            color: isDark ? '#FFFFFF' : '#0F172A',
+                            color: getSurfaces(isDark).ink,
                             letterSpacing: -0.2,
                           }}
                           numberOfLines={1}
@@ -2942,7 +2585,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                           style={{
                             fontSize: 13,
                             fontWeight: '500',
-                            color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
+                            color: getSurfaces(isDark).muted,
                           }}
                           numberOfLines={1}
                         >
@@ -2952,7 +2595,7 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                       <AppIcon
                         name="ChevronRight"
                         size={17}
-                        color={isDark ? 'rgba(255, 255, 255, 0.35)' : '#94A3B8'}
+                        color={getSurfaces(isDark).muted}
                       />
                     </TouchableOpacity>
 
@@ -2977,13 +2620,13 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                           delayPressIn={0}
                         >
                           {isBusy ? (
-                            <ActivityIndicator size="small" color={isDark ? '#4ADE80' : '#059669'} />
+                            <ActivityIndicator size="small" color={getSurfaces(isDark).green} />
                           ) : (
                             <>
                               <AppIcon
                                 name="Check"
                                 size={15}
-                                color={isDark ? '#4ADE80' : '#059669'}
+                                color={getSurfaces(isDark).green}
                                 strokeWidth={2.6}
                               />
                               <Text
@@ -3011,23 +2654,23 @@ export const ConnectionRequestsModal: React.FC<ConnectionRequestsModalProps> = (
                             gap: 6,
                             paddingVertical: 11,
                             borderRadius: 999,
-                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+                            backgroundColor: getSurfaces(isDark).panel,
                             borderWidth: 1,
-                            borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+                            borderColor: getSurfaces(isDark).cardBorder,
                           }}
                           delayPressIn={0}
                         >
                           <AppIcon
                             name="X"
                             size={15}
-                            color={isDark ? 'rgba(255, 255, 255, 0.78)' : '#475569'}
+                            color={getSurfaces(isDark).muted}
                             strokeWidth={2.4}
                           />
                           <Text
                             style={{
                               fontSize: 13.5,
                               fontWeight: '700',
-                              color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#334155',
+                              color: getSurfaces(isDark).ink,
                             }}
                           >
                             Decline
@@ -3494,7 +3137,7 @@ export const PrivacyAndSocialSettingsModal: React.FC<PrivacyAndSocialSettingsMod
                     <Switch
                       value={Boolean(profile.privacySettings[key])}
                       onValueChange={(val) => handleTogglePrivacy(key, val)}
-                      trackColor={{ false: c.border, true: c.accent }}
+                      trackColor={{ false: c.border, true: c.positive }}
                     />
                   </View>
                 ))}
@@ -3517,7 +3160,7 @@ export const PrivacyAndSocialSettingsModal: React.FC<PrivacyAndSocialSettingsMod
                     onValueChange={(val) =>
                       handleTogglePrivacy('allowConnectionRequests', val ? 'EVERYONE' : 'NOBODY')
                     }
-                    trackColor={{ false: c.border, true: c.accent }}
+                    trackColor={{ false: c.border, true: c.positive }}
                   />
                 </View>
               </View>

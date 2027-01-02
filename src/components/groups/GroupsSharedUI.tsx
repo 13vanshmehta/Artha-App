@@ -9,7 +9,8 @@ import {
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { SkeletonBox } from '../common/Skeleton';
 import { AppIcon, AppIconName } from '../icons/AppIcon';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { Palette } from '../../theme/colors';
 import { BalanceDirection, GroupCategory } from '../../api/groupsTypes';
 import { formatPaise } from '../../utils/money';
@@ -62,10 +63,10 @@ export const Avatar: React.FC<AvatarProps> = React.memo(({
             ? 'rgba(245, 158, 11, 0.2)'
             : 'rgba(245, 158, 11, 0.14)'
           : isDark
-          ? '#2B1F17'
-          : '#EAF1FA',
+          ? '#2A2A2F'
+          : '#E9E9EE',
         borderWidth: 1,
-        borderColor: isGuest ? c.warning : isDark ? '#5C3B24' : '#CFE0F2',
+        borderColor: isGuest ? c.warning : getSurfaces(isDark).cardBorder,
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -73,8 +74,8 @@ export const Avatar: React.FC<AvatarProps> = React.memo(({
     >
       <Text
         style={{
-          color: isGuest ? c.warning : isDark ? '#FFB774' : '#031D44',
-          fontSize: Math.max(11, Math.round(size * 0.36)),
+          color: isGuest ? c.warning : getSurfaces(isDark).ink,
+          fontSize: Math.max(size < 28 ? 8 : 11, Math.round(size * 0.36)),
           fontWeight: '700',
         }}
       >
@@ -389,11 +390,14 @@ export const GroupDefaultIcon: React.FC<{
         </Defs>
         <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradId})`} />
       </Svg>
-      <AppIcon
-        name={meta.icon}
-        size={computedIconSize}
-        color={isDark ? v.darkAccent : v.lightAccent}
-      />
+      {/* Above the gradient: on web an absolute SVG paints over later siblings. */}
+      <View style={{ zIndex: 1 }}>
+        <AppIcon
+          name={meta.icon}
+          size={computedIconSize}
+          color={isDark ? v.darkAccent : v.lightAccent}
+        />
+      </View>
     </View>
   );
 });
@@ -428,12 +432,8 @@ export const BalanceSummaryText: React.FC<{
 
   const isOwed = direction === 'YOU_ARE_OWED';
   const color = isOwed
-    ? isDark
-      ? '#6BDFB9'
-      : '#059669'
-    : isDark
-      ? '#FB7185'
-      : '#E11D48';
+    ? getSurfaces(isDark).green
+    : getSurfaces(isDark).coral;
   const label =
     variant === 'lentBorrowed'
       ? isOwed
@@ -467,7 +467,7 @@ export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
   onBack,
   rightElement,
 }) => {
-  const { colors: c, isDark } = useTheme();
+  const { isDark } = useTheme();
 
   return (
     <View
@@ -478,7 +478,7 @@ export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: isDark ? '#000000' : '#FAFCFF',
+        backgroundColor: getSurfaces(isDark).page,
       }}
     >
       <TouchableOpacity
@@ -493,12 +493,12 @@ export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
           borderRadius: 18,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: isDark ? '#000000' : 'rgba(111, 181, 238, 0.16)',
+          backgroundColor: getSurfaces(isDark).control,
           borderWidth: 1,
           borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : 'transparent',
         }}
       >
-        <AppIcon name="ChevronLeft" size={18} color={isDark ? '#FFFFFF' : c.navyPrimary} />
+        <AppIcon name="ChevronLeft" size={18} color={getSurfaces(isDark).ink} />
       </TouchableOpacity>
       <Text
         style={{
@@ -507,7 +507,7 @@ export const GroupsModalHeader: React.FC<GroupsModalHeaderProps> = ({
           paddingHorizontal: 10,
           fontSize: 17,
           fontWeight: '800',
-          color: isDark ? '#FFFFFF' : c.navyDeep,
+          color: getSurfaces(isDark).ink,
           letterSpacing: -0.3,
         }}
         numberOfLines={1}
@@ -539,25 +539,25 @@ export const GroupsEmptyState: React.FC<{
     <View
       style={{
         padding: 24,
-        borderRadius: 20,
-        backgroundColor: isDark ? c.midnightCard : c.surface,
+        borderRadius: 28,
+        backgroundColor: getSurfaces(isDark).card,
         borderWidth: 1,
-        borderColor: c.border,
+        borderColor: getSurfaces(isDark).cardBorder,
         alignItems: 'center',
         gap: 10,
       }}
     >
       <View
         style={{
-          width: 48,
-          height: 48,
-          borderRadius: 24,
-          backgroundColor: isDark ? c.midnightSubtle : c.bluePale,
+          width: 56,
+          height: 56,
+          borderRadius: 28,
+          backgroundColor: getSurfaces(isDark).panel,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        <AppIcon name={icon} size={22} color={c.accent} />
+        <AppIcon name={icon} size={24} color={getSurfaces(isDark).ink} />
       </View>
       <Text style={{ fontSize: 16, fontWeight: '700', color: c.textPrimary, textAlign: 'center' }}>
         {title}
@@ -575,19 +575,19 @@ export const GroupsEmptyState: React.FC<{
             paddingHorizontal: 18,
             paddingVertical: 10,
             borderRadius: 999,
-            backgroundColor: isDark ? '#000000' : '#EDF3FA',
+            backgroundColor: getSurfaces(isDark).solid,
             borderWidth: 1,
-            borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+            borderColor: getSurfaces(isDark).solid,
             shadowColor: isDark ? '#000000' : c.navyPrimary,
             shadowOffset: { width: 0, height: 3 },
-            shadowOpacity: isDark ? 0 : 0.1,
+            shadowOpacity: 0,
             shadowRadius: 8,
-            elevation: isDark ? 0 : 2,
+            elevation: 0,
           }}
         >
           <Text
             style={{
-              color: isDark ? '#F9AB55' : c.navyPrimary,
+              color: c.onAccent,
               fontWeight: '700',
               fontSize: 13.5,
             }}
@@ -608,8 +608,8 @@ export const GroupsErrorState: React.FC<{
   return (
     <View
       style={{
-        padding: 20,
-        borderRadius: 18,
+        padding: 22,
+        borderRadius: 28,
         backgroundColor: isDark ? c.midnightCard : c.surface,
         borderWidth: 1,
         borderColor: c.negative,
@@ -629,14 +629,14 @@ export const GroupsErrorState: React.FC<{
           paddingHorizontal: 18,
           paddingVertical: 9,
           borderRadius: 999,
-          backgroundColor: isDark ? '#000000' : '#EDF3FA',
+          backgroundColor: getSurfaces(isDark).solid,
           borderWidth: 1,
-          borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+          borderColor: getSurfaces(isDark).solid,
         }}
       >
         <Text
           style={{
-            color: isDark ? '#F9AB55' : c.navyPrimary,
+            color: c.onAccent,
             fontWeight: '700',
             fontSize: 13.5,
           }}
@@ -652,27 +652,27 @@ const SKELETON_TITLE_WIDTHS: Array<`${number}%`> = ['58%', '46%', '62%', '50%'];
 
 export const GroupsSkeletonList: React.FC<{ count?: number }> = ({ count = 3 }) => {
   const { isDark } = useTheme();
-  const cardBg = isDark ? '#141416' : '#FFFFFF';
-  const borderColor = isDark ? '#29292C' : '#DCE3F0';
+  const cardBg = getSurfaces(isDark).card;
+  const borderColor = getSurfaces(isDark).cardBorder;
   return (
     <View style={{ gap: 10 }}>
       {Array.from({ length: count }).map((_, idx) => (
         <View
           key={idx}
           style={{
-            backgroundColor: cardBg,
-            borderRadius: 18,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 14,
+            paddingLeft: 14,
+            paddingRight: 18,
+            paddingVertical: 13,
+            borderRadius: 34,
             borderWidth: 1,
             borderColor,
-            paddingHorizontal: 14,
-            paddingVertical: 13,
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 11,
+            backgroundColor: cardBg,
           }}
         >
-          <SkeletonBox width={42} height={42} borderRadius={13} />
+          <SkeletonBox width={46} height={46} borderRadius={23} />
           <View style={{ gap: 6, flex: 1 }}>
             <SkeletonBox
               width={SKELETON_TITLE_WIDTHS[idx % SKELETON_TITLE_WIDTHS.length]}
@@ -825,26 +825,24 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
   StyleSheet.create({
     modalContainer: {
       flex: 1,
-      backgroundColor: isDark ? '#000000' : c.background,
+      backgroundColor: getSurfaces(isDark).page,
     },
     card: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
+      backgroundColor: getSurfaces(isDark).card,
       borderRadius: 24,
       padding: 16,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#DCE3F0',
+      borderColor: getSurfaces(isDark).cardBorder,
       shadowColor: isDark ? '#000000' : '#334155',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0 : 0.1,
+      shadowOpacity: 0,
       shadowRadius: 18,
-      elevation: isDark ? 0 : 4,
+      elevation: 0,
     },
     input: {
-      backgroundColor: isDark ? '#000000' : 'rgba(241, 245, 249, 0.95)',
+      backgroundColor: getSurfaces(isDark).control,
       borderWidth: 1,
-      borderColor: isDark
-        ? 'rgba(255, 255, 255, 0.2)'
-        : 'rgba(255, 255, 255, 0.95)',
+      borderColor: getSurfaces(isDark).cardBorder,
       borderRadius: 24,
       paddingHorizontal: 18,
       paddingVertical: 13,
@@ -852,14 +850,14 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
       color: c.textPrimary,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.12,
+      shadowOpacity: 0,
       shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      elevation: 0,
     },
     primaryBtn: {
-      backgroundColor: isDark ? '#000000' : '#EDF3FA',
+      backgroundColor: getSurfaces(isDark).solid,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(245, 138, 7, 0.4)' : '#CFE0F2',
+      borderColor: getSurfaces(isDark).solid,
       borderRadius: 999,
       paddingVertical: 13,
       paddingHorizontal: 20,
@@ -869,19 +867,19 @@ export const makeSharedGroupStyles = (c: Palette, isDark: boolean) =>
       gap: 8,
       shadowColor: isDark ? '#000000' : c.navyPrimary,
       shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0 : 0.1,
+      shadowOpacity: 0,
       shadowRadius: 8,
-      elevation: isDark ? 0 : 2,
+      elevation: 0,
     },
     primaryBtnText: {
-      color: isDark ? '#F9AB55' : c.navyPrimary,
+      color: c.onAccent,
       fontWeight: '700',
       fontSize: 14,
     },
     secondaryBtn: {
-      backgroundColor: isDark ? '#000000' : '#FFFFFF',
+      backgroundColor: getSurfaces(isDark).panel,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.20)' : '#DCE3F0',
+      borderColor: getSurfaces(isDark).hairline,
       borderRadius: 999,
       paddingVertical: 13,
       paddingHorizontal: 18,

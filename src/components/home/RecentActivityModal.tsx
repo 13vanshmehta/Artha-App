@@ -10,20 +10,16 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { transactionsApi } from '../../api/transactions';
-import { Transaction, TransactionType } from '../../api/types';
+import { Transaction } from '../../api/types';
 import { useTheme } from '../../context/ThemeContext';
 import { queryClient } from '../../state/queryClient';
-import {
-  formatTransactionDateGroup,
-  formatTransactionTime,
-  toLocalDateKey,
-} from '../../utils/date';
-import { transactionMetaLine } from '../../utils/refunds';
+import { getSurfaces } from '../../theme/surfaces';
+import { formatTransactionDateGroup, toLocalDateKey } from '../../utils/date';
 import { AccountPageSheetModal } from '../common/AccountPageSheetModal';
 import { HistorySkeleton } from '../common/Skeleton';
 import { TransactionActionMenuModal } from '../finance/TransactionActionMenuModal';
+import { TRANSACTION_ROW_GAP, TransactionRow } from '../finance/TransactionRow';
 import { AppIcon } from '../icons/AppIcon';
-import { getCategoryIconConfig } from '../icons/categoryIcons';
 
 interface DaySection {
   key: string;
@@ -37,11 +33,6 @@ interface RecentActivityModalProps {
   onClose: () => void;
   onEditTransaction?: (tx: Transaction) => void;
   onOpenCollaborativeSource?: (tx: Transaction) => void;
-}
-
-function formatINR(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.abs(amount) : 0;
-  return safe.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 }
 
 function groupByLocalDay(items: Transaction[]): DaySection[] {
@@ -75,6 +66,7 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
+  const surfaces = getSurfaces(isDark);
   const styles = useMemo(() => createStyles(isDark), [isDark]);
 
   const [items, setItems] = useState<Transaction[]>([]);
@@ -160,85 +152,16 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
   const renderSection = ({ item: section }: { item: DaySection }) => (
     <View style={styles.sectionBlock}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>{section.label.toUpperCase()}</Text>
+        <Text style={styles.sectionTitle}>{section.label}</Text>
         <Text style={styles.sectionCount}>
           {section.count} {section.count === 1 ? 'activity' : 'activities'}
         </Text>
       </View>
 
       <View style={styles.groupCard}>
-        {section.items.map((tx, idx) => {
-          const isPositive =
-            tx.type === TransactionType.INCOME ||
-            tx.type === TransactionType.REFUND ||
-            tx.type === TransactionType.REIMBURSEMENT ||
-            tx.type === TransactionType.CASHBACK;
-          const isNeutral =
-            tx.type === TransactionType.TRANSFER ||
-            tx.type === TransactionType.ADJUSTMENT;
-          const catConfig = getCategoryIconConfig(tx.category || '', isDark);
-          const timeLabel = formatTransactionTime(tx.incurredAt);
-          const meta = transactionMetaLine(tx, {
-            title: tx.merchant || tx.category,
-          });
-
-          const amountColor = isPositive
-            ? '#16A34A'
-            : isNeutral
-            ? isDark
-              ? 'rgba(255, 255, 255, 0.78)'
-              : '#475569'
-            : isDark
-            ? '#FFFFFF'
-            : '#031D44';
-
-          const sign = isPositive ? '+' : isNeutral ? '' : '−';
-
-          return (
-            <TouchableOpacity
-              key={tx.id || `${section.key}-${idx}`}
-              delayPressIn={0}
-              activeOpacity={0.78}
-              delayLongPress={300}
-              onLongPress={() => setMenuTx(tx)}
-              style={[
-                styles.row,
-                idx < section.items.length - 1 && styles.rowDivider,
-              ]}
-            >
-              <View
-                style={[
-                  styles.iconCircle,
-                  { backgroundColor: catConfig.backgroundColor },
-                ]}
-              >
-                <AppIcon
-                  name={catConfig.iconName}
-                  size={16}
-                  color={catConfig.iconColor}
-                />
-              </View>
-
-              <View style={styles.textCol}>
-                <View style={styles.titleLine}>
-                  <Text style={styles.titleText} numberOfLines={1}>
-                    {tx.merchant || tx.category || 'Transaction'}
-                  </Text>
-                  {timeLabel ? (
-                    <Text style={styles.timeText}>{timeLabel}</Text>
-                  ) : null}
-                </View>
-                <Text style={styles.metaText} numberOfLines={1}>
-                  {meta}
-                </Text>
-              </View>
-
-              <Text style={[styles.amountText, { color: amountColor }]} numberOfLines={1}>
-                {sign}₹{formatINR(tx.amount)}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+        {section.items.map((tx) => (
+          <TransactionRow key={tx.id} transaction={tx} isDark={isDark} onPress={setMenuTx} timeOnly />
+        ))}
       </View>
     </View>
   );
@@ -285,9 +208,9 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => fetchFeed('refresh')}
-              colors={[isDark ? '#F58A07' : '#084887', '#10B981']}
-              tintColor={isDark ? '#F58A07' : '#084887'}
-              progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
+              colors={[surfaces.ink]}
+              tintColor={surfaces.ink}
+              progressBackgroundColor={surfaces.panel}
             />
           }
           ListEmptyComponent={
@@ -295,7 +218,7 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
               <AppIcon
                 name="ReceiptText"
                 size={36}
-                color={isDark ? '#52525B' : '#94A3B8'}
+                color={surfaces.muted}
               />
               <Text style={styles.emptyTitle}>No activity yet</Text>
               <Text style={styles.emptySubtitle}>
@@ -306,7 +229,7 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
           ListFooterComponent={
             loadingMore ? (
               <View style={styles.footerLoader}>
-                <ActivityIndicator color={isDark ? '#F58A07' : '#084887'} />
+                <ActivityIndicator color={surfaces.ink} />
               </View>
             ) : !hasMore && items.length > 0 ? (
               <Text style={styles.endLabel}>You're all caught up</Text>
@@ -337,133 +260,33 @@ export const RecentActivityModal: React.FC<RecentActivityModalProps> = ({
   );
 };
 
-const createStyles = (isDark: boolean) =>
-  StyleSheet.create({
-    skeletonWrap: {
-      paddingHorizontal: 16,
-      paddingTop: 8,
-    },
-    listContent: {
-      paddingHorizontal: 16,
-      paddingTop: 8,
-      gap: 16,
-    },
-    sectionBlock: {
-      gap: 8,
-    },
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
+    skeletonWrap: { paddingHorizontal: 16, paddingTop: 8 },
+    listContent: { paddingHorizontal: 16, paddingTop: 8, gap: 16 },
+    sectionBlock: { gap: 8 },
     sectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 4,
     },
-    sectionTitle: {
-      fontSize: 11,
-      fontWeight: '800',
-      letterSpacing: 1.1,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-    },
-    sectionCount: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.38)' : '#94A3B8',
-    },
-    groupCard: {
-      backgroundColor: isDark ? '#000000' : '#F3F6FC',
-      borderRadius: 22,
-      paddingHorizontal: 14,
-      paddingVertical: 4,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
-    },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 12,
-      gap: 12,
-    },
-    rowDivider: {
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.07)' : '#E2E8F0',
-    },
-    iconCircle: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    textCol: {
-      flex: 1,
-      minWidth: 0,
-      gap: 2,
-    },
-    titleLine: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    titleText: {
-      fontSize: 14.5,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      flexShrink: 1,
-    },
-    timeText: {
-      fontSize: 11,
-      fontWeight: '500',
-      color: isDark ? 'rgba(255, 255, 255, 0.42)' : '#94A3B8',
-    },
-    metaText: {
-      fontSize: 12,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-      fontWeight: '500',
-    },
-    amountText: {
-      fontSize: 14.5,
-      fontWeight: '800',
-      fontVariant: ['tabular-nums'],
-    },
-    centerBox: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 32,
-      gap: 8,
-    },
-    emptyTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: isDark ? '#FFFFFF' : '#031D44',
-      marginTop: 4,
-    },
-    emptySubtitle: {
-      fontSize: 13,
-      color: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748B',
-      textAlign: 'center',
-      lineHeight: 19,
-    },
+    sectionTitle: { fontSize: 16, fontWeight: '500', color: t.ink },
+    sectionCount: { fontSize: 13, color: t.muted },
+    groupCard: { gap: TRANSACTION_ROW_GAP },
+    centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, gap: 8 },
+    emptyTitle: { fontSize: 17, fontWeight: '700', color: t.ink, marginTop: 4 },
+    emptySubtitle: { fontSize: 14, color: t.muted, textAlign: 'center', lineHeight: 20 },
     retryBtn: {
       marginTop: 8,
       paddingHorizontal: 22,
-      paddingVertical: 10,
-      borderRadius: 999,
-      backgroundColor: isDark ? '#F58A07' : '#084887',
-    },
-    retryText: {
-      fontSize: 13.5,
-      fontWeight: '700',
-      color: isDark ? '#000000' : '#FFFFFF',
-    },
-    footerLoader: {
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    endLabel: {
-      textAlign: 'center',
-      fontSize: 12,
-      fontWeight: '600',
-      color: isDark ? 'rgba(255, 255, 255, 0.35)' : '#94A3B8',
       paddingVertical: 12,
+      borderRadius: 999,
+      backgroundColor: t.solid,
     },
+    retryText: { fontSize: 15, fontWeight: '700', color: t.onSolid },
+    footerLoader: { paddingVertical: 16, alignItems: 'center' },
+    endLabel: { textAlign: 'center', fontSize: 13, color: t.muted, paddingVertical: 12 },
   });
+};

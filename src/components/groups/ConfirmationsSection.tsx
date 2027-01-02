@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAlert } from '../../context/AlertContext';
 import { toast } from '../../context/ToastContext';
 import { balancesAndSettlementsApi } from '../../api/balancesAndSettlements';
@@ -203,7 +204,7 @@ export const ConfirmationsSection: React.FC<{
               style={{
                 fontSize: 16,
                 fontWeight: '800',
-                color: isDark ? '#6BDFB9' : '#059669',
+                color: getSurfaces(isDark).green,
                 fontVariant: ['tabular-nums'],
               }}
             >
@@ -254,7 +255,7 @@ export const ConfirmationsSection: React.FC<{
             ]}
           >
             {isBusy ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={c.onAccent} />
             ) : (
               <Text style={s.primaryBtnText}>Confirm & settle</Text>
             )}
@@ -272,13 +273,13 @@ export const ConfirmationsSection: React.FC<{
             style={{
               fontSize: 19,
               fontWeight: '700',
-              color: isDark ? '#F8F8FA' : '#031D44',
+              color: getSurfaces(isDark).ink,
               letterSpacing: -0.4,
             }}
           >
             Confirmations
           </Text>
-          <Text style={{ fontSize: 12, color: isDark ? '#8F8F9A' : '#64748B' }}>
+          <Text style={{ fontSize: 12, color: getSurfaces(isDark).muted }}>
             {items.length} pending
           </Text>
         </View>
@@ -292,20 +293,20 @@ export const ConfirmationsSection: React.FC<{
                 width: 30,
                 height: 30,
                 borderRadius: 15,
-                backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                backgroundColor: getSurfaces(isDark).card,
                 borderWidth: 1,
-                borderColor: isDark ? '#29292C' : '#DCE3F0',
+                borderColor: getSurfaces(isDark).cardBorder,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <ChevronLeft size={15} color={isDark ? '#F8F8FA' : '#031D44'} />
+              <ChevronLeft size={15} color={getSurfaces(isDark).ink} />
             </TouchableOpacity>
             <Text
               style={{
                 fontSize: 12,
                 fontWeight: '700',
-                color: isDark ? '#B9B9C1' : '#475569',
+                color: getSurfaces(isDark).muted,
                 minWidth: 34,
                 textAlign: 'center',
                 fontVariant: ['tabular-nums'],
@@ -321,14 +322,14 @@ export const ConfirmationsSection: React.FC<{
                 width: 30,
                 height: 30,
                 borderRadius: 15,
-                backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                backgroundColor: getSurfaces(isDark).card,
                 borderWidth: 1,
-                borderColor: isDark ? '#29292C' : '#DCE3F0',
+                borderColor: getSurfaces(isDark).cardBorder,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <ChevronRight size={15} color={isDark ? '#F8F8FA' : '#031D44'} />
+              <ChevronRight size={15} color={getSurfaces(isDark).ink} />
             </TouchableOpacity>
           </View>
         ) : null}
@@ -363,7 +364,7 @@ export const ConfirmationsSection: React.FC<{
             <View key={row.id} style={{ width: deckWidth }}>
               <View
                 style={{
-                  backgroundColor: isDark ? '#141416' : '#FFFFFF',
+                  backgroundColor: getSurfaces(isDark).card,
                   borderRadius: 20,
                   borderWidth: 1,
                   borderColor: isDark ? 'rgba(255,157,67,0.3)' : 'rgba(217,119,6,0.28)',

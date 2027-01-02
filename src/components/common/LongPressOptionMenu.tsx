@@ -62,10 +62,11 @@ export const LongPressOptionMenu: React.FC<LongPressOptionMenuProps> = ({
             {Boolean(subtitle) ? (
               <Text
                 style={{
-                  fontSize: 12,
+                  fontSize: 13,
+                  lineHeight: 19,
                   color: c.textMuted,
                 }}
-                numberOfLines={2}
+                numberOfLines={8}
               >
                 {subtitle}
               </Text>

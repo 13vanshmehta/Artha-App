@@ -18,15 +18,16 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Modal } from '../components/common/Modal';
-import { colors } from '../theme/colors';
 import { spacing, shadows } from '../theme/spacing';
 import { Icon } from '../components/common/Icon';
 import { AppIcon, AppIconName } from '../components/icons/AppIcon';
 import { AccountPageSheetModal } from '../components/common/AccountPageSheetModal';
 import { MobileVerification } from '../components/groups/MobileVerification';
+import { HeaderButton, ScreenHeader } from '../components/common/ScreenHeader';
 import { AccountTabSkeleton, SessionsSkeleton } from '../components/common/Skeleton';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
+import { useWalletTheme as useTheme } from '../theme/useWalletTheme';
+import { getSurfaces } from '../theme/surfaces';
 import { isValidUpiId } from '../utils/upi';
 import { toast } from '../context/ToastContext';
 import {
@@ -199,7 +200,8 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
   // Global Theme Hook
   const { theme, isDark, setTheme, colors: themeColors } = useTheme();
-  const styles = useMemo(() => createStyles(themeColors, isDark), [themeColors, isDark]);
+  const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const surfaces = getSurfaces(isDark);
 
   // Account Settings state
   const [currency, setCurrency] = useState('INR');
@@ -1121,39 +1123,24 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[isDark ? '#FFFFFF' : '#4F46E5', '#F58A07']}
-            tintColor={isDark ? '#FFFFFF' : '#4F46E5'}
-            progressBackgroundColor={isDark ? '#18181B' : '#FFFFFF'}
+            colors={[surfaces.ink]}
+            tintColor={surfaces.ink}
+            progressBackgroundColor={surfaces.panel}
           />
         }
       >
         {/* ======================================================== */}
         {/* 1. TOP HEADER (always fixed, never skeletonized)         */}
         {/* ======================================================== */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.headerCaption}>PROFILE & SETTINGS</Text>
-            <Text style={styles.headerTitle}>Account</Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.statusPill}
-            activeOpacity={0.78}
+        <ScreenHeader style={styles.header} title="Account" eyebrow="Profile and settings">
+          <HeaderButton
+            icon="QrCode"
+            text="My QR"
+            small
+            label="Open my QR code and share link"
             onPress={() => setActiveSheet('my_qr')}
-            accessibilityRole="button"
-            accessibilityLabel="Open my QR code and share link"
-            delayPressIn={0}
-          >
-            <AppIcon
-              name="QrCode"
-              size={14}
-              color={isDark ? '#7DD3FC' : '#0369A1'}
-            />
-            <Text style={styles.statusPillText} numberOfLines={1}>
-              My QR
-            </Text>
-          </TouchableOpacity>
-        </View>
+          />
+        </ScreenHeader>
 
         {refreshing ? (
           <AccountTabSkeleton embedded />
@@ -1164,17 +1151,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
         <View
           testID="profile-card"
           style={{
-            marginBottom: 20,
+            marginBottom: 22,
             padding: 9,
             borderRadius: 34,
-            backgroundColor: isDark ? '#000000' : '#FFFFFF',
+            backgroundColor: surfaces.card,
             borderWidth: 1,
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E5E9F2',
-            shadowColor: isDark ? '#000000' : '#334155',
-            shadowOffset: { width: 0, height: 14 },
-            shadowOpacity: isDark ? 0 : 0.12,
-            shadowRadius: 24,
-            elevation: isDark ? 0 : 5,
+            borderColor: surfaces.cardBorder,
           }}
         >
           <View
@@ -1183,7 +1165,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               height: 410,
               borderRadius: 26,
               overflow: 'hidden',
-              backgroundColor: isDark ? '#0F172A' : '#1E293B',
+              backgroundColor: isDark ? surfaces.panel : surfaces.solid,
               position: 'relative',
               justifyContent: 'flex-end',
             }}
@@ -1439,13 +1421,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="SlidersHorizontal" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="SlidersHorizontal" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Account Settings</Text>
                 <Text style={styles.rowSubtitle}>Currency, timezone, language & advanced</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
 
             <View style={styles.divider} />
@@ -1459,13 +1441,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="Shield" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Shield" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Account Security</Text>
                 <Text style={styles.rowSubtitle}>Sign-in method & password authentication</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
           </View>
         </View>
@@ -1477,7 +1459,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
             {/* Appearance Row with 2 Buttons: Light & Dark */}
             <View style={styles.rowItem}>
               <View style={styles.rowIconCircle}>
-                <AppIcon name={isDark ? 'Moon' : 'Sun'} size={18} color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <AppIcon name={isDark ? 'Moon' : 'Sun'} size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Appearance</Text>
@@ -1501,7 +1483,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   <AppIcon
                     name="Sun"
                     size={13}
-                    color={!isDark ? '#FFFFFF' : (isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B')}
+                    color={isDark ? surfaces.muted : surfaces.onSolid}
                   />
                   <Text
                     style={[
@@ -1528,7 +1510,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   <AppIcon
                     name="Moon"
                     size={13}
-                    color={isDark ? '#000000' : '#64748B'}
+                    color={isDark ? surfaces.onSolid : surfaces.muted}
                   />
                   <Text
                     style={[
@@ -1553,13 +1535,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="Bell" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Bell" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Notifications</Text>
                 <Text style={styles.rowSubtitle}>Push & alert preferences</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
           </View>
         </View>
@@ -1577,13 +1559,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="Lock" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Lock" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>App Lock & Biometrics</Text>
                 <Text style={styles.rowSubtitle}>Biometric login and app password</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
 
             <View style={styles.divider} />
@@ -1597,13 +1579,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="Laptop" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Laptop" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Active Sessions</Text>
                 <Text style={styles.rowSubtitle}>Signed-in devices & location verification</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
           </View>
         </View>
@@ -1620,13 +1602,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="CircleHelp" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="CircleHelp" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Help Center</Text>
                 <Text style={styles.rowSubtitle}>Frequently asked questions & guidance</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
 
             <View style={styles.divider} />
@@ -1639,13 +1621,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="Shield" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Shield" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Privacy & Security</Text>
                 <Text style={styles.rowSubtitle}>How Artha encrypts and protects your data</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
 
             <View style={styles.divider} />
@@ -1658,13 +1640,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.rowIconCircle}>
-                <AppIcon name="Share2" size={18} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Share2" size={18} color={surfaces.ink} />
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={styles.rowTitle}>Invite Friends</Text>
                 <Text style={styles.rowSubtitle}>Share Artha with colleagues & family</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
           </View>
         </View>
@@ -1678,7 +1660,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
             testID="logout-btn"
             delayPressIn={0}
           >
-            <AppIcon name="LogOut" size={17} color="#EF4444" />
+            <AppIcon name="LogOut" size={18} color={surfaces.coral} />
             <Text style={styles.logoutBtnText}>Log Out</Text>
           </TouchableOpacity>
         </View>
@@ -1707,17 +1689,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
           <View
             style={{
               padding: 18,
-              borderRadius: 26,
-              backgroundColor: isDark ? themeColors.midnightCard : '#FFFFFF',
+              borderRadius: 28,
+              backgroundColor: surfaces.card,
               borderWidth: 1,
-              borderColor: isDark ? 'rgba(255,255,255,0.12)' : themeColors.border,
+              borderColor: surfaces.cardBorder,
               alignItems: 'center',
               gap: 14,
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 6 },
-              shadowOpacity: 0.14,
-              shadowRadius: 14,
-              elevation: 5,
             }}
           >
             <UserQrCode
@@ -1761,14 +1738,12 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               gap: 8,
               paddingVertical: 14,
               borderRadius: 999,
-              backgroundColor: isDark ? '#000000' : '#EDEFFD',
-              borderWidth: 1,
-              borderColor: isDark ? 'rgba(165, 180, 252, 0.35)' : '#D7DCFA',
+              backgroundColor: surfaces.solid,
             }}
             delayPressIn={0}
           >
-            <AppIcon name="Share2" size={16} color={isDark ? '#E0E7FF' : '#312E81'} />
-            <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? '#E0E7FF' : '#312E81' }}>
+            <AppIcon name="Share2" size={16} color={surfaces.onSolid} />
+            <Text style={{ fontSize: 14, fontWeight: '700', color: surfaces.onSolid }}>
                 Share QR & Link
               </Text>
             </TouchableOpacity>
@@ -1824,7 +1799,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={emailChangePassword}
                 onChangeText={setEmailChangePassword}
                 placeholder="Current password"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 secureTextEntry
                 autoFocus
                 testID="email-change-password-input"
@@ -1839,7 +1814,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 {requestingEmailOtp ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={surfaces.onSolid} size="small" />
                 ) : (
                   <Text style={styles.actionPillBtnText}>Send Verification Code</Text>
                 )}
@@ -1866,7 +1841,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={emailOtpCode}
                 onChangeText={setEmailOtpCode}
                 placeholder="000000"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 keyboardType="number-pad"
                 maxLength={6}
                 autoFocus
@@ -1882,7 +1857,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 {verifyingEmailOtp ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={surfaces.onSolid} size="small" />
                 ) : (
                   <Text style={styles.actionPillBtnText}>Verify & Save Email</Text>
                 )}
@@ -1906,7 +1881,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   <View style={styles.readOnlyInput}>
                     <Text style={styles.readOnlyText} numberOfLines={1} ellipsizeMode="tail">{user?.displayName || 'User'}</Text>
                     <View style={styles.socialLinkedBadge}>
-                      <AppIcon name="Lock" size={12} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                      <AppIcon name="Lock" size={12} color={surfaces.ink} />
                       <Text style={styles.socialLinkedBadgeText}>Linked via {socialProviderName}</Text>
                     </View>
                   </View>
@@ -1919,7 +1894,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                       if (nameFieldError) setNameFieldError(null);
                     }}
                     placeholder="Enter full name"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={surfaces.muted}
                     testID="manage-profile-name-input"
                   />
                 )}
@@ -1938,14 +1913,14 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                     setProfileUsernameInput(val.replace(/^@/, '').replace(/\s+/g, ''))
                   }
                   placeholder="your_unique_handle"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={surfaces.muted}
                   autoCapitalize="none"
                   autoCorrect={false}
                   maxLength={30}
                   testID="manage-profile-username-input"
                 />
                 {usernameCheck.status === 'checking' ? (
-                  <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 4 }}>
+                  <Text style={{ fontSize: 11.5, color: surfaces.muted, marginTop: 4 }}>
                     Checking availability...
                   </Text>
                 ) : usernameCheck.status === 'available' ? (
@@ -1957,7 +1932,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                     {usernameCheck.message}
                   </Text>
                 ) : (
-                  <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 4 }}>
+                  <Text style={{ fontSize: 11.5, color: surfaces.muted, marginTop: 4 }}>
                     Unique handle · can be changed once every 30 days
                   </Text>
                 )}
@@ -1970,7 +1945,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   <View style={styles.readOnlyInput}>
                     <Text style={styles.readOnlyText} numberOfLines={1} ellipsizeMode="tail">{user?.email || 'email@example.com'}</Text>
                     <View style={styles.socialLinkedBadge}>
-                      <AppIcon name="Lock" size={12} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                      <AppIcon name="Lock" size={12} color={surfaces.ink} />
                       <Text style={styles.socialLinkedBadgeText}>Linked via {socialProviderName}</Text>
                     </View>
                   </View>
@@ -1980,7 +1955,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                     value={profileEmailInput}
                     onChangeText={setProfileEmailInput}
                     placeholder="Enter email address"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={surfaces.muted}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     testID="manage-profile-email-input"
@@ -2002,13 +1977,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   value={profileUpiInput}
                   onChangeText={setProfileUpiInput}
                   placeholder="yourname@okaxis"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={surfaces.muted}
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="email-address"
                   testID="manage-profile-upi-input"
                 />
-                <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 4 }}>
+                <Text style={{ fontSize: 12, color: surfaces.muted, marginTop: 4 }}>
                   Friends who owe you see it on the pay screen, so they can pay you with one tap.
                 </Text>
               </View>
@@ -2026,7 +2001,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 {savingProfile ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={surfaces.onSolid} size="small" />
                 ) : (
                   <Text style={styles.actionPillBtnText}>Save Changes</Text>
                 )}
@@ -2075,7 +2050,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               <AppIcon
                 name={openDropdown === 'currency' ? 'ChevronUp' : 'ChevronDown'}
                 size={18}
-                color={openDropdown === 'currency' ? (isDark ? '#F58A07' : colors.navyPrimary) : (isDark ? '#FFFFFF' : '#64748B')}
+                color={openDropdown === 'currency' ? surfaces.ink : surfaces.muted}
               />
             </TouchableOpacity>
 
@@ -2108,7 +2083,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                         {c.label}
                       </Text>
                       {isSelected && (
-                        <AppIcon name="Check" size={16} color={isDark ? '#F58A07' : colors.navyPrimary} />
+                        <AppIcon name="Check" size={16} color={surfaces.ink} />
                       )}
                     </TouchableOpacity>
                   );
@@ -2136,7 +2111,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               <AppIcon
                 name={openDropdown === 'timezone' ? 'ChevronUp' : 'ChevronDown'}
                 size={18}
-                color={openDropdown === 'timezone' ? (isDark ? '#F58A07' : colors.navyPrimary) : (isDark ? '#FFFFFF' : '#64748B')}
+                color={openDropdown === 'timezone' ? surfaces.ink : surfaces.muted}
               />
             </TouchableOpacity>
 
@@ -2169,7 +2144,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                         {tz.label}
                       </Text>
                       {isSelected && (
-                        <AppIcon name="Check" size={16} color={isDark ? '#F58A07' : colors.navyPrimary} />
+                        <AppIcon name="Check" size={16} color={surfaces.ink} />
                       )}
                     </TouchableOpacity>
                   );
@@ -2197,7 +2172,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               <AppIcon
                 name={openDropdown === 'language' ? 'ChevronUp' : 'ChevronDown'}
                 size={18}
-                color={openDropdown === 'language' ? (isDark ? '#F58A07' : colors.navyPrimary) : (isDark ? '#FFFFFF' : '#64748B')}
+                color={openDropdown === 'language' ? surfaces.ink : surfaces.muted}
               />
             </TouchableOpacity>
 
@@ -2230,7 +2205,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                         {lang.label}
                       </Text>
                       {isSelected && (
-                        <AppIcon name="Check" size={16} color={isDark ? '#F58A07' : colors.navyPrimary} />
+                        <AppIcon name="Check" size={16} color={surfaces.ink} />
                       )}
                     </TouchableOpacity>
                   );
@@ -2252,10 +2227,10 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               delayPressIn={0}
             >
               <View style={styles.advancedRowLeft}>
-                <AppIcon name="X" size={17} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="X" size={17} color={surfaces.ink} />
                 <Text style={styles.advancedRowText}>Blocked Users</Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
 
             {/* Delete Account */}
@@ -2272,7 +2247,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   Delete Account
                 </Text>
               </View>
-              <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+              <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -2306,7 +2281,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 <Icon
                   name={isSocialUser ? (socialProviderName.toLowerCase() as any) : 'mail'}
                   size={18}
-                  color={isDark ? '#FFFFFF' : colors.navyPrimary}
+                  color={surfaces.ink}
                 />
               </View>
               <View>
@@ -2328,7 +2303,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
           {isSocialUser ? (
             <View style={styles.socialNoticeCard}>
-              <AppIcon name="Shield" size={18} color={isDark ? '#F58A07' : colors.navyPrimary} />
+              <AppIcon name="Shield" size={18} color={surfaces.ink} />
               <Text style={styles.socialNoticeText}>
                 Your account is linked with {socialProviderName}. Password management is handled by your provider.
               </Text>
@@ -2346,7 +2321,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={securityForgotOtp}
                 onChangeText={setSecurityForgotOtp}
                 placeholder="6-digit reset code"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 keyboardType="number-pad"
                 maxLength={6}
               />
@@ -2356,7 +2331,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={securityForgotNewPass}
                 onChangeText={setSecurityForgotNewPass}
                 placeholder="New password (min 8 chars)"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 secureTextEntry
               />
 
@@ -2367,7 +2342,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 {sendingSecurityForgotOtp ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={surfaces.onSolid} size="small" />
                 ) : (
                   <Text style={styles.actionPillBtnText}>Update Password</Text>
                 )}
@@ -2389,7 +2364,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={currPasswordInput}
                 onChangeText={setCurrPasswordInput}
                 placeholder="Current password"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 secureTextEntry
               />
 
@@ -2398,7 +2373,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={newPasswordInput}
                 onChangeText={setNewPasswordInput}
                 placeholder="New password (min 8 chars)"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 secureTextEntry
               />
 
@@ -2407,7 +2382,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={confirmPasswordInput}
                 onChangeText={setConfirmPasswordInput}
                 placeholder="Confirm new password"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 secureTextEntry
               />
 
@@ -2418,7 +2393,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 {updatingPassword ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={surfaces.onSolid} size="small" />
                 ) : (
                   <Text style={styles.actionPillBtnText}>Change Password</Text>
                 )}
@@ -2563,11 +2538,11 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
             {/* 1. Biometric Login */}
             <View style={styles.cleanSwitchItem}>
               <View style={styles.cleanSwitchItemLeft}>
-                <AppIcon name="Shield" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Shield" size={20} color={surfaces.ink} />
                 <Text style={styles.cleanSwitchItemLabel}>Biometric Login</Text>
               </View>
               {biometricBusy ? (
-                <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <ActivityIndicator size="small" color={surfaces.ink} />
               ) : (
                 <View style={styles.themeSegmentTrack}>
                   <TouchableOpacity
@@ -2632,7 +2607,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
             {/* 2. App Lock (4-Digit PIN) */}
             <View style={styles.cleanSwitchItem}>
               <View style={styles.cleanSwitchItemLeft}>
-                <AppIcon name="Lock" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                <AppIcon name="Lock" size={20} color={surfaces.ink} />
                 <Text style={styles.cleanSwitchItemLabel}>App Lock (4-Digit PIN)</Text>
               </View>
               <View style={styles.themeSegmentTrack}>
@@ -2696,10 +2671,10 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                   delayPressIn={0}
                 >
                   <View style={styles.cleanSwitchItemLeft}>
-                    <AppIcon name="Key" size={20} color={isDark ? '#FFFFFF' : colors.navyPrimary} />
+                    <AppIcon name="Key" size={20} color={surfaces.ink} />
                     <Text style={styles.cleanSwitchItemLabel}>Change App Lock PIN</Text>
                   </View>
-                  <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+                  <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
                 </TouchableOpacity>
               </>
             )}
@@ -2803,7 +2778,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
             {savingPin ? (
               <View style={styles.pinSavingIndicator}>
-                <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <ActivityIndicator size="small" color={surfaces.ink} />
                 <Text style={styles.pinSavingText}>Saving PIN…</Text>
               </View>
             ) : null}
@@ -2898,7 +2873,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
             {disablingPin ? (
               <View style={styles.pinSavingIndicator}>
-                <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <ActivityIndicator size="small" color={surfaces.ink} />
                 <Text style={styles.pinSavingText}>Removing App Lock…</Text>
               </View>
             ) : null}
@@ -3008,7 +2983,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
             {changingPin ? (
               <View style={styles.pinSavingIndicator}>
-                <ActivityIndicator size="small" color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <ActivityIndicator size="small" color={surfaces.ink} />
                 <Text style={styles.pinSavingText}>
                   {changePinStep === 'verify' ? 'Verifying…' : 'Saving PIN…'}
                 </Text>
@@ -3068,7 +3043,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                             : 'Laptop'
                       }
                       size={20}
-                      color={isDark ? '#FFFFFF' : colors.navyDeep}
+                      color={surfaces.ink}
                     />
                   </View>
                   <View style={styles.sessionMeta}>
@@ -3146,7 +3121,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                           <AppIcon
                             name={iconName}
                             size={18}
-                            color={isDark ? '#FFFFFF' : colors.navyPrimary}
+                            color={surfaces.ink}
                           />
                         </View>
                         <View style={styles.sessionMeta}>
@@ -3283,7 +3258,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
           <View style={styles.passwordChoiceDialog}>
             <View style={styles.passwordChoiceHeader}>
               <View style={styles.passwordChoiceIcon}>
-                <AppIcon name="Shield" size={24} color={isDark ? '#F58A07' : colors.navyPrimary} />
+                <AppIcon name="Shield" size={24} color={surfaces.ink} />
               </View>
               <Text style={styles.passwordChoiceTitle}>Update Your Password</Text>
               <Text style={styles.passwordChoiceSubtitle}>
@@ -3302,13 +3277,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 <View style={styles.passwordOptionIconCircle}>
-                  <AppIcon name="Key" size={18} color={isDark ? '#FFFFFF' : colors.navyDeep} />
+                  <AppIcon name="Key" size={18} color={surfaces.ink} />
                 </View>
                 <View style={styles.passwordOptionInfo}>
                   <Text style={styles.passwordOptionTitle}>I know my current password</Text>
                   <Text style={styles.passwordOptionDesc}>Enter your current password and choose a new one</Text>
                 </View>
-                <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+                <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3321,13 +3296,13 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 delayPressIn={0}
               >
                 <View style={styles.passwordOptionIconCircle}>
-                  <AppIcon name="Mail" size={18} color={isDark ? '#FFFFFF' : colors.navyDeep} />
+                  <AppIcon name="Mail" size={18} color={surfaces.ink} />
                 </View>
                 <View style={styles.passwordOptionInfo}>
                   <Text style={styles.passwordOptionTitle}>I forgot my password</Text>
                   <Text style={styles.passwordOptionDesc}>Reset using a secure 6-digit email OTP</Text>
                 </View>
-                <AppIcon name="ChevronRight" size={16} color="#94A3B8" />
+                <AppIcon name="ChevronRight" size={16} color={surfaces.muted} />
               </TouchableOpacity>
             </View>
 
@@ -3472,7 +3447,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 <AppIcon
                   name={section.icon}
                   size={16}
-                  color={isDark ? '#60A5FA' : colors.navyPrimary}
+                  color={surfaces.ink}
                 />
                 <Text style={[styles.faqQuestion, { marginBottom: 0, flex: 1 }]}>
                   {section.title}
@@ -3507,7 +3482,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
               value={newBlockedUserEmail}
               onChangeText={setNewBlockedUserEmail}
               placeholder="Email address"
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={surfaces.muted}
               keyboardType="email-address"
               autoCapitalize="none"
             />
@@ -3528,7 +3503,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
 
           {blockedUsers.length === 0 ? (
             <View style={styles.emptyBlockedBox}>
-              <AppIcon name="Shield" size={32} color="#94A3B8" />
+              <AppIcon name="Shield" size={32} color={surfaces.muted} />
               <Text style={styles.emptyBlockedTitle}>No Blocked Users</Text>
               <Text style={styles.emptyBlockedSub}>You haven't blocked anyone yet.</Text>
             </View>
@@ -3579,7 +3554,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
                 value={deletePasswordInput}
                 onChangeText={setDeletePasswordInput}
                 placeholder="Enter password"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={surfaces.muted}
                 secureTextEntry
                 autoFocus
                 testID="delete-account-password-input"
@@ -3659,187 +3634,54 @@ export const AccountScreen: React.FC<AccountScreenProps> = React.memo(({
   );
 });
 
-const createStyles = (themeColors: typeof colors, isDark: boolean) =>
-  StyleSheet.create({
+const createStyles = (isDark: boolean) => {
+  const t = getSurfaces(isDark);
+  return StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: isDark ? '#000000' : '#F2F3F7',
+    backgroundColor: t.page,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    paddingTop: 4,
-  },
-  headerCaption: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: isDark ? 'rgba(255, 255, 255, 0.5)' : '#64748B',
-    letterSpacing: 1.4,
-    marginBottom: 2,
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: isDark ? '#FFFFFF' : '#0F172A',
-    letterSpacing: -0.6,
-  },
-  statusPill: {
-    backgroundColor: isDark ? '#000000' : '#E0F2FE',
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: isDark ? 'rgba(56, 189, 248, 0.35)' : '#BAE6FD',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    maxWidth: 170,
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: isDark ? '#38BDF8' : '#0284C7',
-  },
-  statusPillText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: isDark ? '#7DD3FC' : '#0369A1',
-  },
+  header: { marginBottom: 16 },
   scrollArea: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 6,
+    paddingTop: 12,
     paddingBottom: 40,
   },
   // Profile Card
-  profileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: isDark ? '#000000' : '#F3F6FC',
-    borderRadius: 24,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
-    position: 'relative',
-    shadowColor: isDark ? '#000000' : '#334155',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: isDark ? 0 : 0.1,
-    shadowRadius: 18,
-    elevation: isDark ? 0 : 4,
-  },
-  profileAvatarBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-    overflow: 'hidden',
-  },
-  profileAvatarImg: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-  },
-  profileAvatarText: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: isDark ? '#000000' : '#FFFFFF',
-  },
-  profileMetaWrap: {
-    flex: 1,
-    paddingRight: 40,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 3,
-  },
-  profileNameText: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  verifiedBadgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  verifiedBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#16A34A',
-  },
-  profileEmailText: {
-    fontSize: 13,
-    color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-    fontWeight: '500',
-  },
-  profileEditPencilBtn: {
-    position: 'absolute',
-    bottom: 14,
-    right: 14,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: isDark ? '#000000' : '#F8FAFC',
-    borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...(isDark ? {} : shadows.subtle),
-  },
   // Section Wrap
   sectionWrap: {
-    marginBottom: 18,
+    marginBottom: 22,
   },
   sectionTitle: {
-    fontSize: 12,
+    fontSize: 19,
     fontWeight: '700',
-    color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginBottom: 8,
+    color: t.ink,
+    letterSpacing: -0.4,
+    marginBottom: 10,
     paddingLeft: 4,
   },
   cardGroup: {
-    backgroundColor: isDark ? '#000000' : '#F3F6FC',
-    borderRadius: 24,
+    backgroundColor: t.card,
+    borderRadius: 28,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+    borderColor: t.cardBorder,
+    paddingVertical: 6,
     overflow: 'hidden',
-    shadowColor: isDark ? '#000000' : '#334155',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: isDark ? 0 : 0.1,
-    shadowRadius: 18,
-    elevation: isDark ? 0 : 4,
   },
   rowItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
+    paddingVertical: 11,
     paddingHorizontal: 16,
   },
   rowIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
-    borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: t.panel,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -3849,29 +3691,29 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     marginRight: 8,
   },
   rowTitle: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    color: t.ink,
   },
   rowSubtitle: {
-    fontSize: 12,
-    color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
+    fontSize: 13,
+    color: t.muted,
     marginTop: 2,
   },
   divider: {
-    height: 1,
-    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
-    marginLeft: 64,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: t.track,
+    marginLeft: 74,
+    marginRight: 16,
   },
   // 2-Option Theme Segment Control (Light & Dark)
   themeSegmentTrack: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
-    borderRadius: 20,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    backgroundColor: t.panel,
+    borderRadius: 22,
+    padding: 4,
   },
   themeSegmentBtn: {
     flexDirection: 'row',
@@ -3882,21 +3724,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     borderRadius: 16,
   },
   themeSegmentBtnActive: {
-    backgroundColor: isDark ? '#F58A07' : '#084887',
-    shadowColor: isDark ? '#F58A07' : '#084887',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: isDark ? 0 : 0.15,
-    shadowRadius: 3,
-    elevation: isDark ? 0 : 2,
+    backgroundColor: t.solid,
   },
   themeSegmentText: {
     fontSize: 12,
     fontWeight: '600',
-    color: isDark ? 'rgba(255, 255, 255, 0.64)' : '#64748B',
+    color: t.muted,
   },
   themeSegmentTextActive: {
     fontWeight: '700',
-    color: isDark ? '#000000' : '#FFFFFF',
+    color: t.onSolid,
   },
   // Bottom Log Out
   bottomActionsWrap: {
@@ -3908,17 +3745,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderWidth: 1,
-    borderColor: isDark ? 'rgba(239, 68, 68, 0.4)' : 'rgba(239, 68, 68, 0.25)',
-    borderRadius: 16,
-    paddingVertical: 14,
-    ...(isDark ? {} : shadows.subtle),
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: t.control,
   },
   logoutBtnText: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#EF4444',
+    fontSize: 16,
+    fontWeight: '600',
+    color: t.coral,
   },
   footerSpacing: {
     height: 100,
@@ -3933,11 +3767,10 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     paddingBottom: 40,
   },
   sheetSectionTitle: {
-    fontSize: 13,
+    fontSize: 17,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : '#64748B',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
+    letterSpacing: -0.3,
+    color: t.ink,
     marginBottom: 10,
   },
   inputGroup: {
@@ -3946,24 +3779,24 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   inputLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginBottom: 6,
   },
   textInput: {
-    backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
+    backgroundColor: t.control,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+    borderColor: t.cardBorder,
     borderRadius: 999,
     height: 48,
     paddingHorizontal: 18,
     fontSize: 14,
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     fontWeight: '600',
     shadowColor: isDark ? '#000000' : '#031D44',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: isDark ? 0 : 0.05,
+    shadowOpacity: 0,
     shadowRadius: 8,
-    elevation: isDark ? 0 : 2,
+    elevation: 0,
   },
   inputError: {
     borderColor: '#EF4444',
@@ -3979,33 +3812,33 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    backgroundColor: isDark ? '#0A0A0C' : '#FFFFFF',
+    backgroundColor: t.control,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#DCE3F0',
+    borderColor: t.cardBorder,
     borderRadius: 999,
     height: 48,
     paddingHorizontal: 18,
     shadowColor: isDark ? '#000000' : '#031D44',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: isDark ? 0 : 0.05,
+    shadowOpacity: 0,
     shadowRadius: 8,
-    elevation: isDark ? 0 : 2,
+    elevation: 0,
   },
   readOnlyText: {
     flex: 1,
     minWidth: 0,
     fontSize: 14,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : '#64748B',
+    color: t.muted,
   },
   socialLinkedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 0,
     gap: 4,
-    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#E0F2FE',
+    backgroundColor: t.panel,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 10,
@@ -4013,47 +3846,46 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   socialLinkedBadgeText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : colors.textSecondary,
+    color: t.ink,
   },
   actionPillBtn: {
-    backgroundColor: isDark ? '#F58A07' : themeColors.navyPrimary,
-    borderRadius: 16,
-    paddingVertical: 14,
+    backgroundColor: t.solid,
+    borderRadius: 27,
+    height: 54,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 10,
-    ...(isDark ? {} : shadows.subtle),
   },
   actionPillBtnText: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: isDark ? '#000000' : '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+    color: t.onSolid,
   },
   // OTP Card
   otpVerifyCard: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: t.card,
+    borderRadius: 24,
     padding: 18,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     alignItems: 'center',
   },
   otpCardTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginBottom: 4,
   },
   otpCardSub: {
     fontSize: 12.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     textAlign: 'center',
     marginBottom: 16,
   },
   otpInput: {
-    backgroundColor: isDark ? '#000000' : '#F8FAFC',
+    backgroundColor: t.control,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1',
+    borderColor: t.cardBorder,
     borderRadius: 12,
     paddingVertical: 12,
     paddingHorizontal: 16,
@@ -4061,7 +3893,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     fontWeight: '800',
     textAlign: 'center',
     letterSpacing: 6,
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     width: '80%',
     marginBottom: 14,
   },
@@ -4072,7 +3904,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   cancelLinkText: {
     fontSize: 13,
     fontWeight: '600',
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
   },
   // Account Settings Dropdowns
   dropdownBlock: {
@@ -4081,40 +3913,38 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   settingLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginBottom: 8,
   },
   dropdownTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: t.card,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1',
+    borderColor: t.cardBorder,
     borderRadius: 14,
     paddingHorizontal: 16,
     paddingVertical: 13,
-    ...(isDark ? {} : shadows.subtle),
   },
   dropdownTriggerActive: {
-    borderColor: isDark ? '#F58A07' : colors.navyPrimary,
+    borderColor: t.ink,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
   },
   dropdownSelectedText: {
     fontSize: 14,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   dropdownMenu: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: t.card,
     borderWidth: 1,
     borderTopWidth: 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : themeColors.navyPrimary,
+    borderColor: t.cardBorder,
     borderBottomLeftRadius: 14,
     borderBottomRightRadius: 14,
     overflow: 'hidden',
-    ...(isDark ? {} : shadows.subtle),
   },
   dropdownItem: {
     flexDirection: 'row',
@@ -4123,38 +3953,38 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+    borderBottomColor: t.hairline,
   },
   dropdownItemActive: {
-    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F8FAFC',
+    backgroundColor: t.control,
   },
   dropdownItemText: {
     fontSize: 13.5,
     fontWeight: '500',
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#475569',
+    color: t.muted,
   },
   dropdownItemTextActive: {
     fontWeight: '700',
-    color: isDark ? '#F58A07' : themeColors.navyPrimary,
+    color: t.ink,
   },
   // Advanced Features Section
   advancedSection: {
     marginTop: 10,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     paddingHorizontal: 14,
     paddingVertical: 6,
   },
   advancedSectionHeader: {
     fontSize: 11,
     fontWeight: '800',
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#94A3B8',
+    color: t.muted,
     letterSpacing: 0.8,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+    borderBottomColor: t.hairline,
   },
   advancedRow: {
     flexDirection: 'row',
@@ -4162,7 +3992,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     justifyContent: 'space-between',
     paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+    borderBottomColor: t.hairline,
   },
   advancedRowLeft: {
     flexDirection: 'row',
@@ -4172,17 +4002,17 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   advancedRowText: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   // Security Modal
   securityMethodCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: t.card,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
-    borderRadius: 14,
+    borderColor: t.cardBorder,
+    borderRadius: 24,
     padding: 14,
   },
   securityMethodLeft: {
@@ -4193,21 +4023,21 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   methodIconSlot: {
     width: 36,
     height: 36,
-    borderRadius: 10,
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
+    borderRadius: 20,
+    backgroundColor: t.panel,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   methodCardTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   methodCardEmail: {
     fontSize: 12,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     marginTop: 1,
   },
   connectedBadge: {
@@ -4225,35 +4055,35 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#F0F9FF',
+    backgroundColor: t.card,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#BAE6FD',
-    borderRadius: 12,
+    borderColor: t.cardBorder,
+    borderRadius: 24,
     padding: 14,
   },
   socialNoticeText: {
     flex: 1,
     fontSize: 12.5,
-    color: isDark ? '#FFFFFF' : '#0369A1',
+    color: t.ink,
     lineHeight: 18,
     fontWeight: '500',
   },
   passwordCard: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     padding: 14,
   },
   passwordCardTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginBottom: 4,
   },
   passwordCardSub: {
     fontSize: 12,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     marginBottom: 12,
   },
   forgotPassBtn: {
@@ -4264,14 +4094,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   forgotPassText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: isDark ? '#F58A07' : themeColors.navyPrimary,
+    color: t.ink,
   },
   // Notifications Toggles
   cleanToggleList: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     overflow: 'hidden',
   },
   cleanToggleRow: {
@@ -4286,14 +4116,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     flex: 1,
     fontSize: 14,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   // App Lock Clean
   cleanCard: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     overflow: 'hidden',
   },
   cleanSwitchItem: {
@@ -4314,21 +4144,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     flexShrink: 1,
     fontSize: 14,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   biometricUnavailableHint: {
     fontSize: 12,
     lineHeight: 17,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : colors.textMuted,
+    color: t.muted,
     paddingHorizontal: 16,
     paddingBottom: 12,
-  },
-  cleanActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
   },
   // Active Sessions
   sessionSection: {
@@ -4343,27 +4166,27 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   sessionSectionTitle: {
     fontSize: 11,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : '#64748B',
+    color: t.muted,
     letterSpacing: 0.8,
     marginBottom: 8,
     paddingHorizontal: 2,
   },
   sessionCard: {
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     padding: 14,
     marginBottom: 10,
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: isDark ? 0 : 0.04,
+    shadowOpacity: 0,
     shadowRadius: 3,
-    elevation: isDark ? 0 : 1,
+    elevation: 0,
   },
   currentSessionCard: {
-    borderColor: isDark ? '#F58A07' : 'rgba(8, 72, 135, 0.22)',
-    backgroundColor: isDark ? '#000000' : '#FAFCFF',
+    borderColor: t.ink,
+    backgroundColor: t.card,
   },
   sessionTopRow: {
     flexDirection: 'row',
@@ -4372,16 +4195,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   sessionIconBox: {
     width: 40,
     height: 40,
-    borderRadius: 10,
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
+    borderRadius: 20,
+    backgroundColor: t.panel,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   currentSessionIconBox: {
-    backgroundColor: isDark ? 'rgba(56, 189, 248, 0.15)' : '#E0F2FE',
+    backgroundColor: t.panel,
   },
   sessionMeta: {
     flex: 1,
@@ -4395,7 +4218,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   sessionDeviceName: {
     fontSize: 14,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   thisDeviceBadge: {
     flexDirection: 'row',
@@ -4421,24 +4244,19 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   sessionLocationText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : '#334155',
+    color: t.ink,
     marginTop: 2,
   },
   sessionOperatingSystemText: {
     fontSize: 11.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
-    marginTop: 1,
-  },
-  sessionTimeText: {
-    fontSize: 11.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.7)' : '#94A3B8',
+    color: t.muted,
     marginTop: 1,
   },
   currentDeviceActionRow: {
     marginTop: 10,
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(8, 72, 135, 0.08)',
+    borderTopColor: t.hairline,
     flexDirection: 'row',
     justifyContent: 'flex-end',
   },
@@ -4452,13 +4270,13 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   currentDeviceSignOutText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
   },
   allSecureBox: {
-    backgroundColor: isDark ? '#000000' : '#F0FDF4',
-    borderRadius: 14,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#BBF7D0',
+    borderColor: t.cardBorder,
     padding: 16,
     alignItems: 'center',
     gap: 6,
@@ -4467,7 +4285,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#DCFCE7',
+    backgroundColor: t.panel,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
@@ -4475,18 +4293,18 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   allSecureTitle: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : '#166534',
+    color: t.ink,
   },
   allSecureSub: {
     fontSize: 12,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#15803D',
+    color: t.muted,
     textAlign: 'center',
   },
   otherSessionActionsRow: {
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+    borderTopColor: t.hairline,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -4532,7 +4350,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   },
   sessionsLoadingText: {
     fontSize: 13,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#94A3B8',
+    color: t.muted,
   },
   revokeAllBtn: {
     flexDirection: 'row',
@@ -4556,11 +4374,11 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   passwordChoiceDialog: {
     width: '100%',
     maxWidth: 380,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 20,
+    backgroundColor: isDark ? t.card : t.page,
+    borderRadius: 28,
     padding: 20,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: isDark ? 0 : 0.15,
@@ -4575,9 +4393,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
+    backgroundColor: t.control,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
@@ -4585,12 +4403,12 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   passwordChoiceTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     textAlign: 'center',
   },
   passwordChoiceSubtitle: {
     fontSize: 12.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     textAlign: 'center',
     marginTop: 4,
     lineHeight: 18,
@@ -4603,10 +4421,10 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   passwordOptionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: isDark ? '#000000' : '#F8FAFC',
+    backgroundColor: t.control,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     padding: 12,
     gap: 12,
   },
@@ -4614,9 +4432,9 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: t.card,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4626,11 +4444,11 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   passwordOptionTitle: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   passwordOptionDesc: {
     fontSize: 11.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     marginTop: 2,
   },
   passwordChoiceCancelBtn: {
@@ -4640,31 +4458,31 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   passwordChoiceCancelText: {
     fontSize: 13,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : '#64748B',
+    color: t.muted,
   },
   // FAQ / Privacy & Security Glass Cards
   faqCard: {
-    backgroundColor: isDark ? '#000000' : '#F3F6FC',
-    borderRadius: 22,
+    backgroundColor: t.card,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#DCE3F0',
+    borderColor: t.cardBorder,
     padding: 15,
     marginBottom: 12,
     shadowColor: isDark ? '#000000' : '#334155',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: isDark ? 0 : 0.08,
+    shadowOpacity: 0,
     shadowRadius: 14,
-    elevation: isDark ? 0 : 3,
+    elevation: 0,
   },
   faqQuestion: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginBottom: 4,
   },
   faqAnswer: {
     fontSize: 12.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     lineHeight: 18,
   },
   // Blocked Users
@@ -4674,7 +4492,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     marginBottom: 16,
   },
   blockAddBtn: {
-    backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+    backgroundColor: t.solid,
     borderRadius: 12,
     paddingHorizontal: 16,
     justifyContent: 'center',
@@ -4683,7 +4501,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   blockAddBtnText: {
     fontSize: 13,
     fontWeight: '700',
-    color: isDark ? '#000000' : '#FFFFFF',
+    color: t.onSolid,
   },
   emptyBlockedBox: {
     alignItems: 'center',
@@ -4693,22 +4511,22 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   emptyBlockedTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginTop: 10,
   },
   emptyBlockedSub: {
     fontSize: 12.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     marginTop: 2,
   },
   blockedUserRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: t.card,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 8,
@@ -4716,7 +4534,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   blockedUserEmail: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   unblockText: {
     fontSize: 12.5,
@@ -4724,44 +4542,6 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     color: '#EF4444',
   },
   // Delete Account Sheet
-  deleteWarningCard: {
-    backgroundColor: isDark ? '#000000' : '#FEF2F2',
-    borderWidth: 1,
-    borderColor: isDark ? 'rgba(239, 68, 68, 0.4)' : '#FECACA',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 16,
-  },
-  deleteWarningTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#EF4444',
-    marginBottom: 4,
-  },
-  deleteWarningBody: {
-    fontSize: 12.5,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#991B1B',
-    lineHeight: 18,
-  },
-  deleteConfirmPrompt: {
-    fontSize: 13,
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
-    marginBottom: 4,
-  },
-  dangerPillBtn: {
-    backgroundColor: '#DC2626',
-    borderRadius: 16,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 16,
-    ...shadows.subtle,
-  },
-  dangerPillBtnText: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
   // Dialog (PIN & Logout)
   dialogOverlay: {
     flex: 1,
@@ -4773,16 +4553,16 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   dialogBox: {
     width: '100%',
     maxWidth: 340,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 20,
+    backgroundColor: isDark ? t.card : t.page,
+    borderRadius: 28,
     padding: 20,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     ...(isDark ? {} : shadows.card),
   },
   dialogSubtitle: {
     fontSize: 13,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     marginBottom: 16,
   },
   dialogActions: {
@@ -4800,22 +4580,22 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   dialogCard: {
     width: '100%',
     maxWidth: 340,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
-    borderRadius: 20,
+    backgroundColor: isDark ? t.card : t.page,
+    borderRadius: 28,
     padding: 20,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     ...(isDark ? {} : shadows.card),
   },
   dialogTitle: {
     fontSize: 18,
     fontWeight: '800',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     marginBottom: 4,
   },
   dialogSub: {
     fontSize: 13,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     marginBottom: 16,
   },
   dialogActionsRow: {
@@ -4825,34 +4605,34 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   },
   dialogCancelBtn: {
     flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
+    paddingVertical: 14,
+    borderRadius: 999,
+    backgroundColor: t.control,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     alignItems: 'center',
   },
   dialogCancelText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
   },
   dialogConfirmBtn: {
     flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: isDark ? '#F58A07' : colors.navyPrimary,
+    paddingVertical: 14,
+    borderRadius: 999,
+    backgroundColor: t.solid,
     alignItems: 'center',
   },
   dialogConfirmText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: isDark ? '#000000' : '#FFFFFF',
+    color: t.onSolid,
   },
   dialogLogoutConfirmBtn: {
     flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
+    paddingVertical: 14,
+    borderRadius: 999,
     backgroundColor: '#EF4444',
     alignItems: 'center',
   },
@@ -4863,8 +4643,8 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   },
   dialogDeleteConfirmBtn: {
     flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
+    paddingVertical: 14,
+    borderRadius: 999,
     backgroundColor: '#DC2626',
     alignItems: 'center',
     justifyContent: 'center',
@@ -4886,10 +4666,10 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   pinModalCard: {
     width: '100%',
     maxWidth: 350,
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: isDark ? t.card : t.page,
     borderRadius: 32,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+    borderColor: t.cardBorder,
     paddingHorizontal: 24,
     paddingTop: 16,
     paddingBottom: 24,
@@ -4904,7 +4684,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     width: 38,
     height: 3.5,
     borderRadius: 3,
-    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.25)' : '#CBD5E1',
+    backgroundColor: t.track,
     marginBottom: 14,
     alignSelf: 'center',
   },
@@ -4918,22 +4698,22 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   pinModalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : themeColors.textPrimary,
+    color: t.ink,
     letterSpacing: -0.3,
   },
   pinModalCloseBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: isDark ? '#000000' : '#F1F5F9',
+    backgroundColor: t.control,
     borderWidth: isDark ? 1 : 0,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+    borderColor: t.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pinModalSub: {
     fontSize: 13,
-    color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#64748B',
+    color: t.muted,
     textAlign: 'center',
     marginBottom: 20,
   },
@@ -4963,13 +4743,13 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     height: 18,
     borderRadius: 9,
     borderWidth: 2,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.3)' : '#084887',
+    borderColor: t.ink,
     backgroundColor: 'transparent',
     opacity: 0.35,
   },
   pinDotFilled: {
-    backgroundColor: '#F58A07',
-    borderColor: '#F58A07',
+    backgroundColor: t.ink,
+    borderColor: t.ink,
     opacity: 1,
   },
   pinKeypadGrid: {
@@ -4987,14 +4767,14 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
     borderRadius: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: isDark ? '#000000' : '#FFFFFF',
+    backgroundColor: t.control,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(8, 72, 135, 0.12)',
+    borderColor: t.cardBorder,
     shadowColor: '#031D44',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: isDark ? 0 : 0.04,
+    shadowOpacity: 0,
     shadowRadius: 4,
-    elevation: isDark ? 0 : 1,
+    elevation: 0,
   },
   pinKeypadKeySpacer: {
     width: 68,
@@ -5003,7 +4783,7 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   pinKeypadKeyText: {
     fontSize: 24,
     fontWeight: '700',
-    color: isDark ? '#FFFFFF' : '#031D44',
+    color: t.ink,
   },
   pinSavingIndicator: {
     flexDirection: 'row',
@@ -5013,7 +4793,8 @@ const createStyles = (themeColors: typeof colors, isDark: boolean) =>
   },
   pinSavingText: {
     fontSize: 13,
-    color: isDark ? '#FFFFFF' : '#475569',
+    color: t.muted,
     fontWeight: '600',
   },
   });
+};

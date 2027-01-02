@@ -12,7 +12,8 @@ import { AppIcon } from '../icons/AppIcon';
 import { CalendarPickerModal } from '../common/CalendarPickerModal';
 import {useRequests} from './RequestSheet';
 import {openSettlementConfirmation} from '../../services/whatsapp';
-import { useTheme } from '../../context/ThemeContext';
+import { getSurfaces } from '../../theme/surfaces';
+import { useWalletTheme as useTheme } from '../../theme/useWalletTheme';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from '../../context/ToastContext';
 import { alert } from '../../context/AlertContext';
@@ -299,7 +300,7 @@ export const GroupBalancesModal: React.FC<{
                   <Switch
                     value={showSimplified}
                     onValueChange={setShowSimplified}
-                    trackColor={{ false: c.border, true: c.accent }}
+                    trackColor={{ false: c.border, true: c.positive }}
                   />
                 </View>
                 <Text style={{ fontSize: 12, color: c.textMuted, lineHeight: 17 }}>
@@ -929,7 +930,7 @@ export const SettlementDetailModal: React.FC<{
                   }}
                   delayPressIn={0}
                 >
-                  <AppIcon name="Check" size={16} color={isDark ? '#4ADE80' : '#059669'} strokeWidth={2.6} />
+                  <AppIcon name="Check" size={16} color={getSurfaces(isDark).green} strokeWidth={2.6} />
                   <Text style={{ fontSize: 13.5, fontWeight: '800', color: isDark ? '#4ADE80' : '#065F46' }}>
                     {busy ? 'Saving...' : 'Confirm Received'}
                   </Text>

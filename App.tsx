@@ -23,6 +23,7 @@ import { AccountScreen } from './src/screens/AccountScreen';
 import {
   AccountTabSkeleton,
   GroupsTabSkeleton,
+  StillSkeletons,
   TrackerTabSkeleton,
 } from './src/components/common/Skeleton';
 import { OverviewSkeleton } from './src/components/common/OverviewSkeleton';
@@ -69,8 +70,6 @@ function AppContent() {
   const [isScrolling, setIsScrolling] = useState(false);
   const [pagerScrollEnabled, setPagerScrollEnabled] = useState(true);
 
-  // Horizontal scroll driver
-  const scrollX = useRef(new Animated.Value(0)).current;
   const scrollViewRef = useRef<any>(null);
 
   // Continuous, JS-driven page position (e.g. 1.35 = 35% of the way from tab
@@ -146,7 +145,6 @@ function AppContent() {
       currentTabRef.current = 'Home';
       setVisitedTabs(new Set(['Home']));
       isProgrammaticScrollRef.current = false;
-      scrollX.setValue(0);
       scrollProgress.setValue(0);
 
       if (status === 'authenticated') {
@@ -155,7 +153,7 @@ function AppContent() {
         });
       }
     }
-  }, [status, user?.id, scrollX, scrollProgress]);
+  }, [status, user?.id, scrollProgress]);
 
   // Real-time synchronization from scroll offset to tab index & progress
   const syncScrollState = useCallback(
@@ -187,17 +185,12 @@ function AppContent() {
   );
 
   // Live scroll listener for buttery-smooth 60/120 FPS swipe sync
-  const handleScroll = Animated.event(
-    [{ nativeEvent: { contentOffset: { x: scrollX } } }],
-    {
-      useNativeDriver: false,
-      listener: (e: any) => {
-        const offsetX = e?.nativeEvent?.contentOffset?.x;
-        if (typeof offsetX === 'number') {
-          syncScrollState(offsetX);
-        }
-      },
+  const handleScroll = useCallback(
+    (e: any) => {
+      const offsetX = e?.nativeEvent?.contentOffset?.x;
+      if (typeof offsetX === 'number') syncScrollState(offsetX);
     },
+    [syncScrollState],
   );
 
   // Synchronize bottom tab tap with smooth native scroll
@@ -226,16 +219,29 @@ function AppContent() {
   // Day a new entry is recorded on: the day picked in PE Tracker, else today.
   const [modalDefaultDate, setModalDefaultDate] = useState<Date | undefined>(undefined);
 
-  const handleOpenAdd = useCallback((type: TransactionType = TransactionType.EXPENSE, date?: Date) => {
+  /** Account whose card was lifted out of the Home wallet, if any. */
+  const [modalDefaultAccountId, setModalDefaultAccountId] = useState<string | undefined>(undefined);
+
+  const handleOpenAdd = useCallback((type: TransactionType = TransactionType.EXPENSE, date?: Date, accountId?: string) => {
     setEditingTransaction(null);
     setModalDefaultType(type);
     setModalDefaultDate(date);
+    setModalDefaultAccountId(accountId);
     setModalVisible(true);
   }, []);
 
-  const handleOpenEdit = useCallback((item: Transaction) => {
-    setEditingTransaction(item);
-    setModalDefaultType(item.type || TransactionType.EXPENSE);
+  const handleOpenEdit = useCallback(async (item: Transaction) => {
+    let full = item;
+    try {
+      // A list may show only part of a purchase paid from several accounts.
+      full = await transactionsApi.getFullEntry(item);
+    } catch (err: any) {
+      const { title, message } = describeApiError(err, 'open the transaction');
+      toast.error(message, title);
+      return;
+    }
+    setEditingTransaction(full);
+    setModalDefaultType(full.type || TransactionType.EXPENSE);
     setModalVisible(true);
   }, []);
 
@@ -272,6 +278,7 @@ function AppContent() {
         queryClient.invalidateQueries(['home']);
         queryClient.invalidateQueries(['accounts']);
         queryClient.invalidateQueries(['home-month-spend']);
+        queryClient.invalidateQueries(['home-last-month-spend']);
       }
       if (sourceTab !== 'PE Tracker') {
         queryClient.invalidateQueries(['transactions']);
@@ -308,6 +315,10 @@ function AppContent() {
   const [trackerFocus, setTrackerFocus] = useState<{ date: Date; key: number } | null>(null);
   const [groupsDeepLink, setGroupsDeepLink] = useState<GroupsDeepLinkRequest | null>(null);
   const [upiFocusTrigger, setUpiFocusTrigger] = useState(0);
+  const handleOpenUpiSettings = useCallback(() => {
+    handleSelectTab('Account');
+    setUpiFocusTrigger((n) => n + 1);
+  }, [handleSelectTab]);
   const [pendingLink, setPendingLink] = useState<ArthaLink | null>(null);
   const appReady = !showSplash && status === 'authenticated';
 
@@ -517,6 +528,14 @@ function AppContent() {
     [handleSelectTab],
   );
 
+  const handleOpenGroup = useCallback(
+    (groupId: string) => {
+      setGroupsDeepLink({ key: Date.now(), kind: 'group', id: groupId });
+      handleSelectTab('Groups');
+    },
+    [handleSelectTab],
+  );
+
   const handleOpenScannedUser = useCallback(
     (userId: string) => {
       setGroupsDeepLink({ key: Date.now(), kind: 'friendId', id: userId });
@@ -539,6 +558,11 @@ function AppContent() {
 
   /** Everything that shows ledger data (home, tracker, history, balances) refetches. */
   const refreshLedgerViews = useCallback(() => {
+    // Every month is refreshed, not just the one on screen: money that came
+    // back today changes the month of the expense it repays.
+    queryClient.invalidateQueries(['ledger-insights']);
+    queryClient.invalidateQueries(['home-month-spend']);
+    queryClient.invalidateQueries(['home-last-month-spend']);
     queryClient.invalidateQueries(['transactions']);
     queryClient.invalidateQueries(['home']);
     queryClient.invalidateQueries(['accounts']);
@@ -591,7 +615,11 @@ function AppContent() {
         saved.type === TransactionType.INCOME
           ? 'Income Logged'
           : saved.type === TransactionType.REFUND
-          ? 'Refund/Cashback Logged'
+          ? 'Refund Logged'
+          : saved.type === TransactionType.REIMBURSEMENT
+          ? 'Reimbursement Logged'
+          : saved.type === TransactionType.CASHBACK
+          ? 'Cashback Logged'
           : 'Transaction Logged',
       );
       const notice = ({
@@ -706,7 +734,9 @@ function AppContent() {
       <View
         style={[
           styles.rootContainer,
-          isDark && { backgroundColor: '#000000' },
+          {
+            backgroundColor: isDark ? '#000000' : '#FFFFFF',
+          },
           {
             paddingTop:
               Platform.OS === 'ios'
@@ -764,7 +794,7 @@ function AppContent() {
                   <OverviewSkeleton />
                 </View>
               }
-              backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+              backgroundColor={isDark ? '#000000' : '#FFFFFF'}
             >
               <HomeScreen
                 userName={user?.displayName || 'User'}
@@ -779,6 +809,7 @@ function AppContent() {
                 onOpenNotificationActivity={handleOpenNotificationActivity}
                 onOpenCollaborativeSource={handleOpenCollaborativeSource}
                 onOpenUserProfile={handleOpenScannedUser}
+                onOpenGroup={handleOpenGroup}
               />
             </TabTransitionView>
           </View>
@@ -790,7 +821,7 @@ function AppContent() {
                 visitCount={tabVisits['PE Tracker']}
                 skipInitialSkeleton
                 skeleton={<TrackerTabSkeleton />}
-                backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+                backgroundColor={isDark ? '#000000' : '#FFFFFF'}
               >
                 <TrackerScreen
                   focusRequest={trackerFocus}
@@ -804,7 +835,9 @@ function AppContent() {
                 />
               </TabTransitionView>
             ) : (
-              <TrackerTabSkeleton />
+              <StillSkeletons.Provider value>
+                <TrackerTabSkeleton />
+              </StillSkeletons.Provider>
             )}
           </View>
 
@@ -815,21 +848,20 @@ function AppContent() {
                 visitCount={tabVisits.Groups}
                 skipInitialSkeleton
                 skeleton={<GroupsTabSkeleton />}
-                backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+                backgroundColor={isDark ? '#000000' : '#FFFFFF'}
               >
                 <GroupsScreen
                   onRefresh={handleGroupsRefresh}
                   onScrollingChange={setIsScrolling}
                   onHorizontalScrollLock={handleHorizontalScrollLock}
-                  onOpenAccount={() => {
-                    handleSelectTab('Account');
-                    setUpiFocusTrigger((n) => n + 1);
-                  }}
+                  onOpenAccount={handleOpenUpiSettings}
                   deepLinkRequest={groupsDeepLink}
                 />
               </TabTransitionView>
             ) : (
-              <GroupsTabSkeleton />
+              <StillSkeletons.Provider value>
+                <GroupsTabSkeleton />
+              </StillSkeletons.Provider>
             )}
           </View>
 
@@ -840,7 +872,7 @@ function AppContent() {
                 visitCount={tabVisits.Account}
                 skipInitialSkeleton
                 skeleton={<AccountTabSkeleton />}
-                backgroundColor={isDark ? '#000000' : '#F4F7FC'}
+                backgroundColor={isDark ? '#000000' : '#FFFFFF'}
               >
                 <AccountScreen
                   onRefresh={handleAccountRefresh}
@@ -849,7 +881,9 @@ function AppContent() {
                 />
               </TabTransitionView>
             ) : (
-              <AccountTabSkeleton />
+              <StillSkeletons.Provider value>
+                <AccountTabSkeleton />
+              </StillSkeletons.Provider>
             )}
           </View>
         </Animated.ScrollView>
@@ -875,6 +909,7 @@ function AppContent() {
             initialData={editingTransaction}
             defaultType={modalDefaultType}
             defaultDate={modalDefaultDate}
+            defaultAccountId={modalDefaultAccountId}
             minDate={user?.createdAt ? new Date(user.createdAt) : undefined}
           />
         ) : null}
